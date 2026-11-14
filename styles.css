@@ -653,3 +653,59 @@ main.v-jobs { max-width: 900px; }
 .job-foot .link:hover { text-decoration: underline; }
 .job-foot .t-act { margin-left: auto; }
 @media (max-width: 560px) { .addrow .duepick.reppick, .editrow .duepick.reppick { flex: 1 1 calc(50% - 4px); } #routines .addrow .duepick.reppick { flex: 1 1 100%; } }
+
+/* ---------- focus timer ---------- */
+.when.met { color: var(--hi); }
+.x.play { color: var(--ink); }
+.x.play:hover { background: var(--raised); color: var(--accent); }
+.x.play.on { cursor: default; }
+.pulse { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); animation: pulse 1.6s ease-in-out infinite; }
+@keyframes pulse { 50% { transform: scale(.6); opacity: .5; } }
+
+#timer { position: fixed; z-index: 25; left: 12px; right: 12px; bottom: calc(70px + env(safe-area-inset-bottom)); display: none; align-items: center; gap: 12px;
+  padding: 10px 10px 10px 16px; border-radius: 14px; background: var(--ink); color: var(--bg); overflow: hidden; box-shadow: 0 6px 24px rgb(0 0 0 / .18); }
+body.has-timer #timer { display: flex; }
+#timer .tprog { position: absolute; left: 0; right: 0; top: 0; height: 3px; background: color-mix(in srgb, var(--bg) 20%, transparent); }
+#timer .tprog i { display: block; height: 100%; background: var(--accent); transition: width 1s linear; }
+#timer .tmain { flex: 1; min-width: 0; display: grid; line-height: 1.25; }
+#timer .tlabel { font-size: 11.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; opacity: .65; }
+#timer .ttask { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#timer .ttime { font: 600 22px/1 var(--sans); font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+#timer .tbtns { display: flex; align-items: center; gap: 4px; }
+#timer .x { color: var(--bg); }
+#timer .x:hover { background: color-mix(in srgb, var(--bg) 14%, transparent); color: var(--bg); }
+#timer .mini { background: var(--bg); color: var(--ink); }
+#timer .mini.ghost { background: color-mix(in srgb, var(--bg) 16%, transparent); color: var(--bg); }
+#timer.is-paused .ttime { opacity: .6; }
+#timer.is-done { background: var(--accent); color: var(--on-accent); }
+#timer.is-done .x { color: var(--on-accent); }
+#timer.is-done .mini { background: var(--on-accent); color: var(--accent); }
+body.has-timer main { padding-bottom: calc(160px + env(safe-area-inset-bottom)); }
+body.has-timer #toast { bottom: calc(146px + env(safe-area-inset-bottom)); }
+@media (max-width: 420px) { #timer { gap: 8px; padding-left: 12px; } #timer .ttime { font-size: 19px; } #timer .mini { padding: 0 10px; } }
+@media (min-width: 720px) {
+  #timer { left: auto; right: 24px; bottom: 24px; width: 420px; }
+  body.has-timer main { padding-bottom: 120px; }
+  body.has-timer #toast { bottom: 104px; }
+}
+@media (prefers-reduced-motion: reduce) { .pulse { animation: none; } }
+
+/* ---------- bring over yesterday ---------- */
+.pullbar { display: flex; align-items: center; gap: 10px; width: 100%; padding: 11px 14px; border-radius: 10px; border: 1.5px dashed var(--line); color: var(--muted); font-size: 14px; text-align: left; }
+.pullbar svg { flex: none; color: var(--ink); }
+.pullbar b { color: var(--ink); font-weight: 600; }
+.pullbar:hover { border-color: var(--ink); color: var(--ink); }
+
+/* ---------- sleep ---------- */
+.sleep-sum { font: 600 26px/1 var(--serif); letter-spacing: -0.02em; flex: none; }
+.sleep-chart { position: relative; }
+.sleep-chart .guide { position: absolute; left: 0; right: 0; border-top: 1px dashed var(--muted); opacity: .45; pointer-events: none; }
+
+/* ---------- home: needs attention ---------- */
+.nudge { display: flex; flex-wrap: wrap; gap: 8px; }
+.nb { display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 12px; border-radius: 8px; background: var(--raised); font-size: 14px; color: var(--ink); white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.nb b { font-weight: 700; font-variant-numeric: tabular-nums; }
+.nb:hover { background: var(--hover); }
+.nb.soon { background: color-mix(in srgb, var(--mid) 16%, transparent); color: var(--mid); }
+.nb.late { background: color-mix(in srgb, var(--lo) 14%, transparent); color: var(--lo); }
+@media (max-width: 560px) { .task .t-act { gap: 0; } .task .t-act .x { width: 32px; height: 32px; } }

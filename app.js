@@ -45,7 +45,7 @@
   // ---------- storage ----------
   const blankDay = () => ({
     title: '', desc: '',
-    tasks: [], applied: [], water: 0,
+    tasks: [], applied: [], water: 0, sleep: { bed: '', wake: '' },
     cardio: { status: '', mins: 60, makeup: false },
     meals: { b: '', l: '', s: '', d: '' }, dietOk: '',
     note: '',
@@ -64,6 +64,7 @@
   const num = (v, lo, hi, def) => { v = Number(v); return Number.isFinite(v) ? Math.max(lo, Math.min(hi, Math.round(v))) : def; };
   const pick = (v, set) => (typeof v === 'string' && Object.hasOwn(set, v) ? v : '');
   const okMins = v => Number.isInteger(v) && v >= 5 && v <= 720;
+  const okClock = v => typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
   const okDate = s => typeof s === 'string' && /^\d{4}-\d\d-\d\d$/.test(s) && iso(parse(s)) === s;
   const safeId = (v, alt) => String(v ?? '').replace(/[^\w-]/g, '').slice(0, 24) || alt;
   const cleanUrl = v => {
@@ -81,6 +82,7 @@
     if (okDate(t.due)) out.due = t.due;
     if (okMins(t.mins)) out.mins = t.mins;
     if (t.rid != null) { const r = safeId(t.rid, ''); if (r) out.rid = r; }
+    if (Number.isInteger(t.spent) && t.spent > 0) out.spent = Math.min(t.spent, 1440);
     return out;
   };
   const cleanSettings = v => {
@@ -167,6 +169,7 @@
       cardio: { status: pick(c.status, CARDIO), mins: num(c.mins ?? 60, 0, 300, 60), makeup: !!c.makeup },
       meals: { b: str(m.b), l: str(m.l), s: str(m.s), d: str(m.d) }, dietOk: pick(x.dietOk, DIET),
       note: str(x.note), review,
+      sleep: (sl => ({ bed: okClock(sl.bed) ? sl.bed : '', wake: okClock(sl.wake) ? sl.wake : '' }))(obj(x.sleep)),
     };
   };
   // Two copies of one day that never met (first sign-in on a device that already has entries): keep both sides.
@@ -177,7 +180,7 @@
       tasks: [...a.tasks, ...b.tasks.filter(t => !ids.has(t.id))], applied: [...new Set([...a.applied, ...b.applied])],
       water: Math.max(a.water, b.water), cardio: a.cardio.status ? a.cardio : b.cardio,
       meals: { b: a.meals.b || b.meals.b, l: a.meals.l || b.meals.l, s: a.meals.s || b.meals.s, d: a.meals.d || b.meals.d },
-      dietOk: a.dietOk || b.dietOk,
+      dietOk: a.dietOk || b.dietOk, sleep: a.sleep.wake ? a.sleep : b.sleep,
       review: a.review.done ? a.review : b.review.done ? b.review
         : { done: false, well: a.review.well || b.review.well, fix: a.review.fix || b.review.fix, rating: a.review.rating || b.review.rating },
     };
@@ -185,7 +188,7 @@
   const peek = d => (db.days[d] ? fill(db.days[d]) : blankDay());           // read only
   const day = d => (db.days[d] = fill(db.days[d] || {}));                   // for writes
 
-  const hasContent = (x, d) => x.tasks.length || x.water || x.cardio.status || Object.values(x.meals).some(Boolean) || x.note || x.review.done || x.title || x.desc || thumbs[d];
+  const hasContent = (x, d) => x.tasks.length || x.sleep?.wake || x.water || x.cardio.status || Object.values(x.meals).some(Boolean) || x.note || x.review.done || x.title || x.desc || thumbs[d];
   const counted = x => x.tasks.filter(t => !t.dropped);
   const pct = x => { const c = counted(x); return c.length ? c.filter(t => t.done).length / c.length : null; };
   const titleOf = (d, x) => x.title || nice(d, LONG);
@@ -287,7 +290,15 @@
   // How long a task should take. "45 min", "1 hr", "1.5 hr".
   const DURS = [15, 30, 45, 60, 90, 120, 150, 180, 240, 300, 360, 480];
   const fmtDur = m => (m < 60 ? `${m} min` : m % 30 === 0 ? `${m / 60} hr` : `${Math.floor(m / 60)} hr ${m % 60} min`);
-  const durTag = t => (t.mins ? `<span class="when" title="Takes about ${fmtDur(t.mins)}">${CLOCK_ICO}${fmtDur(t.mins)}</span>` : '');
+  const durTag = t => {
+    if (!t.mins && !t.spent) return '';
+    const txt = t.spent && t.mins ? `${fmtDur(t.spent)} / ${fmtDur(t.mins)}` : t.spent ? `${fmtDur(t.spent)} spent` : fmtDur(t.mins);
+    return `<span class="when ${t.spent && t.mins && t.spent >= t.mins ? 'met' : ''}" title="${t.spent ? `Focused ${fmtDur(t.spent)}` : ''}${t.spent && t.mins ? ' of ' : ''}${t.mins ? `planned ${fmtDur(t.mins)}` : ''}">${CLOCK_ICO}${txt}</span>`;
+  };
+  const PLAY_ICO = '<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13a1 1 0 0 0 1.5.9l10.4-6.5a1 1 0 0 0 0-1.7L9.5 4.6A1 1 0 0 0 8 5.5z"/></svg>';
+  const focusBtn = (d, t) => (t.done || t.dropped || t.moved ? '' : timer && timer.d === d && timer.id === t.id
+    ? '<span class="x play on" title="Timer running" aria-label="Timer running for this task"><i class="pulse"></i></span>'
+    : `<button class="x play" data-act="focus" data-d="${d}" data-id="${t.id}" aria-label="Start a focus timer for ${esc(t.text)}" title="Start focus timer">${PLAY_ICO}</button>`);
   const sumMins = list => list.reduce((n, t) => n + (t.mins || 0), 0);
   const durInput = v => `<label class="duepick timepick" title="How long it takes (optional)">${CLOCK_ICO}
     <select name="mins" aria-label="How long it takes (optional)" ${v ? '' : 'data-empty'}><option value="">Duration</option>${
@@ -342,7 +353,7 @@
       ? (t.moved || t.dropped
         ? `<button class="link" data-act="undoTask" data-d="${d}" data-id="${t.id}">Undo</button>`
         : `<button class="mini" data-act="carry" data-d="${d}" data-id="${t.id}">→ Tomorrow</button><button class="mini ghost" data-act="drop" data-d="${d}" data-id="${t.id}">Drop</button>${edit}`)
-      : `${edit}<button class="x" data-act="delTask" data-d="${d}" data-id="${t.id}" aria-label="Delete task" title="Delete">×</button>`;
+      : `${focusBtn(d, t)}${edit}<button class="x" data-act="delTask" data-d="${d}" data-id="${t.id}" aria-label="Delete task" title="Delete">×</button>`;
     return `<li class="task ${t.done ? 'done' : ''} ${t.dropped ? 'dropped' : ''}">
       <button class="check" data-act="toggle" data-d="${d}" data-id="${t.id}" aria-label="${t.done ? 'Mark not done' : 'Mark done'}" aria-pressed="${!!t.done}"></button>
       <span class="t-text">${esc(t.text)}${t.from ? ` <span class="tag">from ${short(t.from)}</span>` : ''}</span>
@@ -427,6 +438,111 @@
     if (!list.length && !ghost) return `<p class="empty wide">${all.length ? 'No days match that.' : 'No days yet.'}</p>`;
     return ghost + list.map(vcard).join('');
   }
+  // ---------- sleep ----------
+  const toMin = v => { const [h, m] = v.split(':').map(Number); return h * 60 + m; };
+  const sleepMins = x => { if (!x.sleep?.bed || !x.sleep?.wake) return 0; let n = toMin(x.sleep.wake) - toMin(x.sleep.bed); if (n <= 0) n += 1440; return n; };
+  const fmtHM = m => `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ''}`;
+  const fmtClock = v => { const [h, m] = v.split(':').map(Number); return `${h % 12 || 12}:${pad(m)} ${h < 12 ? 'am' : 'pm'}`; };
+  const sleepText = x => (sleepMins(x) ? fmtHM(sleepMins(x)) : '');
+  function sleepCard(days) {
+    const vals = days.map(d => ({ d, m: sleepMins(peek(d)) })), got = vals.filter(v => v.m);
+    if (!got.length) return '';
+    const wk = vals.slice(-7).filter(v => v.m), avg = wk.length ? Math.round(wk.reduce((a, v) => a + v.m, 0) / wk.length) : 0;
+    const bars = vals.map(({ d, m }) => `<a class="col" href="#today/${d}" title="${nice(d)}: ${m ? fmtHM(m) : 'not logged'}">
+      <div class="col-track"><i class="${!m ? 'none' : m >= 420 ? 'hi' : m >= 360 ? 'mid' : 'lo'}" style="height:${m ? Math.max(6, Math.min(100, m / 600 * 100)) : 3}%"></i></div>
+      <span class="${d === today() ? 'now' : ''}">${parse(d).getDate()}</span></a>`).join('');
+    return `<section class="card">
+      <div class="card-head"><div><h2>Sleep</h2><span class="muted">${avg ? `Average ${fmtHM(avg)} a night over the last 7 days` : 'Last 14 days'} · green is 7h or more</span></div></div>
+      <div class="chart sleep-chart"><span class="guide" style="bottom:calc(${420 / 600 * 100}% * (150 - 17) / 150 + 17px)"></span>${bars}</div>
+    </section>`;
+  }
+
+  // ---------- home: what needs attention ----------
+  function nudge() {
+    const t = today(), tm = add(t, 1), dl = deadlines();
+    const late = dl.filter(x => x.t.due < t).length, now = dl.filter(x => x.t.due === t).length, soon = dl.filter(x => x.t.due === tm).length;
+    const steps = jobSteps().filter(a => a.nextDate >= add(t, -7) && a.nextDate <= tm);
+    const bits = [
+      late ? `<a class="nb late" href="#calendar"><b>${late}</b> task${late === 1 ? '' : 's'} overdue</a>` : '',
+      now ? `<a class="nb soon" href="#calendar"><b>${now}</b> due today</a>` : '',
+      soon ? `<a class="nb" href="#calendar"><b>${soon}</b> due tomorrow</a>` : '',
+      ...steps.map(a => `<a class="nb ${a.nextDate < t ? 'late' : a.nextDate === t ? 'soon' : ''}" href="#jobs"><span class="dot e-job"></span>${esc(stepName(a))} · ${a.nextDate < t ? 'missed?' : a.nextDate === t ? 'today' : 'tomorrow'}</a>`),
+    ].filter(Boolean);
+    return bits.length ? `<div class="nudge" role="note" aria-label="Needs attention">${bits.join('')}</div>` : '';
+  }
+
+  // ---------- carry over ----------
+  const carryable = d => (db.days[d] ? peek(d).tasks.filter(t => !t.done && !t.dropped && !t.moved) : []);
+  // Move one unfinished task to the next day. A repeating task that already has its copy there is not doubled.
+  function carryTask(d, t) {
+    t.moved = true;
+    const y = day(add(d, 1));
+    if (t.rid && y.tasks.some(k => k.rid === t.rid && !k.done)) return false;
+    y.tasks.push({ id: uid(), text: t.text, cat: t.cat, done: false, from: d, src: t.id, ...(t.due ? { due: t.due } : {}), ...(t.mins ? { mins: t.mins } : {}), ...(t.rid ? { rid: t.rid } : {}) });
+    if (t.rid && !y.applied.includes(t.rid)) y.applied.push(t.rid);
+    return true;
+  }
+
+  // ---------- focus timer (per device) ----------
+  const TIMER_KEY = 'daylog.timer';
+  let timer = (() => { try { const v = JSON.parse(localStorage.getItem(TIMER_KEY)); return v && okDate(v.d) && v.total > 0 ? v : null; } catch { return null; } })();
+  const saveTimer = () => { try { timer ? localStorage.setItem(TIMER_KEY, JSON.stringify(timer)) : localStorage.removeItem(TIMER_KEY); } catch { /* still runs for this visit */ } };
+  const timeLeft = () => (!timer ? 0 : timer.paused || timer.done ? timer.left : Math.max(0, Math.round((timer.end - Date.now()) / 1000)));
+  const hms = n => { const h = Math.floor(n / 3600), m = Math.floor(n / 60) % 60, sec = n % 60; return h ? `${h}:${pad(m)}:${pad(sec)}` : `${m}:${pad(sec)}`; };
+  // Time actually focused is added to the task, in whole minutes, whenever the timer stops or finishes.
+  function creditTimer() {
+    if (!timer) return;
+    const used = timer.total - timeLeft(), add = Math.floor((used - (timer.used || 0)) / 60);
+    if (add <= 0) return;
+    timer.used = (timer.used || 0) + add * 60;
+    const x = db.days[timer.d] && day(timer.d), t = x && x.tasks.find(k => k.id === timer.id);
+    if (t) { t.spent = Math.min(1440, (t.spent || 0) + add); save(); }
+  }
+  function chime() {
+    try {
+      const C = new (window.AudioContext || window.webkitAudioContext)();
+      [0, .22, .44].forEach((at, i) => {
+        const o = C.createOscillator(), g = C.createGain();
+        o.frequency.value = [660, 880, 990][i]; o.connect(g); g.connect(C.destination);
+        g.gain.setValueAtTime(.0001, C.currentTime + at); g.gain.exponentialRampToValueAtTime(.25, C.currentTime + at + .02); g.gain.exponentialRampToValueAtTime(.0001, C.currentTime + at + .3);
+        o.start(C.currentTime + at); o.stop(C.currentTime + at + .32);
+      });
+      setTimeout(() => C.close(), 1200);
+    } catch { /* no sound available */ }
+    navigator.vibrate?.([200, 100, 200]);
+  }
+  const bar = document.createElement('div'); bar.id = 'timer'; bar.setAttribute('role', 'region'); bar.setAttribute('aria-label', 'Focus timer');
+  document.body.append(bar);
+  let tick = 0;
+  function paintTimer() {
+    clearInterval(tick);
+    document.body.classList.toggle('has-timer', !!timer);
+    if (!timer) { bar.innerHTML = ''; document.title = 'Daylog'; return; }
+    const left = timeLeft();
+    if (!timer.done && !timer.paused && left <= 0) {
+      timer.done = true; timer.left = 0; creditTimer(); saveTimer(); chime();
+      toast(`Time's up: ${timer.text}`); render();
+    }
+    const fr = Math.min(1, (timer.total - timeLeft()) / timer.total);
+    bar.className = timer.done ? 'is-done' : timer.paused ? 'is-paused' : '';
+    bar.innerHTML = `<span class="tprog"><i style="width:${fr * 100}%"></i></span>
+      <div class="tmain"><span class="tlabel">${timer.done ? "Time's up" : timer.paused ? 'Paused' : 'Focus'}</span><b class="ttask">${esc(timer.text)}</b></div>
+      <span class="ttime" aria-live="off">${hms(timeLeft())}</span>
+      <div class="tbtns">${timer.done
+        ? '<button class="mini ghost" data-act="tMore">+15 min</button><button class="mini" data-act="tDone">Mark done</button>'
+        : `<button class="x" data-act="${timer.paused ? 'tResume' : 'tPause'}" aria-label="${timer.paused ? 'Resume' : 'Pause'}" title="${timer.paused ? 'Resume' : 'Pause'}">${timer.paused ? PLAY_ICO : '<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>'}</button>
+           <button class="mini" data-act="tDone">Done</button>`}
+        <button class="x" data-act="tStop" aria-label="Stop timer" title="Stop">×</button></div>`;
+    document.title = timer.done ? "Time's up · Daylog" : `${hms(timeLeft())} · ${timer.text}`;
+    if (!timer.done && !timer.paused) tick = setInterval(() => {
+      const n = timeLeft();
+      if (n <= 0) return paintTimer();
+      bar.querySelector('.ttime').textContent = hms(n);
+      bar.querySelector('.tprog i').style.width = Math.min(100, (timer.total - n) / timer.total * 100) + '%';
+      document.title = `${hms(n)} · ${timer.text}`;
+    }, 1000);
+  }
+
   function viewHome() {
     const n = postDates().length, s = streak(), nx = upcoming()[0];
     return `
@@ -437,6 +553,7 @@
         ${nx ? `<p class="next"><span class="dot e-${nx.type}"></span><span>Next up: <b>${esc(nx.title)}</b> · ${nx.date <= today() ? 'on now' : rel(nx.date).toLowerCase()}</span></p>` : ''}</div>
       <div class="channel-actions">${followBtn()}</div>
     </section>
+    ${nudge()}
     <div class="chips" role="tablist">${Object.entries(CHIPS).map(([k, v]) => `<button class="${state.chip === k ? 'on' : ''}" data-act="chip" data-v="${k}" role="tab" aria-selected="${state.chip === k}">${v}</button>`).join('')}</div>
     <div class="grid-feed" id="grid">${gridHtml()}</div>`;
   }
@@ -475,7 +592,8 @@
         ${x.tasks.length ? `<section class="block"><h2>Tasks <span class="muted">${c.filter(t => t.done).length} of ${c.length} done</span></h2>
           <ul class="rtasks">${(x.tasks).map(t => `<li class="${t.done ? 'ok' : ''}"><span class="rmark">${mark(t)}</span><span class="rtext">${esc(t.text)}</span><span class="t-meta">${durTag(t)}<span class="chip c-${t.cat}">${CATS[t.cat] || esc(t.cat)}</span>${dueTag(t)}</span></li>`).join('')}</ul></section>` : ''}
 
-        ${x.water || x.cardio.status || x.dietOk ? `<section class="statrow">
+        ${x.water || x.cardio.status || x.dietOk || sleepMins(x) ? `<section class="statrow">
+          ${sleepMins(x) ? `<div><b>${fmtHM(sleepMins(x))}</b><span>sleep · ${fmtClock(x.sleep.bed)} to ${fmtClock(x.sleep.wake)}</span></div>` : ''}
           ${x.water ? `<div><b>${x.water}<small>/${s.waterGoal}</small></b><span>glasses of water</span></div>` : ''}
           ${x.cardio.status ? `<div><b>${x.cardio.status === 'done' ? x.cardio.mins + '<small> min</small>' : CARDIO[x.cardio.status]}</b><span>cardio${x.cardio.makeup ? ' · make-up session' : ''}</span></div>` : ''}
           ${x.dietOk ? `<div><b>${DIET[x.dietOk]}</b><span>diet</span></div>` : ''}</section>` : ''}
@@ -519,7 +637,19 @@
     <section class="card">
       <div class="card-head"><div><h2>Tasks</h2><span class="muted">${c.length ? `${c.filter(t => t.done).length} of ${c.length} done${sumMins(c) ? ` · ${fmtDur(sumMins(c.filter(t => t.done)))} of ${fmtDur(sumMins(c))}` : ''}` : 'Nothing assigned yet'}</span></div>${ring(p)}</div>
       ${x.tasks.length ? `<ul class="tasks">${(x.tasks).map(t => taskItem(d, t)).join('')}</ul>` : ''}
+      ${(() => {
+        const prev = add(d, -1), left = carryable(prev);
+        return left.length ? `<button class="pullbar" data-act="pullPrev" data-d="${d}">${REP_ICO}<span>Bring over <b>${left.length} unfinished task${left.length === 1 ? '' : 's'}</b> from ${diff(prev, today()) === -1 ? 'yesterday' : nice(prev)}</span></button>` : '';
+      })()}
       ${addTaskForm(d, 'Add a task…')}
+    </section>
+
+    <section class="card">
+      <div class="card-head"><div><h2>Sleep</h2><span class="muted">The night before ${diff(d, today()) === 0 ? 'today' : nice(d)}</span></div><b class="sleep-sum" id="sleep-sum">${sleepText(x)}</b></div>
+      <div class="two">
+        <label class="field"><span>Went to bed</span><input type="time" data-in="bed" data-d="${d}" value="${x.sleep.bed}"></label>
+        <label class="field"><span>Woke up</span><input type="time" data-in="wake" data-d="${d}" value="${x.sleep.wake}"></label>
+      </div>
     </section>
 
     <section class="card">
@@ -562,6 +692,7 @@
     <section class="card">
       <div class="card-head"><div><h2>1 · How today went</h2><span class="muted">${c.length ? `${done.length} of ${c.length} tasks done${sumMins(c) ? ` · ${fmtDur(sumMins(done))} of ${fmtDur(sumMins(c))} planned` : ''}` : 'No tasks were assigned'}</span></div>${ring(pct(x))}</div>
       <div class="facts">
+        <span><b>${sleepMins(x) ? fmtHM(sleepMins(x)) : 'Not logged'}</b> sleep</span>
         <span><b>${x.water}/${s.waterGoal}</b> water</span>
         <span><b>${x.cardio.status ? CARDIO[x.cardio.status] : 'Not logged'}</b> cardio</span>
         <span><b>${x.dietOk ? DIET[x.dietOk] : 'Not logged'}</b> diet</span>
@@ -729,6 +860,7 @@
       <div class="card-head"><div><h2>Task completion</h2><span class="muted">Last 14 days</span></div></div>
       <div class="chart">${chart}</div>
     </section>
+    ${sleepCard(last(14))}
     ${cardioCard()}
     ${cardioHistory()}`;
   }
@@ -918,6 +1050,33 @@
 
     editTask({ d, id }) { state.edit = d + ':' + id; state.focus = `form[data-form="editTask"][data-id="${id}"] input[name=text]`; render(); },
     cancelEdit() { state.edit = null; render(); },
+    focus({ d, id }) {
+      const t = findTask(d, id); if (!t) return;
+      if (timer && !timer.done && !confirm(`Stop the timer for "${timer.text}" and start this one?`)) return;
+      if (timer) creditTimer();
+      const mins = t.mins ? Math.max(5, t.mins - (t.spent || 0)) : 25;
+      timer = { d, id, text: t.text, total: mins * 60, end: Date.now() + mins * 60000, used: 0 };
+      saveTimer(); render(); paintTimer(); toast(`Focus for ${fmtDur(mins)}. Go.`);
+    },
+    tPause() { if (!timer) return; timer.left = timeLeft(); timer.paused = true; saveTimer(); paintTimer(); },
+    tResume() { if (!timer) return; timer.end = Date.now() + timer.left * 1000; timer.paused = false; saveTimer(); paintTimer(); },
+    tMore() { if (!timer) return; timer.total += 900; timer.end = Date.now() + 900000; timer.left = 900; timer.done = false; timer.paused = false; saveTimer(); paintTimer(); },
+    tStop() {
+      if (!timer) return; creditTimer();
+      const t = timer; timer = null; saveTimer(); paintTimer(); render();
+      if (t.used >= 60) toast(`Logged ${fmtDur(Math.round(t.used / 60))} on "${t.text}"`);
+    },
+    tDone() {
+      if (!timer) return; creditTimer();
+      const x = db.days[timer.d] && day(timer.d), t = x && x.tasks.find(k => k.id === timer.id);
+      if (t) t.done = true;
+      timer = null; saveTimer(); paintTimer(); commit(); toast('Nice. Task done.');
+    },
+    pullPrev({ d }) {
+      const prev = add(d, -1), list = carryable(prev); if (!list.length) return;
+      list.forEach(t => carryTask(prev, findTask(prev, t.id)));
+      commit(); toast(`Brought over ${list.length} task${list.length === 1 ? '' : 's'}`);
+    },
     delRoutine({ id }) { const r = db.routines.find(k => k.id === id); db.routines = db.routines.filter(k => k.id !== id); dropFuture(id); commit(); if (r) toast(`Stopped repeating "${r.text}"`); },
     jfilter({ v }) { state.jfilter = v; render(); },
     jobEdit({ id }) { state.jedit = id; state.focus = `form[data-id="${id}"] [name=company]`; render(); },
@@ -943,13 +1102,8 @@
     delTask({ d, id }) { const x = day(d); x.tasks = x.tasks.filter(t => t.id !== id); commit(); },
     carry({ d, id }) {
       const t = findTask(d, id); if (!t) return;
-      t.moved = true;
-      const y = day(add(d, 1));
-      // a repeating task already has its own copy on tomorrow: do not stack a second one
-      if (t.rid && y.tasks.some(k => k.rid === t.rid && !k.done)) { commit(); return toast('Already on tomorrow (it repeats)'); }
-      y.tasks.push({ id: uid(), text: t.text, cat: t.cat, done: false, from: d, src: t.id, ...(t.due ? { due: t.due } : {}), ...(t.mins ? { mins: t.mins } : {}), ...(t.rid ? { rid: t.rid } : {}) });
-      if (t.rid && !y.applied.includes(t.rid)) y.applied.push(t.rid);
-      commit();
+      const added = carryTask(d, t); commit();
+      if (!added) toast('Already on tomorrow (it repeats)');
     },
     drop({ d, id }) { const t = findTask(d, id); if (t) t.dropped = true; commit(); },
     undoTask({ d, id }) {
@@ -1060,6 +1214,8 @@
     title: (el, { d }) => { day(d).title = el.value.trim(); },
     desc: (el, { d }) => { day(d).desc = el.value; },
     note: (el, { d }) => { day(d).note = el.value; },
+    bed: (el, { d }) => { day(d).sleep.bed = okClock(el.value) ? el.value : ''; const o = document.getElementById('sleep-sum'); if (o) o.textContent = sleepText(peek(d)); },
+    wake: (el, { d }) => { day(d).sleep.wake = okClock(el.value) ? el.value : ''; const o = document.getElementById('sleep-sum'); if (o) o.textContent = sleepText(peek(d)); },
     mins: (el, { d }) => { day(d).cardio.mins = Math.max(0, Math.min(300, +el.value || 0)); },
     meal: (el, { d, k }) => { day(d).meals[k] = el.value; },
     well: (el, { d }) => { day(d).review.well = el.value; },
@@ -1296,6 +1452,7 @@
   setStatus('off');
   render();
   paintChrome();
+  paintTimer();
   matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', paintChrome);
   // Sync only starts once thumbnails are loaded, otherwise they would look deleted and be removed from the server.
   idb.open().then(() => idb.all()).then(t => { thumbs = t; if (Object.keys(t).length) render(); startSync(); });

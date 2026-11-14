@@ -1,0 +1,8 @@
+.claude
+.agents
+.mcp.json
+skills-lock.json
+serve.js
+supabase.sql
+.env*
+.gitignore

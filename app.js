@@ -1,0 +1,1114 @@
+(() => {
+  'use strict';
+
+  const KEY = 'daylog.v1';
+  const CATS = { placement: 'Placement', study: 'Study', college: 'College', health: 'Health', personal: 'Personal' };
+  const EVT = { deadline: 'Deadline', eval: 'Eval / Exam', holiday: 'Holiday', home: 'Home trip', other: 'Other' };
+  const CARDIO = { done: 'Done', trainer: 'Trainer missed', skipped: 'I skipped', rest: 'Holiday' };
+  const MEALS = { b: 'Breakfast', l: 'Lunch', s: 'Snacks', d: 'Dinner' };
+  const DIET = { yes: 'On plan', partly: 'Partly', no: 'Off plan' };
+  const CHIPS = { all: 'All', month: 'This month', reviewed: 'Reviewed', great: '80%+ days', cardio: 'Cardio done' };
+  const ICON = {
+    home: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
+    today: '<rect x="3" y="3" width="18" height="18" rx="5"/><path d="M12 8v8M8 12h8"/>',
+    review: '<path d="M20 14.5A8 8 0 1 1 9.5 4 6.5 6.5 0 0 0 20 14.5z"/>',
+    calendar: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+    stats: '<path d="M5 20V10M12 20V4M19 20v-7"/>',
+    settings: '<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>',
+  };
+  const ico = n => `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[n]}</svg>`;
+
+  // ---------- dates ----------
+  const pad = n => String(n).padStart(2, '0');
+  const iso = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const parse = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+  const add = (s, n) => { const d = parse(s); d.setDate(d.getDate() + n); return iso(d); };
+  const today = () => iso(new Date());
+  const diff = (a, b) => Math.round((parse(a) - parse(b)) / 864e5);
+  const nice = (s, opt) => parse(s).toLocaleDateString('en-IN', opt || { weekday: 'short', day: 'numeric', month: 'short' });
+  const LONG = { weekday: 'long', day: 'numeric', month: 'long' };
+  const rel = s => {
+    const n = diff(s, today());
+    if (n === 0) return 'Today';
+    if (n === 1) return 'Tomorrow';
+    if (n === -1) return 'Yesterday';
+    return n > 0 ? `in ${n} days` : `${-n} days ago`;
+  };
+
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const uid = () => Math.random().toString(36).slice(2, 10);
+
+  // ---------- storage ----------
+  const blankDay = () => ({
+    title: '', desc: '',
+    tasks: [], water: 0,
+    cardio: { status: '', mins: 60, makeup: false },
+    meals: { b: '', l: '', s: '', d: '' }, dietOk: '',
+    note: '',
+    review: { done: false, well: '', fix: '', rating: 0 },
+  });
+  const blankDb = () => ({
+    settings: { name: '', waterGoal: 8, glassMl: 250, followUrl: '', restAllowance: 4 },
+    plan: { b: '', l: '', s: '', d: '' },
+    days: {}, events: [],
+  });
+
+  // Everything read from storage, a backup file or the server goes through these, so a damaged or
+  // hand-edited file can neither crash a view nor smuggle markup into the page.
+  const obj = v => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+  const str = v => (typeof v === 'string' ? v : '');
+  const num = (v, lo, hi, def) => { v = Number(v); return Number.isFinite(v) ? Math.max(lo, Math.min(hi, Math.round(v))) : def; };
+  const pick = (v, set) => (typeof v === 'string' && Object.hasOwn(set, v) ? v : '');
+  const okMins = v => Number.isInteger(v) && v >= 5 && v <= 720;
+  const okDate = s => typeof s === 'string' && /^\d{4}-\d\d-\d\d$/.test(s) && iso(parse(s)) === s;
+  const safeId = (v, alt) => String(v ?? '').replace(/[^\w-]/g, '').slice(0, 24) || alt;
+  const cleanUrl = v => {
+    v = str(v).trim(); if (!v) return '';
+    if (!/^[a-z][a-z0-9+.-]*:/i.test(v)) v = 'https://' + v;
+    try { const u = new URL(v); return /^https?:$/.test(u.protocol) && u.hostname.includes('.') ? u.href : ''; } catch { return ''; }
+  };
+  const cleanTask = (t, i) => {
+    if (!t || typeof t !== 'object' || typeof t.text !== 'string') return null;
+    const out = { id: safeId(t.id, 't' + i), text: t.text, cat: pick(t.cat, CATS) || 'personal', done: !!t.done };
+    if (t.moved) out.moved = true;
+    if (t.dropped) out.dropped = true;
+    if (okDate(t.from)) out.from = t.from;
+    if (t.src != null) out.src = safeId(t.src, '');
+    if (okDate(t.due)) out.due = t.due;
+    if (okMins(t.mins)) out.mins = t.mins;
+    return out;
+  };
+  const cleanSettings = v => {
+    const b = blankDb().settings; v = obj(v);
+    return { name: str(v.name).slice(0, 40), waterGoal: num(v.waterGoal, 1, 20, b.waterGoal), glassMl: num(v.glassMl, 50, 1000, b.glassMl), followUrl: cleanUrl(v.followUrl), restAllowance: num(v.restAllowance, 0, 31, b.restAllowance) };
+  };
+  const cleanPlan = v => { v = obj(v); return { b: str(v.b), l: str(v.l), s: str(v.s), d: str(v.d) }; };
+  const cleanEvents = v => (Array.isArray(v) ? v : []).map((e, i) => {
+    if (!e || typeof e !== 'object' || !okDate(e.date) || typeof e.title !== 'string') return null;
+    const out = { id: safeId(e.id, 'e' + i), date: e.date, title: e.title, type: pick(e.type, EVT) || 'other' };
+    if (okDate(e.end) && e.end > e.date) out.end = e.end;
+    return out;
+  }).filter(Boolean);
+  const cleanDb = raw => {
+    raw = obj(raw); const days = {};
+    for (const [d, x] of Object.entries(obj(raw.days))) if (okDate(d) && x && typeof x === 'object') days[d] = x;
+    return { settings: cleanSettings(raw.settings), plan: cleanPlan(raw.plan), days, events: cleanEvents(raw.events) };
+  };
+
+  function load() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(KEY) || 'null');
+      return raw ? cleanDb(raw) : blankDb();
+    } catch { return blankDb(); }
+  }
+  let db = load();
+  const persist = () => { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch { toast('Could not save — storage is full or blocked'); } };
+  const save = () => { persist(); touch(); };
+
+  // Thumbnails are images, so they live in IndexedDB instead of localStorage.
+  let thumbs = {};
+  const idb = {
+    db: null,
+    open() {
+      return new Promise(res => {
+        try {
+          const r = indexedDB.open('daylog', 1);
+          r.onupgradeneeded = () => r.result.createObjectStore('thumbs');
+          r.onsuccess = () => { this.db = r.result; res(); };
+          r.onerror = () => res();
+        } catch { res(); }
+      });
+    },
+    all() {
+      return new Promise(res => {
+        const out = {}; if (!this.db) return res(out);
+        const c = this.db.transaction('thumbs').objectStore('thumbs').openCursor();
+        c.onsuccess = () => { const cur = c.result; if (cur) { out[cur.key] = cur.value; cur.continue(); } else res(out); };
+        c.onerror = () => res(out);
+      });
+    },
+    store(mode) { return this.db?.transaction('thumbs', mode).objectStore('thumbs'); },
+    put(k, v) { this.store('readwrite')?.put(v, k); },
+    del(k) { this.store('readwrite')?.delete(k); },
+    clear() { this.store('readwrite')?.clear(); },
+  };
+  const okImg = v => typeof v === 'string' && v.startsWith('data:image/');
+  const setThumb = (d, url) => { if (okImg(url)) { thumbs[d] = url; idb.put(d, url); } else { delete thumbs[d]; idb.del(d); } };
+
+  const fill = x => {
+    x = obj(x); const c = obj(x.cardio), m = obj(x.meals), r = obj(x.review);
+    const review = { done: !!r.done, well: str(r.well), fix: str(r.fix), rating: num(r.rating, 0, 5, 0) };
+    if (typeof r.at === 'string') review.at = r.at.slice(0, 40);
+    return {
+      title: str(x.title), desc: str(x.desc),
+      tasks: Array.isArray(x.tasks) ? x.tasks.map(cleanTask).filter(Boolean) : [],
+      water: num(x.water, 0, 40, 0),
+      cardio: { status: pick(c.status, CARDIO), mins: num(c.mins ?? 60, 0, 300, 60), makeup: !!c.makeup },
+      meals: { b: str(m.b), l: str(m.l), s: str(m.s), d: str(m.d) }, dietOk: pick(x.dietOk, DIET),
+      note: str(x.note), review,
+    };
+  };
+  // Two copies of one day that never met (first sign-in on a device that already has entries): keep both sides.
+  const mergeDay = (mine, theirs) => {
+    const a = fill(mine), b = fill(theirs), ids = new Set(a.tasks.map(t => t.id));
+    return {
+      ...a, title: a.title || b.title, desc: a.desc || b.desc, note: a.note || b.note,
+      tasks: [...a.tasks, ...b.tasks.filter(t => !ids.has(t.id))],
+      water: Math.max(a.water, b.water), cardio: a.cardio.status ? a.cardio : b.cardio,
+      meals: { b: a.meals.b || b.meals.b, l: a.meals.l || b.meals.l, s: a.meals.s || b.meals.s, d: a.meals.d || b.meals.d },
+      dietOk: a.dietOk || b.dietOk,
+      review: a.review.done ? a.review : b.review.done ? b.review
+        : { done: false, well: a.review.well || b.review.well, fix: a.review.fix || b.review.fix, rating: a.review.rating || b.review.rating },
+    };
+  };
+  const peek = d => (db.days[d] ? fill(db.days[d]) : blankDay());           // read only
+  const day = d => (db.days[d] = fill(db.days[d] || {}));                   // for writes
+
+  const hasContent = (x, d) => x.tasks.length || x.water || x.cardio.status || Object.values(x.meals).some(Boolean) || x.note || x.review.done || x.title || x.desc || thumbs[d];
+  const counted = x => x.tasks.filter(t => !t.dropped);
+  const pct = x => { const c = counted(x); return c.length ? c.filter(t => t.done).length / c.length : null; };
+  const titleOf = (d, x) => x.title || nice(d, LONG);
+  const postDates = () => { const t = today(); return Object.keys(db.days).filter(d => d <= t && hasContent(peek(d), d)).sort().reverse(); };
+  const streak = () => {
+    let n = 0, s = db.days[today()]?.review?.done ? today() : add(today(), -1);
+    while (db.days[s]?.review?.done) { n++; s = add(s, -1); }
+    return n;
+  };
+
+  const eventsOn = d => db.events.filter(e => e.date <= d && d <= (e.end || e.date));
+  const dueHere = d => deadlines().filter(x => x.t.due === d);
+  const upcoming = () => db.events.filter(e => (e.end || e.date) >= today()).sort((a, b) => a.date.localeCompare(b.date));
+
+  // ---------- state + routing ----------
+  const VIEWS_LIST = ['home', 'day', 'today', 'review', 'calendar', 'stats', 'settings'];
+  const state = { edit: null, view: 'home', date: today(), month: today().slice(0, 7), cmonth: today().slice(0, 7), sel: today(), focus: null, q: '', chip: 'all' };
+  function parseHash() {
+    const [v, d] = location.hash.slice(1).split('/');
+    if (!VIEWS_LIST.includes(v)) return false;
+    state.view = v;
+    if (okDate(d)) state.date = d;
+    else if (v === 'today' || v === 'review' || v === 'day') state.date = today();
+    return true;
+  }
+  function go(view, d) {
+    const h = '#' + view + (d ? '/' + d : '');
+    if (location.hash === h) { parseHash(); render(); window.scrollTo(0, 0); } else location.hash = h;
+  }
+
+  // ---------- theme (a per-device preference, not synced) ----------
+  const TKEY = 'daylog.theme';
+  const getTheme = () => { try { return localStorage.getItem(TKEY) || 'system'; } catch { return 'system'; } };
+  // Keeps the phone's browser bar the same colour as the page.
+  const paintChrome = () => {
+    const m = document.querySelector('meta[name=theme-color]');
+    if (m) m.content = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
+  };
+  function applyTheme(t) {
+    try { t === 'system' ? localStorage.removeItem(TKEY) : localStorage.setItem(TKEY, t); } catch { /* still applies for this visit */ }
+    if (t === 'system') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
+    paintChrome();
+  }
+
+  // ---------- bits ----------
+  function ring(p, size = 64) {
+    const r = 26, c = 2 * Math.PI * r, v = p ?? 0;
+    return `<svg class="ring" width="${size}" height="${size}" viewBox="0 0 64 64" role="img" aria-label="${p == null ? 'No tasks' : Math.round(v * 100) + '% done'}">
+      <circle cx="32" cy="32" r="${r}" class="ring-bg"/>
+      <circle cx="32" cy="32" r="${r}" class="ring-fg" stroke-dasharray="${c}" stroke-dashoffset="${c * (1 - v)}" transform="rotate(-90 32 32)"/>
+      <text x="32" y="37" text-anchor="middle">${p == null ? '–' : Math.round(v * 100) + '%'}</text></svg>`;
+  }
+  const catOptions = sel => Object.entries(CATS).map(([k, v]) => `<option value="${k}"${k === sel ? ' selected' : ''}>${v}</option>`).join('');
+  const seg = (act, d, opts, cur) => `<div class="seg">${Object.entries(opts).map(([k, v]) =>
+    `<button type="button" class="${cur === k ? 'on' : ''}" data-act="${act}" data-d="${d}" data-v="${k}" aria-pressed="${cur === k}">${v}</button>`).join('')}</div>`;
+
+  // A day's thumbnail: the uploaded image, or a generated cover built from the date and score.
+  function thumb(d, x, cls = '') {
+    const img = thumbs[d], p = pct(x), c = counted(x), dt = parse(d);
+    return `<div class="thumb ${cls}">
+      ${okImg(img) ? `<img src="${esc(img)}" alt="" loading="lazy">` : `<div class="gen wd-${dt.getDay()}">
+        <span class="gen-top"><span>${nice(d, { weekday: 'long' })}</span>${p != null ? `<span>${Math.round(p * 100)}%</span>` : ''}</span>
+        <span class="gen-bot"><span class="gen-day">${dt.getDate()}</span><span class="gen-mon">${nice(d, { month: 'short', year: 'numeric' })}</span></span></div>`}
+      ${c.length ? `<span class="badge">${c.filter(t => t.done).length}/${c.length} done</span>` : ''}
+      ${p != null ? `<span class="prog"><i style="width:${p * 100}%"></i></span>` : ''}</div>`;
+  }
+  function flairs(x) {
+    const f = [];
+    if (x.review.rating) f.push(`<span class="flair star">★ ${x.review.rating}</span>`);
+    if (x.review.done) f.push('<span class="flair ok">Reviewed</span>');
+    if (x.cardio.status) f.push(`<span class="flair f-${x.cardio.status}">Cardio · ${CARDIO[x.cardio.status].toLowerCase()}</span>`);
+    if (x.water) f.push(`<span class="flair">${x.water}/${db.settings.waterGoal} water</span>`);
+    if (x.dietOk) f.push(`<span class="flair">Diet · ${DIET[x.dietOk].toLowerCase()}</span>`);
+    return f.join('');
+  }
+  const initial = () => esc((db.settings.name.trim()[0] || 'D').toUpperCase());
+  // Follow opens the owner's own profile link (Settings). Until one is set it leads there instead.
+  const followBtn = () => {
+    const u = db.settings.followUrl;
+    if (!u) return '<a class="follow unset" href="#settings" data-act="followSetup">Add follow link</a>';
+    return `<a class="follow" href="${esc(u)}" target="_blank" rel="noopener noreferrer" title="Opens ${esc(new URL(u).hostname.replace(/^www\./, ''))}">Follow</a>`;
+  };
+
+  const CAL_ICO = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>';
+  const PEN_ICO = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></svg>';
+  const short = s => nice(s, { day: 'numeric', month: 'short' });
+  // "due Sat 18 Nov", "due tomorrow", "2 days overdue". Red when late or within two days.
+  function dueTag(t) {
+    if (!t.due) return '';
+    const n = diff(t.due, today()), open = !t.done && !t.dropped;
+    const txt = !open ? `due ${short(t.due)}` : n < 0 ? `${-n} day${n === -1 ? '' : 's'} overdue` : n === 0 ? 'due today' : n === 1 ? 'due tomorrow' : `due ${nice(t.due)}`;
+    return `<span class="due ${open && n < 0 ? 'late' : open && n <= 2 ? 'soon' : ''}" title="Deadline: ${nice(t.due, LONG)}">${CAL_ICO}${txt}</span>`;
+  }
+  const CLOCK_ICO = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>';
+  // How long a task should take. "45 min", "1 hr", "1.5 hr".
+  const DURS = [15, 30, 45, 60, 90, 120, 150, 180, 240, 300, 360, 480];
+  const fmtDur = m => (m < 60 ? `${m} min` : m % 30 === 0 ? `${m / 60} hr` : `${Math.floor(m / 60)} hr ${m % 60} min`);
+  const durTag = t => (t.mins ? `<span class="when" title="Takes about ${fmtDur(t.mins)}">${CLOCK_ICO}${fmtDur(t.mins)}</span>` : '');
+  const sumMins = list => list.reduce((n, t) => n + (t.mins || 0), 0);
+  const durInput = v => `<label class="duepick timepick" title="How long it takes (optional)">${CLOCK_ICO}
+    <select name="mins" aria-label="How long it takes (optional)" ${v ? '' : 'data-empty'}><option value="">Duration</option>${
+      [...new Set([...DURS, ...(v ? [v] : [])])].sort((a, b) => a - b).map(m => `<option value="${m}"${m === v ? ' selected' : ''}>${fmtDur(m)}</option>`).join('')}</select></label>`;
+  const dueInput = (v, d) => `<label class="duepick" title="Deadline (optional)">${CAL_ICO}<span class="duepick-lbl">Due</span>
+    <input type="date" name="due" value="${v || ''}" ${v ? '' : 'data-empty'} ${d ? `min="${d}"` : ''} aria-label="Deadline (optional)"></label>`;
+
+  function taskItem(d, t, review) {
+    if (state.edit === d + ':' + t.id) return `<li class="task editing">
+      <form class="editrow" data-form="editTask" data-d="${d}" data-id="${t.id}">
+        <input name="text" value="${esc(t.text)}" maxlength="140" required autocomplete="off" aria-label="Task">
+        <select name="cat" aria-label="Category">${catOptions(t.cat)}</select>
+        ${durInput(t.mins)}${dueInput(t.due, d)}
+        <span class="editbtns"><button type="button" class="btn ghost" data-act="cancelEdit">Cancel</button><button class="btn">Save</button></span>
+      </form></li>`;
+    const status = t.moved ? `<span class="tag">→ ${short(add(d, 1))}</span>` : t.dropped ? '<span class="tag">dropped</span>' : '';
+    const edit = `<button class="x" data-act="editTask" data-d="${d}" data-id="${t.id}" aria-label="Edit task" title="Edit">${PEN_ICO}</button>`;
+    const actions = review && !t.done
+      ? (t.moved || t.dropped
+        ? `<button class="link" data-act="undoTask" data-d="${d}" data-id="${t.id}">Undo</button>`
+        : `<button class="mini" data-act="carry" data-d="${d}" data-id="${t.id}">→ Tomorrow</button><button class="mini ghost" data-act="drop" data-d="${d}" data-id="${t.id}">Drop</button>${edit}`)
+      : `${edit}<button class="x" data-act="delTask" data-d="${d}" data-id="${t.id}" aria-label="Delete task" title="Delete">×</button>`;
+    return `<li class="task ${t.done ? 'done' : ''} ${t.dropped ? 'dropped' : ''}">
+      <button class="check" data-act="toggle" data-d="${d}" data-id="${t.id}" aria-label="${t.done ? 'Mark not done' : 'Mark done'}" aria-pressed="${!!t.done}"></button>
+      <span class="t-text">${esc(t.text)}${t.from ? ` <span class="tag">from ${short(t.from)}</span>` : ''}</span>
+      <span class="t-meta">${durTag(t)}<span class="chip c-${t.cat}">${CATS[t.cat] || esc(t.cat)}</span>${dueTag(t)}${status}</span>
+      <span class="t-act">${actions}</span></li>`;
+  }
+  const addTaskForm = (d, ph) => `<form class="addrow" data-form="addTask" data-d="${d}">
+    <input name="text" placeholder="${ph}" maxlength="140" required autocomplete="off" aria-label="New task">
+    <select name="cat" aria-label="Category">${catOptions()}</select>${durInput(0)}${dueInput('', d)}<button class="btn">Add</button></form>`;
+
+  // Open tasks that carry a deadline, wherever they were assigned. Moved tasks are skipped: their copy on the next day counts.
+  function deadlines() {
+    const out = [];
+    for (const d of Object.keys(db.days)) for (const t of peek(d).tasks) if (t.due && !t.done && !t.dropped && !t.moved) out.push({ d, t });
+    return out.sort((a, b) => a.t.due.localeCompare(b.t.due) || a.d.localeCompare(b.d));
+  }
+  function dueRow({ d, t }) {
+    const n = diff(t.due, today());
+    const count = n < 0 ? 'late' : n === 0 ? 'today' : `${n}d`;
+    return `<li class="event"><span class="dot e-task"></span>
+      <a class="e-main" href="#today/${d}"><b>${esc(t.text)}</b><span class="muted">${CATS[t.cat]} · due ${nice(t.due)}${d !== t.due ? ` · from ${short(d)}` : ''}</span></a>
+      <span class="count ${n <= 3 ? 'soon' : ''}">${count}</span></li>`;
+  }
+  // Dates and deadlines in one list, soonest first (overdue tasks lead).
+  const agenda = del => [...upcoming().map(e => ({ k: e.date, html: eventRow(e, del) })), ...deadlines().map(x => ({ k: x.t.due, html: dueRow(x) }))]
+    .sort((a, b) => a.k.localeCompare(b.k));
+
+  function eventRow(e, del) {
+    const n = diff(e.date, today());
+    const when = e.end && e.end !== e.date ? `${nice(e.date)} – ${nice(e.end)}` : nice(e.date);
+    const count = n > 0 ? `${n}d` : (e.end || e.date) >= today() ? 'now' : 'past';
+    return `<li class="event"><span class="dot e-${e.type}"></span>
+      <div class="e-main"><b>${esc(e.title)}</b><span class="muted">${EVT[e.type]} · ${when}</span></div>
+      <span class="count ${n >= 0 && n <= 3 ? 'soon' : ''}">${count}</span>
+      ${del ? `<button class="x" data-act="delEvent" data-id="${e.id}" aria-label="Delete event">×</button>` : ''}</li>`;
+  }
+
+  function cardioStats() {
+    let trainer = 0, makeup = 0;
+    for (const x of Object.values(db.days)) {
+      if (x.cardio?.status === 'trainer') trainer++;
+      if (x.cardio?.status === 'done' && x.cardio.makeup) makeup++;
+    }
+    return { trainer, makeup, owed: Math.max(0, trainer - makeup) };
+  }
+
+  const datebar = (title, sub, act = 'shift') => `<div class="datebar">
+    <button class="icon" data-act="${act}" data-n="-1" aria-label="Previous">‹</button>
+    <div class="datebar-mid"><h1>${title}</h1>${sub ? `<span class="muted">${sub}</span>` : ''}</div>
+    <button class="icon" data-act="${act}" data-n="1" aria-label="Next">›</button></div>`;
+
+  // ---------- home: the feed ----------
+  function vcard(d) {
+    const x = peek(d);
+    const f = flairs(x);
+    return `<a class="vcard" href="#day/${d}">${thumb(d, x)}
+      <div class="vbody"><h3>${esc(titleOf(d, x))}</h3>
+        <p class="vmeta">${rel(d)} · ${nice(d, { day: 'numeric', month: 'short', year: 'numeric' })}</p>
+        ${f ? `<p class="flairs">${f}</p>` : ''}</div></a>`;
+  }
+  function gridHtml() {
+    const q = state.q.trim().toLowerCase(), ym = today().slice(0, 7);
+    const all = postDates();
+    const list = all.filter(d => {
+      const x = peek(d);
+      if (state.chip === 'month' && !d.startsWith(ym)) return false;
+      if (state.chip === 'reviewed' && !x.review.done) return false;
+      if (state.chip === 'great' && !((pct(x) ?? 0) >= .8)) return false;
+      if (state.chip === 'cardio' && x.cardio.status !== 'done') return false;
+      if (!q) return true;
+      return [titleOf(d, x), x.desc, x.note, x.review.well, x.review.fix, ...x.tasks.map(t => t.text), ...Object.values(x.meals)].join('\n').toLowerCase().includes(q);
+    });
+    const t = today(), needToday = !q && state.chip === 'all' && !all.includes(t);
+    const ghost = needToday ? `<a class="vcard ghost" href="#today/${t}"><div class="thumb"><div class="gen empty"><span class="plus">+</span><span>Start today's post</span></div></div>
+      <div class="vbody"><h3>${nice(t, LONG)}</h3><p class="vmeta">Nothing logged yet today</p></div></a>` : '';
+    if (!list.length && !ghost) return `<p class="empty wide">${all.length ? 'No days match that.' : 'No days yet.'}</p>`;
+    return ghost + list.map(vcard).join('');
+  }
+  function viewHome() {
+    const n = postDates().length, s = streak(), nx = upcoming()[0];
+    return `
+    <section class="channel">
+      <span class="avatar lg" aria-hidden="true">${initial()}</span>
+      <div class="channel-info"><h1>${db.settings.name ? esc(db.settings.name) : 'Your channel'}</h1>
+        <p class="muted">${n} day${n === 1 ? '' : 's'} logged · ${s}-day review streak</p>
+        ${nx ? `<p class="next"><span class="dot e-${nx.type}"></span><span>Next up: <b>${esc(nx.title)}</b> · ${nx.date <= today() ? 'on now' : rel(nx.date).toLowerCase()}</span></p>` : ''}</div>
+      <div class="channel-actions">${followBtn()}</div>
+    </section>
+    <div class="chips" role="tablist">${Object.entries(CHIPS).map(([k, v]) => `<button class="${state.chip === k ? 'on' : ''}" data-act="chip" data-v="${k}" role="tab" aria-selected="${state.chip === k}">${v}</button>`).join('')}</div>
+    <div class="grid-feed" id="grid">${gridHtml()}</div>`;
+  }
+
+  // ---------- day: read a post ----------
+  function viewDay() {
+    const d = state.date, x = peek(d), s = db.settings, c = counted(x), ev = eventsOn(d);
+    const posts = postDates(), fl = flairs(x);
+    const older = posts.find(k => k < d), newer = [...posts].reverse().find(k => k > d);
+    const others = posts.filter(k => k !== d).sort((a, b) => Math.abs(diff(a, d)) - Math.abs(diff(b, d))).slice(0, 8);
+    const meals = Object.entries(MEALS).filter(([k]) => x.meals[k]);
+    const mark = t => (t.done ? '✓' : t.dropped ? '×' : t.moved ? '→' : '○');
+    const empty = !hasContent(x, d);
+    return `
+    <div class="watch">
+      <article class="watch-main">
+        ${thumb(d, x, 'hero')}
+        <h1 class="watch-title">${esc(titleOf(d, x))}</h1>
+        <div class="watch-bar">
+          <div class="watch-owner">
+            <span class="avatar" aria-hidden="true">${initial()}</span>
+            <div class="watch-by"><b>${s.name ? esc(s.name) : 'You'}</b><span class="muted">${posts.length} day${posts.length === 1 ? '' : 's'} logged</span></div>
+            ${followBtn()}
+          </div>
+          <div class="watch-actions">
+            ${older || newer ? `<span class="pill-pair">${older ? `<a class="pill" href="#day/${older}" aria-label="Older day" title="Older day">‹</a>` : ''}${newer ? `<a class="pill" href="#day/${newer}" aria-label="Newer day" title="Newer day">›</a>` : ''}</span>` : ''}
+            <a class="pill" href="#review/${d}">Review</a><a class="pill" href="#today/${d}">Edit</a></div>
+        </div>
+
+        <section class="descbox">
+          <p class="desc-meta">${nice(d, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })} · ${rel(d)}</p>
+          ${fl || ev.length ? `<p class="flairs">${fl}${ev.map(e => `<span class="flair"><span class="dot e-${e.type}"></span>${esc(e.title)}</span>`).join('')}</p>` : ''}
+          <p class="desc ${x.desc ? '' : 'none'}">${x.desc ? esc(x.desc) : empty ? 'Nothing logged for this day.' : 'No description yet. Open Edit to tell the story of the day.'}</p>
+        </section>
+
+        ${x.tasks.length ? `<section class="block"><h2>Tasks <span class="muted">${c.filter(t => t.done).length} of ${c.length} done</span></h2>
+          <ul class="rtasks">${(x.tasks).map(t => `<li class="${t.done ? 'ok' : ''}"><span class="rmark">${mark(t)}</span><span class="rtext">${esc(t.text)}</span><span class="t-meta">${durTag(t)}<span class="chip c-${t.cat}">${CATS[t.cat] || esc(t.cat)}</span>${dueTag(t)}</span></li>`).join('')}</ul></section>` : ''}
+
+        ${x.water || x.cardio.status || x.dietOk ? `<section class="statrow">
+          ${x.water ? `<div><b>${x.water}<small>/${s.waterGoal}</small></b><span>glasses of water</span></div>` : ''}
+          ${x.cardio.status ? `<div><b>${x.cardio.status === 'done' ? x.cardio.mins + '<small> min</small>' : CARDIO[x.cardio.status]}</b><span>cardio${x.cardio.makeup ? ' · make-up session' : ''}</span></div>` : ''}
+          ${x.dietOk ? `<div><b>${DIET[x.dietOk]}</b><span>diet</span></div>` : ''}</section>` : ''}
+
+        ${meals.length ? `<section class="block"><h2>What I ate</h2><dl class="meals-read">${meals.map(([k, v]) => `<div><dt>${v}</dt><dd>${esc(x.meals[k])}</dd></div>`).join('')}</dl></section>` : ''}
+        ${x.review.well || x.review.fix ? `<section class="block"><h2>Reflection</h2>
+          ${x.review.well ? `<p class="quote"><span>Went well</span>${esc(x.review.well)}</p>` : ''}
+          ${x.review.fix ? `<p class="quote"><span>To fix</span>${esc(x.review.fix)}</p>` : ''}</section>` : ''}
+        ${x.note ? `<section class="block"><h2>Notes</h2><p class="prose">${esc(x.note)}</p></section>` : ''}
+      </article>
+      ${others.length ? `<aside class="upnext"><h2>More days</h2>${others.map(k => { const y = peek(k); return `<a class="ncard" href="#day/${k}">${thumb(k, y, 'sm')}
+        <div><h3>${esc(titleOf(k, y))}</h3><p class="vmeta">${rel(k)}${y.review.rating ? ` · ★ ${y.review.rating}` : ''}</p></div></a>`; }).join('')}</aside>` : ''}
+    </div>`;
+  }
+
+  // ---------- today: write the post ----------
+  function viewToday() {
+    const d = state.date, x = peek(d), s = db.settings, p = pct(x), c = counted(x);
+    const up = agenda().slice(0, 4), todays = eventsOn(d), owed = cardioStats().owed;
+    const litres = n => (n * s.glassMl / 1000).toFixed(1).replace(/\.0$/, '');
+    const drops = Array.from({ length: Math.max(s.waterGoal, x.water) }, (_, i) =>
+      `<button class="drop ${i < x.water ? 'full' : ''}" data-act="water" data-d="${d}" data-n="${i + 1}" aria-label="${i + 1} glasses"></button>`).join('');
+
+    return `
+    ${datebar(nice(d, LONG), `${rel(d)}${x.review.done ? ' · reviewed' : ''}`)}
+    ${d !== today() ? `<a class="link center" href="#today">Jump to today</a>` : ''}
+    ${todays.length ? `<div class="banner">${todays.map(e => `<span><span class="dot e-${e.type}"></span>${esc(e.title)} <span class="muted">${EVT[e.type]}</span></span>`).join('')}</div>` : ''}
+
+    <section class="card post-edit">
+      <div class="pe-thumb">
+        <label class="thumb-pick">${thumb(d, x)}<span class="pick-cta">${thumbs[d] ? 'Change thumbnail' : 'Add thumbnail'}</span>
+          <input type="file" accept="image/*" data-thumb data-d="${d}" hidden></label>
+        ${thumbs[d] ? `<button class="link" data-act="thumbDel" data-d="${d}">Remove thumbnail</button>` : ''}
+      </div>
+      <div class="pe-fields">
+        <label class="field"><span>Title</span><input data-in="title" data-d="${d}" value="${esc(x.title)}" maxlength="100" placeholder="${esc(nice(d, LONG))}" autocomplete="off"></label>
+        <label class="field"><span>Description</span><textarea rows="3" data-in="desc" data-d="${d}" placeholder="Tell the story of the day…">${esc(x.desc)}</textarea></label>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><div><h2>Tasks</h2><span class="muted">${c.length ? `${c.filter(t => t.done).length} of ${c.length} done${sumMins(c) ? ` · ${fmtDur(sumMins(c.filter(t => t.done)))} of ${fmtDur(sumMins(c))}` : ''}` : 'Nothing assigned yet'}</span></div>${ring(p)}</div>
+      ${x.tasks.length ? `<ul class="tasks">${(x.tasks).map(t => taskItem(d, t)).join('')}</ul>` : ''}
+      ${addTaskForm(d, 'Add a task…')}
+    </section>
+
+    <section class="card">
+      <div class="card-head"><div><h2>Water</h2><span class="muted">${x.water} of ${s.waterGoal} glasses · ${litres(x.water)} L of ${litres(s.waterGoal)} L</span></div>
+        <div class="stepper"><button class="icon" data-act="waterAdd" data-d="${d}" data-n="-1" aria-label="One less glass">−</button><button class="icon solid" data-act="waterAdd" data-d="${d}" data-n="1" aria-label="One more glass">+</button></div></div>
+      <div class="drops">${drops}</div>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><div><h2>Cardio</h2><span class="muted">${[owed ? `Trainer owes you ${owed} session${owed > 1 ? 's' : ''}` : '', holidayLine(d.slice(0, 7)) + ' this month'].filter(Boolean).join(' · ')}</span></div>
+        <label class="mins"><input type="number" min="0" max="300" value="${x.cardio.mins}" data-in="mins" data-d="${d}" aria-label="Minutes"> min</label></div>
+      ${seg('cardio', d, CARDIO, x.cardio.status)}
+      ${x.cardio.status === 'done' && (owed || x.cardio.makeup) ? `<label class="checkline"><input type="checkbox" data-act="makeup" data-d="${d}" ${x.cardio.makeup ? 'checked' : ''}> This was a make-up for a session the trainer missed</label>` : ''}
+    </section>
+
+    <section class="card">
+      <div class="card-head"><div><h2>Diet</h2><span class="muted">What you actually ate</span></div></div>
+      <div class="meals">${Object.entries(MEALS).map(([k, v]) => `<label><span>${v}</span>
+        <textarea rows="1" data-in="meal" data-d="${d}" data-k="${k}" placeholder="${esc(db.plan[k] ? 'Plan: ' + db.plan[k] : '—')}">${esc(x.meals[k])}</textarea></label>`).join('')}</div>
+      ${seg('dietOk', d, DIET, x.dietOk)}
+    </section>
+
+    <section class="card">
+      <div class="card-head"><div><h2>Notes</h2><span class="muted">Anything else about the day</span></div></div>
+      <textarea rows="3" data-in="note" data-d="${d}" placeholder="What happened, how you felt, what you decided…">${esc(x.note)}</textarea>
+    </section>
+
+    ${up.length ? `<section class="card"><div class="card-head"><div><h2>Coming up</h2></div><a class="link" href="#calendar">Calendar</a></div><ul class="events">${up.map(r => r.html).join('')}</ul></section>` : ''}
+
+    <div class="row end"><a class="btn ghost big" href="#day/${d}">View post</a><a class="btn big" href="#review/${d}">${x.review.done ? 'Edit night review' : 'Start night review'} →</a></div>`;
+  }
+
+  function viewReview() {
+    const d = state.date, x = peek(d), tm = add(d, 1), y = peek(tm), s = db.settings;
+    const c = counted(x), done = c.filter(t => t.done), pending = x.tasks.filter(t => !t.done);
+    const undecided = pending.filter(t => !t.moved && !t.dropped).length;
+    return `
+    ${datebar('Night review', nice(d, LONG))}
+
+    <section class="card">
+      <div class="card-head"><div><h2>1 · How today went</h2><span class="muted">${c.length ? `${done.length} of ${c.length} tasks done${sumMins(c) ? ` · ${fmtDur(sumMins(done))} of ${fmtDur(sumMins(c))} planned` : ''}` : 'No tasks were assigned'}</span></div>${ring(pct(x))}</div>
+      <div class="facts">
+        <span><b>${x.water}/${s.waterGoal}</b> water</span>
+        <span><b>${x.cardio.status ? CARDIO[x.cardio.status] : 'Not logged'}</b> cardio</span>
+        <span><b>${x.dietOk ? DIET[x.dietOk] : 'Not logged'}</b> diet</span>
+      </div>
+      ${done.length ? `<ul class="tasks">${(done).map(t => taskItem(d, t, true)).join('')}</ul>` : ''}
+    </section>
+
+    <section class="card">
+      <div class="card-head"><div><h2>2 · What's left</h2><span class="muted">${pending.length ? (undecided ? `${undecided} to decide — move or drop` : 'All decided') : 'Nothing pending'}</span></div></div>
+      ${pending.length ? `<ul class="tasks">${(pending).map(t => taskItem(d, t, true)).join('')}</ul>` : '<p class="empty">Clean slate. Everything assigned got done.</p>'}
+    </section>
+
+    <section class="card">
+      <div class="card-head"><div><h2>3 · Assign tomorrow</h2><span class="muted">${nice(tm)} · ${y.tasks.length} task${y.tasks.length === 1 ? '' : 's'}${sumMins(y.tasks) ? ` · ${fmtDur(sumMins(y.tasks))} planned` : ''}</span></div></div>
+      ${eventsOn(tm).length ? `<div class="banner inset">${eventsOn(tm).map(e => `<span><span class="dot e-${e.type}"></span>${esc(e.title)}</span>`).join('')}</div>` : ''}
+      ${y.tasks.length ? `<ul class="tasks">${(y.tasks).map(t => taskItem(tm, t)).join('')}</ul>` : ''}
+      ${addTaskForm(tm, 'Task for tomorrow…')}
+    </section>
+
+    <section class="card">
+      <div class="card-head"><div><h2>4 · Reflect</h2></div></div>
+      <label class="field"><span>What went well</span><textarea rows="2" data-in="well" data-d="${d}">${esc(x.review.well)}</textarea></label>
+      <label class="field"><span>What to fix tomorrow</span><textarea rows="2" data-in="fix" data-d="${d}">${esc(x.review.fix)}</textarea></label>
+      <div class="field"><span>Rate the day</span><div class="stars">${[1, 2, 3, 4, 5].map(n =>
+        `<button class="${n <= x.review.rating ? 'on' : ''}" data-act="rate" data-d="${d}" data-n="${n}" aria-label="${n} of 5">★</button>`).join('')}</div></div>
+    </section>
+
+    <button class="btn big" data-act="finish" data-d="${d}">${x.review.done ? 'Update review' : 'Finish review and publish the day'}</button>`;
+  }
+
+  // What sits inside a calendar day: big markers on a phone, labelled pills on a wider screen. Two at most, then "+N".
+  const calMarks = list => !list.length ? '<span class="marks"></span>' : `<span class="marks">${list.slice(0, 2).map(m =>
+    `<span class="mk"><i class="dot ${m.cls}"></i><em>${esc(m.label)}</em></span>`).join('')}${list.length > 2 ? `<span class="mk more">+${list.length - 2}</span>` : ''}</span>`;
+
+  function viewCalendar() {
+    const [yy, mm] = state.month.split('-').map(Number);
+    const first = new Date(yy, mm - 1, 1), offset = (first.getDay() + 6) % 7, n = new Date(yy, mm, 0).getDate();
+    const cells = [];
+    for (let i = 0; i < offset; i++) cells.push('<span class="cell blank"></span>');
+    for (let i = 1; i <= n; i++) {
+      const d = `${yy}-${pad(mm)}-${pad(i)}`, x = peek(d), ev = eventsOn(d), p = pct(x);
+      const off = ev.some(e => e.type === 'holiday' || e.type === 'home'), due = dueHere(d);
+      cells.push(`<button class="cell ${d === today() ? 'is-today' : ''} ${d === state.sel ? 'is-sel' : ''} ${off ? 'is-off' : ''}" data-act="calSel" data-d="${d}" aria-label="${nice(d)}${ev.length || due.length ? ', ' + esc([...ev.map(e => e.title), ...due.map(x => 'due: ' + x.t.text)].join(', ')) : ''}">
+        <span class="num">${i}</span>
+        ${calMarks([
+          ...ev.map(e => ({ cls: 'e-' + e.type, label: e.title })),
+          ...(due.length ? [{ cls: 'e-task', label: due.length === 1 ? due[0].t.text : `${due.length} tasks due` }] : []),
+          ...(x.cardio.status === 'trainer' ? [{ cls: 'e-trainer', label: 'Trainer missed' }] : []),
+        ])}
+        ${p != null ? `<span class="bar"><i class="${p >= .8 ? 'hi' : p >= .5 ? 'mid' : 'lo'}" style="width:${Math.max(8, p * 100)}%"></i></span>` : ''}</button>`);
+    }
+    const d = state.sel, x = peek(d), ev = eventsOn(d), c = counted(x), up = agenda(true), dueSel = dueHere(d);
+    return `
+    ${datebar(first.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' }), '', 'calMove')}
+    <section class="card pad-s">
+      <div class="grid head">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map(w => `<span>${w}</span>`).join('')}</div>
+      <div class="grid">${cells.join('')}</div>
+      <div class="legend">${Object.entries(EVT).map(([k, v]) => `<span><span class="dot e-${k}"></span>${v}</span>`).join('')}<span><span class="dot e-task"></span>Task due</span><span><span class="dot e-trainer"></span>Trainer missed</span></div>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><div><h2>${nice(d, LONG)}</h2>
+        <span class="muted">${rel(d)}${c.length ? ` · ${c.filter(t => t.done).length}/${c.length} tasks` : ''}${x.cardio.status ? ` · cardio: ${CARDIO[x.cardio.status].toLowerCase()}` : ''}</span></div>
+        <span class="row"><a class="link" href="#day/${d}">Open</a><a class="link" href="#today/${d}">Edit</a></span></div>
+      ${ev.length || dueSel.length ? `<ul class="events">${ev.map(e => eventRow(e, true)).join('')}${dueSel.map(dueRow).join('')}</ul>` : ''}
+      <form class="evform" data-form="addEvent" data-d="${d}">
+        <input name="title" placeholder="Add a date — eval, deadline, holiday…" maxlength="80" required autocomplete="off" aria-label="Event title">
+        <select name="type" aria-label="Type">${Object.entries(EVT).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select>
+        <label class="until">until <input type="date" name="end" min="${d}" aria-label="End date (optional)"></label>
+        <button class="btn">Add</button>
+      </form>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><div><h2>Coming up</h2><span class="muted">${up.length ? `${up.length} date${up.length > 1 ? 's' : ''} and deadline${up.length > 1 ? 's' : ''} ahead` : 'Nothing ahead yet'}</span></div></div>
+      ${up.length ? `<ul class="events">${up.map(r => r.html).join('')}</ul>` : '<p class="empty">Add evals, placement deadlines and holidays above, or give a task a due date. Holidays tint the calendar so you can see when to go home or clear backlog.</p>'}
+    </section>`;
+  }
+
+  // ---------- cardio by month ----------
+  const ymShift = (ym, n) => { const [y, m] = ym.split('-').map(Number); return iso(new Date(y, m - 1 + n, 1)).slice(0, 7); };
+  const ymLabel = (ym, opt) => { const [y, m] = ym.split('-').map(Number); return new Date(y, m - 1, 1).toLocaleDateString('en-IN', opt || { month: 'long', year: 'numeric' }); };
+  function cardioMonth(ym) {
+    const [y, m] = ym.split('-').map(Number), n = new Date(y, m, 0).getDate(), out = { done: 0, trainer: 0, skipped: 0, rest: 0, days: [] };
+    for (let i = 1; i <= n; i++) {
+      const d = `${ym}-${pad(i)}`, st = db.days[d] ? peek(d).cardio.status : '';
+      if (st) out[st]++;
+      out.days.push({ d, st });
+    }
+    return out;
+  }
+  const holidayLine = ym => {
+    const allow = db.settings.restAllowance, used = cardioMonth(ym).rest;
+    return allow ? `${used} of ${allow} holidays used` : `${used} holiday${used === 1 ? '' : 's'}`;
+  };
+
+  function cardioCard() {
+    const ym = state.cmonth, now = today().slice(0, 7), cm = cardioMonth(ym), allow = db.settings.restAllowance, cs = cardioStats();
+    const [y, m] = ym.split('-').map(Number), offset = (new Date(y, m - 1, 1).getDay() + 6) % 7;
+    const over = Math.max(0, cm.rest - allow), left = Math.max(0, allow - cm.rest);
+    const boxes = Array.from({ length: Math.max(allow, cm.rest) }, (_, i) =>
+      `<span class="hbox ${i < cm.rest ? (i < allow ? 'used' : 'over') : ''}"></span>`).join('');
+    const cells = '<span class="mday blank"></span>'.repeat(offset) + cm.days.map(({ d, st }) => {
+      const what = `${nice(d)}: ${st ? CARDIO[st] : 'not logged'}`;
+      return `<a class="mday ${st ? 's-' + st : ''} ${d === today() ? 'is-today' : ''} ${d > today() ? 'future' : ''}" href="#today/${d}" title="${what}" aria-label="${what}">${+d.slice(8)}</a>`;
+    }).join('');
+    return `<section class="card cardio-month">
+      <div class="card-head"><div><h2>Cardio by month</h2><span class="muted">${cs.owed ? `Trainer owes you ${cs.owed} session${cs.owed > 1 ? 's' : ''} overall` : 'Trainer has nothing pending with you'}</span></div>
+        <div class="mnav"><button class="icon" data-act="cMove" data-n="-1" aria-label="Previous month">‹</button><button class="icon" data-act="cMove" data-n="1" aria-label="Next month" ${ym >= now ? 'disabled' : ''}>›</button></div></div>
+      <h3 class="mtitle">${ymLabel(ym)}</h3>
+      <div class="ctiles">
+        <div class="ctile k-trainer"><b>${cm.trainer}</b><span>trainer missed</span></div>
+        <div class="ctile k-rest ${over ? 'is-over' : ''}"><b>${cm.rest}${allow ? `<small>/${allow}</small>` : ''}</b><span>holidays taken</span></div>
+        <div class="ctile k-done"><b>${cm.done}</b><span>sessions done</span></div>
+        <div class="ctile k-skipped"><b>${cm.skipped}</b><span>I skipped</span></div>
+      </div>
+      ${allow || cm.rest ? `<div class="hmeter"><span class="hboxes" aria-hidden="true">${boxes}</span>
+        <span class="muted">${over ? `<b class="bad">${over} over</b> your ${allow} holidays` : allow ? `${left} of ${allow} holidays left${ym === now ? ' this month' : ''}` : ''}</span></div>` : ''}
+      <div class="mgrid head" aria-hidden="true">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map(w => `<span>${w}</span>`).join('')}</div>
+      <div class="mgrid">${cells}</div>
+      <div class="legend"><span><i class="sq s-done"></i>Done</span><span><i class="sq s-trainer"></i>Trainer missed</span><span><i class="sq s-rest"></i>Holiday</span><span><i class="sq s-skipped"></i>I skipped</span><span><i class="sq"></i>Not logged</span></div>
+    </section>`;
+  }
+  function cardioHistory() {
+    const now = today().slice(0, 7), allow = db.settings.restAllowance;
+    const data = Array.from({ length: 6 }, (_, i) => ymShift(now, -i)).map(ym => ({ ym, ...cardioMonth(ym) }));
+    if (!data.some(x => x.trainer || x.rest || x.done)) return '';
+    const max = Math.max(allow, ...data.map(x => Math.max(x.trainer, x.rest)), 1);
+    const bar = (n, cls, mark) => `<span class="hcell"><span class="hbar">${mark ? `<em style="left:${allow / max * 100}%"></em>` : ''}<i class="${cls}" style="width:${n / max * 100}%"></i></span><b>${n}</b></span>`;
+    return `<section class="card">
+      <div class="card-head"><div><h2>Last 6 months</h2><span class="muted">Tap a month to open it above${allow ? ` · the tick marks your ${allow}-holiday limit` : ''}</span></div></div>
+      <div class="hist">
+        <div class="hrow hhead" aria-hidden="true"><span></span><span>Trainer missed</span><span>Holidays</span></div>
+        ${data.map(x => `<button class="hrow ${x.ym === state.cmonth ? 'on' : ''}" data-act="cPick" data-v="${x.ym}" aria-label="${ymLabel(x.ym)}: trainer missed ${x.trainer}, holidays ${x.rest}">
+          <span class="hmon">${ymLabel(x.ym, x.ym.slice(0, 4) === now.slice(0, 4) ? { month: 'short' } : { month: 'short', year: '2-digit' })}</span>
+          ${bar(x.trainer, 's-trainer')}${bar(x.rest, x.rest > allow ? 's-over' : 's-rest', allow)}</button>`).join('')}
+      </div></section>`;
+  }
+
+  function viewStats() {
+    const t = today(), last = n => Array.from({ length: n }, (_, i) => add(t, i - n + 1));
+    const week = last(7).map(d => pct(peek(d))).filter(p => p != null);
+    const avg = week.length ? Math.round(week.reduce((a, b) => a + b, 0) / week.length * 100) + '%' : '–';
+    const ym = t.slice(0, 7);
+    const cardioDone = Object.entries(db.days).filter(([d, x]) => d.startsWith(ym) && x.cardio?.status === 'done').length;
+    const wDays = last(7).map(d => peek(d).water).filter(Boolean);
+    const wAvg = wDays.length ? (wDays.reduce((a, b) => a + b, 0) / wDays.length).toFixed(1).replace(/\.0$/, '') : '–';
+    const cs = cardioStats();
+    const chart = last(14).map(d => {
+      const p = pct(peek(d));
+      return `<a class="col" href="#day/${d}" title="${nice(d)}: ${p == null ? 'no tasks' : Math.round(p * 100) + '%'}">
+        <div class="col-track"><i class="${p == null ? 'none' : p >= .8 ? 'hi' : p >= .5 ? 'mid' : 'lo'}" style="height:${p == null ? 3 : Math.max(6, p * 100)}%"></i></div>
+        <span class="${d === t ? 'now' : ''}">${parse(d).getDate()}</span></a>`;
+    }).join('');
+    return `
+    <div class="datebar"><div class="datebar-mid"><h1>Stats</h1><span class="muted">How the last two weeks went</span></div></div>
+    <div class="tiles">
+      <div class="tile"><b>${streak()}</b><span>day review streak</span></div>
+      <div class="tile"><b>${avg}</b><span>tasks done, last 7 days</span></div>
+      <div class="tile"><b>${cardioDone}</b><span>cardio sessions this month</span></div>
+      <div class="tile"><b>${wAvg}</b><span>glasses a day, last 7 days</span></div>
+    </div>
+    <section class="card">
+      <div class="card-head"><div><h2>Task completion</h2><span class="muted">Last 14 days</span></div></div>
+      <div class="chart">${chart}</div>
+    </section>
+    ${cardioCard()}
+    ${cardioHistory()}`;
+  }
+
+  function viewSettings() {
+    const s = db.settings;
+    return `
+    <div class="datebar"><div class="datebar-mid"><h1>Settings</h1></div></div>
+    <section class="card">
+      <label class="field"><span>Your name</span><input data-in="set" data-k="name" value="${esc(s.name)}" maxlength="40" autocomplete="off"></label>
+      <div class="two">
+        <label class="field"><span>Water goal (glasses)</span><input type="number" min="1" max="20" data-in="set" data-k="waterGoal" value="${s.waterGoal}"></label>
+        <label class="field"><span>Glass size (ml)</span><input type="number" min="50" max="1000" step="50" data-in="set" data-k="glassMl" value="${s.glassMl}"></label>
+      </div>
+      <label class="field"><span>Cardio holidays allowed per month</span><input type="number" min="0" max="31" inputmode="numeric" data-in="set" data-k="restAllowance" value="${s.restAllowance}"></label>
+    </section>
+    <section class="card">
+      <div class="card-head"><div><h2>Appearance</h2><span class="muted">Saved on this device</span></div></div>
+      ${seg('theme', '', { system: 'Match device', light: 'Light', dark: 'Dark' }, getTheme())}
+    </section>
+    <section class="card">
+      <div class="card-head"><div><h2>Follow button</h2><span class="muted">Shown on your channel and on every day. It opens this link in a new tab.</span></div></div>
+      <label class="field"><span>Your profile link</span><input type="url" inputmode="url" data-in="set" data-k="followUrl" value="${esc(s.followUrl)}" placeholder="instagram.com/yourname" maxlength="300" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+    </section>
+    <section class="card">
+      <div class="card-head"><div><h2>Diet plan</h2><span class="muted">Shown as a hint on each day's diet card</span></div></div>
+      ${Object.entries(MEALS).map(([k, v]) => `<label class="field"><span>${v}</span><textarea rows="1" data-in="plan" data-k="${k}">${esc(db.plan[k])}</textarea></label>`).join('')}
+    </section>
+    ${syncCard()}
+    <section class="card">
+      <div class="card-head"><div><h2>Your data</h2><span class="muted">${sync.user ? 'Saved in this browser and in your account.' : 'Stored only in this browser.'} A backup file is still worth exporting now and then.</span></div></div>
+      <div class="row"><button class="btn" data-act="export">Export backup</button>
+        <label class="btn ghost">Import backup<input type="file" accept="application/json,.json" data-file hidden></label>
+        <button class="btn danger" data-act="reset">Erase everything</button></div>
+    </section>`;
+  }
+
+  // ---------- render ----------
+  const VIEWS = { home: viewHome, day: viewDay, today: viewToday, review: viewReview, calendar: viewCalendar, stats: viewStats, settings: viewSettings };
+  const NAV = [['home', 'Home'], ['today', 'Today'], ['review', 'Review'], ['calendar', 'Calendar'], ['stats', 'Stats'], ['settings', 'Settings']];
+  const app = document.getElementById('app'), nav = document.getElementById('nav');
+  nav.innerHTML = NAV.map(([v, label]) => `<a href="#${v}" data-v="${v}">${ico(v)}<span>${label}</span></a>`).join('');
+
+  // A re-render can arrive while you are typing (a sync finishing). Remember the field and caret so nothing is lost.
+  function heldFocus() {
+    const a = document.activeElement;
+    if (!a || !app.contains(a) || !/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) || a.type === 'file') return null;
+    const at = k => (a.dataset[k] ? `[data-${k}="${a.dataset[k]}"]` : '');
+    const f = a.form?.dataset.form ? `form[data-form="${a.form.dataset.form}"]${a.form.dataset.d ? `[data-d="${a.form.dataset.d}"]` : ''} ` : '';
+    const sel = a.dataset.in ? `[data-in="${a.dataset.in}"]${at('d')}${at('k')}` : f && a.name ? `${f}[name="${a.name}"]` : '';
+    if (!sel) return null;
+    let s = null, e = null; try { s = a.selectionStart; e = a.selectionEnd; } catch { /* number and date fields have no caret */ }
+    return { sel, s, e, value: a.dataset.in ? null : a.value };
+  }
+  function render() {
+    const held = state.focus ? null : heldFocus(), strip = app.querySelector('.chips')?.scrollLeft || 0;
+    app.className = 'v-' + state.view;
+    app.innerHTML = VIEWS[state.view]();
+    if (strip) { const c = app.querySelector('.chips'); if (c) c.scrollLeft = strip; }
+    const active = state.view === 'day' ? 'home' : state.view;
+    nav.querySelectorAll('a').forEach(a => {
+      const on = a.dataset.v === active;
+      a.classList.toggle('on', on);
+      on ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
+    });
+    const me = document.getElementById('sync'); if (me) me.textContent = (db.settings.name.trim()[0] || 'D').toUpperCase();
+    app.querySelectorAll('textarea').forEach(grow);
+    if (state.focus) { app.querySelector(state.focus)?.focus(); state.focus = null; }
+    else if (held) {
+      const el = app.querySelector(held.sel);
+      if (el) {
+        if (held.value != null) el.value = held.value;
+        el.focus({ preventScroll: true });
+        if (held.s != null) try { el.setSelectionRange(held.s, held.e); } catch { /* not a text field */ }
+      }
+    }
+  }
+  const grow = el => { el.style.height = 'auto'; el.style.height = el.scrollHeight + 2 + 'px'; };
+  const commit = () => { save(); render(); };
+
+  let toastTimer;
+  function toast(msg) {
+    const el = document.getElementById('toast');
+    el.textContent = msg; el.classList.add('show');
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+  }
+
+  async function makeThumb(file) {
+    // 'from-image' respects the rotation a phone camera stores, so portrait photos do not come out sideways
+    const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => createImageBitmap(file));
+    const W = 640, H = 360, s = Math.max(W / bmp.width, H / bmp.height);
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    c.getContext('2d').drawImage(bmp, (W - bmp.width * s) / 2, (H - bmp.height * s) / 2, bmp.width * s, bmp.height * s);
+    bmp.close?.();
+    return c.toDataURL('image/jpeg', 0.8);
+  }
+
+  // ---------- actions ----------
+  const findTask = (d, id) => day(d).tasks.find(t => t.id === id);
+  const A = {
+    shift({ n }) { state.date = add(state.date, +n); history.replaceState(null, '', `#${state.view}/${state.date}`); render(); },
+    chip({ v }) { state.chip = v; render(); },
+    theme({ v }) { applyTheme(v); render(); },
+    themeFlip() {
+      const t = getTheme(), dark = t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+      applyTheme(dark ? 'light' : 'dark'); if (state.view === 'settings') render();
+    },
+
+    editTask({ d, id }) { state.edit = d + ':' + id; state.focus = `form[data-form="editTask"][data-id="${id}"] input[name=text]`; render(); },
+    cancelEdit() { state.edit = null; render(); },
+    followSetup() { state.focus = '[data-k="followUrl"]'; toast('Paste your profile link to switch on the Follow button'); },
+
+    toggle({ d, id }) {
+      const t = findTask(d, id);
+      if (t) {
+        t.done = !t.done;
+        if (t.done) {
+          delete t.dropped;
+          // done after all: take back the copy that was carried to tomorrow, unless that copy is already ticked off
+          if (t.moved) { const y = day(add(d, 1)); y.tasks = y.tasks.filter(k => k.src !== id || k.done); delete t.moved; }
+        }
+      }
+      commit();
+    },
+    delTask({ d, id }) { const x = day(d); x.tasks = x.tasks.filter(t => t.id !== id); commit(); },
+    carry({ d, id }) {
+      const t = findTask(d, id); if (!t) return;
+      t.moved = true;
+      day(add(d, 1)).tasks.push({ id: uid(), text: t.text, cat: t.cat, done: false, from: d, src: t.id, ...(t.due ? { due: t.due } : {}), ...(t.mins ? { mins: t.mins } : {}) });
+      commit();
+    },
+    drop({ d, id }) { const t = findTask(d, id); if (t) t.dropped = true; commit(); },
+    undoTask({ d, id }) {
+      const t = findTask(d, id); if (!t) return;
+      if (t.moved) { const y = day(add(d, 1)); y.tasks = y.tasks.filter(k => k.src !== id); }
+      delete t.moved; delete t.dropped; commit();
+    },
+
+    water({ d, n }) { const x = day(d); x.water = x.water === +n ? +n - 1 : +n; commit(); },
+    waterAdd({ d, n }) { const x = day(d); x.water = Math.max(0, Math.min(40, x.water + +n)); commit(); },
+    cardio({ d, v }) {
+      const c = day(d).cardio; c.status = c.status === v ? '' : v; if (c.status !== 'done') c.makeup = false; commit();
+      if (c.status === 'rest' && db.settings.restAllowance) {
+        const allow = db.settings.restAllowance, used = cardioMonth(d.slice(0, 7)).rest;
+        toast(used > allow ? `That is holiday ${used} this month, ${used - allow} over your ${allow}` : `Holiday ${used} of ${allow} this month · ${allow - used} left`);
+      }
+    },
+    cMove({ n }) { const nx = ymShift(state.cmonth, +n); if (nx <= today().slice(0, 7)) { state.cmonth = nx; render(); } },
+    cPick({ v }) { state.cmonth = v; render(); },
+    makeup({ d }) { const c = day(d).cardio; c.makeup = !c.makeup; commit(); },
+    dietOk({ d, v }) { const x = day(d); x.dietOk = x.dietOk === v ? '' : v; commit(); },
+    rate({ d, n }) { const r = day(d).review; r.rating = r.rating === +n ? 0 : +n; commit(); },
+    finish({ d }) {
+      const r = day(d).review; r.done = true; r.at = new Date().toISOString();
+      save(); go('day', d); toast('Review saved. Sleep well.');
+    },
+    thumbDel({ d }) { setThumb(d, null); commit(); },
+
+    calMove({ n }) { const [y, m] = state.month.split('-').map(Number); const d = new Date(y, m - 1 + +n, 1); state.month = iso(d).slice(0, 7); render(); },
+    calSel({ d }) { state.sel = d; render(); },
+    delEvent({ id }) { db.events = db.events.filter(e => e.id !== id); commit(); },
+
+    export() {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([JSON.stringify({ ...db, thumbs }, null, 2)], { type: 'application/json' }));
+      a.download = `daylog-backup-${today()}.json`; document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10000);   // revoking straight away cancels the download in Safari and Firefox
+    },
+    reset() {
+      const where = sync.user ? ' It will also be erased from your account and your other devices.' : '';
+      if (confirm(`Erase every day, task, thumbnail and date?${where} This cannot be undone.`)) { db = blankDb(); thumbs = {}; idb.clear(); commit(); toast('Everything erased'); }
+    },
+    syncNow() { runSync(); },
+    signOut() { sync.client?.auth.signOut(); },
+  };
+
+  const F = {
+    addTask(f, { d }) {
+      const text = f.text.value.trim(); if (!text) return;
+      const due = okDate(f.due.value) ? f.due.value : undefined;
+      const mins = +f.mins.value;
+      day(d).tasks.push({ id: uid(), text, cat: f.cat.value, done: false, ...(due ? { due } : {}), ...(okMins(mins) ? { mins } : {}) });
+      state.focus = `form[data-form="addTask"][data-d="${d}"] input`;
+      commit();
+    },
+    editTask(f, { d, id }) {
+      const t = findTask(d, id), text = f.text.value.trim(); if (!t || !text) return;
+      t.text = text; t.cat = f.cat.value in CATS ? f.cat.value : t.cat;
+      if (okDate(f.due.value)) t.due = f.due.value; else delete t.due;
+      if (okMins(+f.mins.value)) t.mins = +f.mins.value; else delete t.mins;
+      // keep the copy that was carried to tomorrow in step with the original
+      if (t.moved) day(add(d, 1)).tasks.filter(k => k.src === id).forEach(k => { k.text = t.text; k.cat = t.cat; if (t.due) k.due = t.due; else delete k.due; if (t.mins) k.mins = t.mins; else delete k.mins; });
+      state.edit = null; commit();
+    },
+    addEvent(f, { d }) {
+      const title = f.title.value.trim(); if (!title) return;
+      const end = f.end.value && f.end.value > d ? f.end.value : undefined;
+      db.events.push({ id: uid(), date: d, end, title, type: f.type.value });
+      commit();
+    },
+    async auth(f, _, e) {
+      const signup = e.submitter?.value === 'signup', btns = f.querySelectorAll('button');
+      const creds = { email: f.email.value.trim(), password: f.password.value };
+      btns.forEach(b => (b.disabled = true));
+      try {
+        const { data, error } = signup ? await sync.client.auth.signUp(creds) : await sync.client.auth.signInWithPassword(creds);
+        if (error) toast(error.message);
+        else if (signup && !data.session) toast('Account created. Confirm from your email, then sign in.');
+      } catch { toast('Could not reach the sync service'); }
+      btns.forEach(b => (b.disabled = false));
+    },
+    search() { document.getElementById('q').blur(); if (state.view !== 'home') go('home'); },
+  };
+
+  const I = {
+    title: (el, { d }) => { day(d).title = el.value.trim(); },
+    desc: (el, { d }) => { day(d).desc = el.value; },
+    note: (el, { d }) => { day(d).note = el.value; },
+    mins: (el, { d }) => { day(d).cardio.mins = Math.max(0, Math.min(300, +el.value || 0)); },
+    meal: (el, { d, k }) => { day(d).meals[k] = el.value; },
+    well: (el, { d }) => { day(d).review.well = el.value; },
+    fix: (el, { d }) => { day(d).review.fix = el.value; },
+    plan: (el, { k }) => { db.plan[k] = el.value; },
+    set: (el, { k }) => {
+      if (k === 'name') { db.settings.name = el.value.trim(); document.getElementById('sync').textContent = (db.settings.name[0] || 'D').toUpperCase(); }
+      else if (k === 'followUrl') db.settings.followUrl = cleanUrl(el.value);
+      else if (k === 'restAllowance') db.settings.restAllowance = num(el.value === '' ? 4 : el.value, 0, 31, 4);
+      else if (k === 'waterGoal') db.settings.waterGoal = Math.max(1, Math.min(20, Math.round(+el.value) || 8));
+      else if (k === 'glassMl') db.settings.glassMl = Math.max(50, Math.min(1000, Math.round(+el.value) || 250));
+    },
+  };
+
+  document.addEventListener('click', e => {
+    const el = e.target.closest('[data-act]');
+    if (el && A[el.dataset.act]) A[el.dataset.act](el.dataset, el);
+  });
+  document.addEventListener('submit', e => {
+    const f = e.target.closest('[data-form]'); if (!f) return;
+    e.preventDefault(); document.activeElement?.blur?.(); F[f.dataset.form]?.(f, f.dataset, e);
+  });
+  document.addEventListener('input', e => {
+    const el = e.target;
+    if (el.id === 'q') {
+      state.q = el.value;
+      if (state.view !== 'home') go('home'); else document.getElementById('grid').innerHTML = gridHtml();
+      return;
+    }
+    if (el.tagName === 'TEXTAREA') grow(el);
+    if (el.name === 'due' || el.name === 'mins') el.toggleAttribute('data-empty', !el.value);
+    if (el.dataset.in && I[el.dataset.in]) { I[el.dataset.in](el, el.dataset); save(); }
+  });
+  document.addEventListener('change', e => {
+    const el = e.target;
+    if (el.matches('[data-thumb]') && el.files[0]) {
+      if (!idb.db) return toast('This browser cannot store images');
+      const d = el.dataset.d;
+      makeThumb(el.files[0]).then(url => { day(d); setThumb(d, url); commit(); }).catch(() => toast('Could not read that image'));
+      return;
+    }
+    if (!el.matches('[data-file]') || !el.files[0]) return;
+    el.files[0].text().then(txt => {
+      let raw; try { raw = JSON.parse(txt); } catch { raw = null; }
+      el.value = '';                                            // so picking the same file again still fires
+      if (!raw || typeof raw !== 'object' || !raw.days || typeof raw.days !== 'object') return toast('That file is not a Daylog backup');
+      if (!confirm('Replace everything in this browser with the backup?')) return;
+      db = cleanDb(raw);
+      thumbs = {}; idb.clear(); Object.entries(obj(raw.thumbs)).forEach(([d, url]) => { if (okDate(d)) setThumb(d, url); });
+      commit(); toast('Backup imported');
+    }).catch(() => toast('Could not read that file'));
+  });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && state.edit) { state.edit = null; render(); } });
+  window.addEventListener('hashchange', () => { if (parseHash()) { state.edit = null; render(); window.scrollTo(0, 0); } });
+
+  // ---------- sync (Supabase) ----------
+  // Every day ("day:DATE"), every thumbnail ("thumb:DATE") and one "meta" doc (settings, diet plan, dates) is a row.
+  // `shadow` holds a hash of what last agreed with the server and `at` the server timestamp we saw, so a sync
+  // only downloads rows that changed and can tell local edits from remote ones.
+  const SKEY = 'daylog.sync', TABLE = 'daylog_docs';
+  const SDK = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js';
+  const cfg = window.DAYLOG_CONFIG || {};
+  const sync = { on: !!(cfg.supabaseUrl && cfg.supabaseAnonKey), client: null, user: null, status: 'off', msg: '', busy: false, again: false, timer: 0, last: 0 };
+  let meta = (() => { try { return JSON.parse(localStorage.getItem(SKEY)) || {}; } catch { return {}; } })();
+  meta = { uid: meta.uid || null, shadow: meta.shadow || {}, at: meta.at || {} };
+  const saveMeta = () => { try { localStorage.setItem(SKEY, JSON.stringify(meta)); } catch { /* retried next sync */ } };
+
+  const sortKeys = v => Array.isArray(v) ? v.map(sortKeys)
+    : v && typeof v === 'object' ? Object.keys(v).sort().reduce((o, k) => { if (v[k] !== undefined) o[k] = sortKeys(v[k]); return o; }, {}) : v;
+  const hash = v => {
+    const s = JSON.stringify(sortKeys(v)); let a = 0xdeadbeef, b = 0x41c6ce57;
+    for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); }
+    a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+    b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+    return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
+  };
+  const metaDoc = x => ({ settings: x.settings, plan: x.plan, events: x.events });
+  const BLANK_META = hash(metaDoc(blankDb()));
+  const isThumb = k => k.startsWith('thumb:');
+  const syncable = k => !isThumb(k) || !!idb.db;          // without IndexedDB we never touch thumbnails on the server
+  const docKeys = () => ['meta', ...Object.keys(db.days).map(d => 'day:' + d), ...Object.keys(thumbs).map(d => 'thumb:' + d)].filter(syncable);
+  const getDoc = k => (k === 'meta' ? metaDoc(db) : isThumb(k) ? (thumbs[k.slice(6)] ? { img: thumbs[k.slice(6)] } : undefined) : db.days[k.slice(4)]);
+  const setDoc = (k, v) => {
+    if (isThumb(k)) return setThumb(k.slice(6), v?.img);
+    if (k !== 'meta') { if (okDate(k.slice(4)) && v && typeof v === 'object') db.days[k.slice(4)] = v; return; }
+    v = obj(v); db.settings = cleanSettings(v.settings); db.plan = cleanPlan(v.plan); db.events = cleanEvents(v.events);
+  };
+  const delDoc = k => { if (isThumb(k)) setThumb(k.slice(6), null); else if (k !== 'meta') delete db.days[k.slice(4)]; };
+
+  const STATUS = { off: 'Sync is off', out: 'Not signed in', syncing: 'Syncing…', ok: 'Synced', error: 'Sync failed', offline: 'Offline — changes will sync when you are back online' };
+  const statusText = () => STATUS[sync.status] + (sync.status === 'error' && sync.msg ? `: ${sync.msg}` : '');
+  function setStatus(s, msg = '') {
+    sync.status = s; sync.msg = msg;
+    const dot = document.getElementById('sync');
+    if (dot) { dot.className = 'avatar me s-' + s; dot.title = statusText(); dot.setAttribute('aria-label', 'Account and sync: ' + statusText()); }
+    const el = document.getElementById('sync-status');
+    if (el) el.textContent = statusText();
+  }
+
+  function touch() {
+    if (!sync.user) return;
+    clearTimeout(sync.timer); sync.timer = setTimeout(runSync, 1500);
+  }
+
+  async function runSync() {
+    if (!sync.client || !sync.user) return;
+    if (sync.busy) { sync.again = true; return; }
+    sync.busy = true; clearTimeout(sync.timer); setStatus('syncing');
+    const uid = sync.user.id, tbl = () => sync.client.from(TABLE);
+    try {
+      // 1. list what the account has, then download only the rows that changed since we last looked
+      const at = new Map(), remote = new Map(), sh = meta.shadow, seen = meta.at;
+      for (let from = 0; ; from += 1000) {
+        const { data, error } = await tbl().select('key,updated_at').order('key').range(from, from + 999);
+        if (error) throw error;
+        data.forEach(r => { if (syncable(r.key)) at.set(r.key, Date.parse(r.updated_at)); });
+        if (data.length < 1000) break;
+      }
+      const need = [...at.keys()].filter(k => sh[k] == null || seen[k] !== at.get(k));
+      for (let i = 0; i < need.length; i += 40) {
+        const { data, error } = await tbl().select('key,data').in('key', need.slice(i, i + 40));
+        if (error) throw error;
+        data.forEach(r => remote.set(r.key, r.data));
+      }
+      if (sync.user?.id !== uid) return;
+
+      // 2. merge into local. Local edits not yet uploaded win; everything else follows the server.
+      let changed = false;
+      for (const k of new Set([...at.keys(), ...docKeys(), ...Object.keys(sh).filter(syncable)])) {
+        const loc = getDoc(k), lh = loc === undefined ? null : hash(loc);
+        const dirty = lh !== (sh[k] ?? (k === 'meta' ? BLANK_META : null));
+        if (at.has(k)) {
+          const r = remote.get(k), rh = remote.has(k) ? hash(r) : sh[k];
+          if (lh === rh) sh[k] = rh;
+          else if (!dirty && remote.has(k)) { setDoc(k, r); sh[k] = rh; changed = true; }
+          else if (k === 'meta' && remote.has(k) && sh[k] !== rh) {   // both sides changed: keep local settings, union the dates
+            const ids = new Set(db.events.map(e => e.id));
+            cleanEvents(r?.events).forEach(e => { if (!ids.has(e.id)) db.events.push(e); });
+            changed = true;
+          }
+          else if (k.startsWith('day:') && remote.has(k) && sh[k] == null && loc !== undefined) {   // same day written on two devices before they ever synced
+            db.days[k.slice(4)] = mergeDay(loc, r); changed = true;
+          }
+          seen[k] = at.get(k);
+        } else if (sh[k] != null) {                                   // was synced before, now gone from the server
+          if (!dirty) { delDoc(k); changed = true; }
+          delete sh[k]; delete seen[k];
+        }
+      }
+      if (changed) { persist(); render(); }
+
+      // 3. push what differs from the server
+      const up = [], pending = {}, now = new Date().toISOString(), local = new Set(docKeys());
+      for (const k of local) {
+        const d = getDoc(k), h = hash(d);
+        if (sh[k] === h || (k === 'meta' && sh[k] == null && h === BLANK_META)) continue;
+        up.push({ user_id: uid, key: k, data: sortKeys(d), updated_at: now }); pending[k] = h;
+      }
+      const gone = Object.keys(sh).filter(k => syncable(k) && !local.has(k));
+      for (let i = 0; i < up.length; i += 20) {
+        const part = up.slice(i, i + 20);
+        const { error } = await tbl().upsert(part, { onConflict: 'user_id,key' });
+        if (error) throw error;
+        part.forEach(r => { sh[r.key] = pending[r.key]; seen[r.key] = Date.parse(now); });
+      }
+      for (let i = 0; i < gone.length; i += 40) {
+        const part = gone.slice(i, i + 40);
+        const { error } = await tbl().delete().in('key', part);
+        if (error) throw error;
+        part.forEach(k => { delete sh[k]; delete seen[k]; });
+      }
+      sync.last = Date.now(); setStatus('ok');
+    } catch (err) {
+      setStatus(navigator.onLine === false ? 'offline' : 'error', err?.message || '');
+    } finally {
+      saveMeta(); sync.busy = false;
+      if (sync.again) { sync.again = false; touch(); }
+      else if (sync.status === 'syncing') setStatus(sync.user ? 'ok' : 'out');   // bailed out early (account changed mid-sync)
+    }
+  }
+
+  function syncCard() {
+    const head = (t, sub) => `<div class="card-head"><div><h2>${t}</h2><span class="muted">${sub}</span></div></div>`;
+    if (!sync.on) return `<section class="card">${head('Sync', 'Off. Add your Supabase project URL and key to config.js to sign in and use Daylog on every device.')}</section>`;
+    if (!sync.client) return `<section class="card">${head('Sync', 'Could not reach the sync service. Check your connection and reload.')}</section>`;
+    if (!sync.user) return `<section class="card">${head('Sync', 'Sign in to keep your days on every device. What is already in this browser gets uploaded.')}
+      <form class="authform" data-form="auth">
+        <input type="email" name="email" placeholder="Email" required autocomplete="email" aria-label="Email">
+        <input type="password" name="password" placeholder="Password (6+ characters)" minlength="6" required autocomplete="current-password" aria-label="Password">
+        <div class="row"><button class="btn" value="signin">Sign in</button><button class="btn ghost" value="signup">Create account</button></div>
+      </form></section>`;
+    return `<section class="card">${head('Sync', `Signed in as ${esc(sync.user.email)}`)}
+      <p class="empty" id="sync-status">${esc(statusText())}</p>
+      <div class="row"><button class="btn" data-act="syncNow">Sync now</button><button class="btn ghost" data-act="signOut">Sign out</button></div></section>`;
+  }
+
+  function initSync() {
+    sync.client = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey);
+    sync.client.auth.onAuthStateChange((_, session) => setTimeout(() => {
+      const u = session?.user || null, was = sync.user?.id || null;
+      if ((u?.id || null) === was && sync.status !== 'off') return;
+      sync.user = u;
+      if (u) {
+        if (meta.uid !== u.id) { meta = { uid: u.id, shadow: {}, at: {} }; saveMeta(); }   // different account: merge, never wipe
+        runSync();
+      } else setStatus('out');
+      if (state.view === 'settings') render();
+    }, 0));
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - sync.last > 30000) runSync(); });
+    window.addEventListener('online', runSync);
+  }
+  function startSync() {
+    if (!sync.on) return;
+    setStatus('out');
+    if (window.supabase) return initSync();
+    const s = document.createElement('script');
+    s.src = SDK; s.onload = () => { initSync(); if (state.view === 'settings') render(); };
+    s.onerror = () => setStatus('offline');
+    document.head.append(s);
+  }
+
+  // ---------- boot ----------
+  parseHash();
+  setStatus('off');
+  render();
+  paintChrome();
+  matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', paintChrome);
+  // Sync only starts once thumbnails are loaded, otherwise they would look deleted and be removed from the server.
+  idb.open().then(() => idb.all()).then(t => { thumbs = t; if (Object.keys(t).length) render(); startSync(); });
+})();

@@ -578,3 +578,78 @@ button.hrow:hover { background: var(--raised); }
 @media (min-width: 720px) { .cell { aspect-ratio: auto; min-height: 92px; } }
 @media (min-width: 1000px) { main.v-calendar { max-width: 1100px; } .mk { font-size: 12px; padding: 3px 7px; } .cell { min-height: 100px; } }
 @media (max-width: 719px) { .marks { flex-wrap: nowrap; gap: 3px; } .mk .dot { width: 9px; height: 9px; } .mk .e-task { width: 8px; height: 8px; } .mk .e-trainer { width: 10px; height: 10px; } .mk.more { font-size: 10px; letter-spacing: -0.02em; } }
+
+/* ---------- repeating tasks ---------- */
+.rep { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; color: var(--muted); background: var(--raised); flex: none; }
+.rep.big { width: 28px; height: 28px; border-radius: 8px; color: var(--ink); }
+.task.done .rep { background: none; }
+.addrow .reppick { order: 5; }
+.addrow .duepick:not(.timepick):not(.reppick) { order: 6; }
+.duepick.reppick { padding-right: 0; }
+.duepick.reppick select { flex: 1 1 auto; min-width: 0; width: auto; height: 100%; border: 0; border-radius: 0; background: none; padding: 0 10px 0 2px; color: var(--ink); font-size: 14px; cursor: pointer; }
+.duepick.reppick select:focus { outline: 0; }
+.duepick.reppick select[data-empty] { color: var(--muted); }
+.duepick.reppick select option { color: var(--ink); background: var(--surface); }
+.editrow select, .editrow .duepick { background: var(--surface); }
+.editrow .duepick select { background: none; }
+@media (max-width: 560px) {
+  .addrow .reppick, .editrow .reppick { flex: 1 1 calc(50% - 4px); min-width: 0; }
+  .addrow .duepick:not(.timepick):not(.reppick), .editrow .duepick:not(.timepick):not(.reppick) { flex: 1 1 calc(50% - 4px); }
+  .duepick.reppick select { font-size: 15px; }
+}
+#routines .addrow .btn { order: 2; }
+#routines .addrow .reppick { order: 5; }
+
+/* ---------- placements ---------- */
+main.v-jobs { max-width: 900px; }
+.j-todo { --k: var(--muted); } .j-applied { --k: var(--c-study); } .j-oa { --k: var(--mid); }
+.j-interview { --k: var(--c-placement); } .j-offer { --k: var(--hi); } .j-rejected { --k: var(--lo); }
+.e-job { background: var(--c-college); border-radius: 2px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+.pipeline { gap: 12px; }
+.pbar { display: flex; gap: 3px; height: 10px; border-radius: 5px; overflow: hidden; }
+.pbar i { display: block; background: var(--k); min-width: 6px; }
+.ptiles { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
+@media (max-width: 640px) { .ptiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.ptile { display: grid; gap: 1px; padding: 10px 12px; border-radius: 10px; background: var(--raised); border-top: 3px solid var(--k); }
+.ptile b { font: 600 26px/1.1 var(--serif); font-variant-numeric: tabular-nums; }
+.ptile span { font-size: 12.5px; color: var(--muted); }
+
+.addjob { gap: 0; padding: 0; }
+.addjob > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 10px; padding: 14px 16px; font-weight: 600; border-radius: var(--r); }
+.addjob > summary::-webkit-details-marker { display: none; }
+.addjob > summary:hover { background: var(--raised); }
+.addjob .plus { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--ink); color: var(--bg); font-size: 18px; font-weight: 400; line-height: 1; transition: transform .15s; }
+.addjob[open] .plus { transform: rotate(45deg); }
+.addjob[open] > summary { border-radius: var(--r) var(--r) 0 0; }
+.addjob .jobform { padding: 4px 16px 16px; }
+@media (min-width: 720px) { .addjob > summary { padding: 16px 20px; } .addjob .jobform { padding: 4px 20px 20px; } }
+.jobform { display: grid; gap: 12px; }
+.jf-two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+@media (max-width: 520px) { .jf-two { grid-template-columns: 1fr; } }
+.jobform select { width: 100%; }
+.end-btns { justify-content: flex-end; }
+
+.chips .cnt { font-weight: 500; opacity: .6; margin-left: 2px; font-variant-numeric: tabular-nums; }
+.jobs { display: grid; gap: 10px; }
+.job { gap: 10px; border-left: 4px solid var(--k); }
+.job.editing { border-left-color: var(--line); }
+.job-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.job-name { display: grid; gap: 1px; min-width: 0; }
+.job-name h3 { font-size: 17px; overflow-wrap: anywhere; }
+.jstatus { position: relative; flex: none; }
+.jstatus select { width: auto; height: 32px; padding: 0 28px 0 12px; border-radius: 999px; border: 0; font-size: 13px; font-weight: 600; cursor: pointer;
+  background: color-mix(in srgb, var(--k) 16%, transparent); color: var(--k); }
+.jstatus select option { color: var(--ink); background: var(--surface); }
+.job-next { display: flex; align-items: center; gap: 7px; font-size: 14px; color: var(--muted); }
+.job-next svg { flex: none; }
+.job-next b { color: var(--ink); font-weight: 600; }
+.job-next.soon, .job-next.soon b { color: var(--mid); }
+.job-next.late, .job-next.late b { color: var(--lo); }
+.job-notes { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.55; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.job-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 14px; padding-top: 2px; }
+.job-foot .link { display: inline-flex; align-items: center; gap: 5px; text-decoration: none; padding: 4px 0; font-size: 13px; }
+.job-foot .link:hover { text-decoration: underline; }
+.job-foot .t-act { margin-left: auto; }
+@media (max-width: 560px) { .addrow .duepick.reppick, .editrow .duepick.reppick { flex: 1 1 calc(50% - 4px); } #routines .addrow .duepick.reppick { flex: 1 1 100%; } }

@@ -8,10 +8,14 @@
   const MEALS = { b: 'Breakfast', l: 'Lunch', s: 'Snacks', d: 'Dinner' };
   const DIET = { yes: 'On plan', partly: 'Partly', no: 'Off plan' };
   const CHIPS = { all: 'All', month: 'This month', reviewed: 'Reviewed', great: '80%+ days', cardio: 'Cardio done' };
+  const JOB = { todo: 'To apply', applied: 'Applied', oa: 'OA / Test', interview: 'Interview', offer: 'Offer', rejected: 'Rejected' };
+  const DAYSETS = { daily: [0, 1, 2, 3, 4, 5, 6], weekdays: [1, 2, 3, 4, 5], mwf: [1, 3, 5], tts: [2, 4, 6], weekend: [0, 6] };
+  const REPEAT = { '': "Doesn't repeat", daily: 'Every day', weekdays: 'Mon to Fri', mwf: 'Mon, Wed, Fri', tts: 'Tue, Thu, Sat', weekend: 'Sat and Sun' };
   const ICON = {
     home: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
     today: '<rect x="3" y="3" width="18" height="18" rx="5"/><path d="M12 8v8M8 12h8"/>',
     review: '<path d="M20 14.5A8 8 0 1 1 9.5 4 6.5 6.5 0 0 0 20 14.5z"/>',
+    jobs: '<rect x="3" y="7" width="18" height="13" rx="2.5"/><path d="M8.5 7V5.5A1.5 1.5 0 0 1 10 4h4a1.5 1.5 0 0 1 1.5 1.5V7M3 13h18"/>',
     calendar: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/>',
     stats: '<path d="M5 20V10M12 20V4M19 20v-7"/>',
     settings: '<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>',
@@ -41,7 +45,7 @@
   // ---------- storage ----------
   const blankDay = () => ({
     title: '', desc: '',
-    tasks: [], water: 0,
+    tasks: [], applied: [], water: 0,
     cardio: { status: '', mins: 60, makeup: false },
     meals: { b: '', l: '', s: '', d: '' }, dietOk: '',
     note: '',
@@ -50,7 +54,7 @@
   const blankDb = () => ({
     settings: { name: '', waterGoal: 8, glassMl: 250, followUrl: '', restAllowance: 4 },
     plan: { b: '', l: '', s: '', d: '' },
-    days: {}, events: [],
+    days: {}, events: [], routines: [], apps: [],
   });
 
   // Everything read from storage, a backup file or the server goes through these, so a damaged or
@@ -76,6 +80,7 @@
     if (t.src != null) out.src = safeId(t.src, '');
     if (okDate(t.due)) out.due = t.due;
     if (okMins(t.mins)) out.mins = t.mins;
+    if (t.rid != null) { const r = safeId(t.rid, ''); if (r) out.rid = r; }
     return out;
   };
   const cleanSettings = v => {
@@ -89,10 +94,25 @@
     if (okDate(e.end) && e.end > e.date) out.end = e.end;
     return out;
   }).filter(Boolean);
+  const cleanRoutines = v => (Array.isArray(v) ? v : []).map((r, i) => {
+    if (!r || typeof r !== 'object' || typeof r.text !== 'string' || !r.text.trim()) return null;
+    const days = [...new Set((Array.isArray(r.days) ? r.days : []).filter(n => Number.isInteger(n) && n >= 0 && n <= 6))].sort((a, b) => a - b);
+    if (!days.length) return null;
+    const out = { id: safeId(r.id, 'r' + i), text: r.text.slice(0, 140), cat: pick(r.cat, CATS) || 'personal', days, start: okDate(r.start) ? r.start : '2000-01-01' };
+    if (okMins(r.mins)) out.mins = r.mins;
+    return out;
+  }).filter(Boolean);
+  const cleanApps = v => (Array.isArray(v) ? v : []).map((a, i) => {
+    if (!a || typeof a !== 'object' || typeof a.company !== 'string' || !a.company.trim()) return null;
+    const out = { id: safeId(a.id, 'j' + i), company: a.company.slice(0, 80), role: str(a.role).slice(0, 80), status: pick(a.status, JOB) || 'todo',
+      next: str(a.next).slice(0, 60), link: cleanUrl(a.link), notes: str(a.notes).slice(0, 2000) };
+    for (const k of ['nextDate', 'applied', 'updated']) if (okDate(a[k])) out[k] = a[k];
+    return out;
+  }).filter(Boolean);
   const cleanDb = raw => {
     raw = obj(raw); const days = {};
     for (const [d, x] of Object.entries(obj(raw.days))) if (okDate(d) && x && typeof x === 'object') days[d] = x;
-    return { settings: cleanSettings(raw.settings), plan: cleanPlan(raw.plan), days, events: cleanEvents(raw.events) };
+    return { settings: cleanSettings(raw.settings), plan: cleanPlan(raw.plan), days, events: cleanEvents(raw.events), routines: cleanRoutines(raw.routines), apps: cleanApps(raw.apps) };
   };
 
   function load() {
@@ -142,6 +162,7 @@
     return {
       title: str(x.title), desc: str(x.desc),
       tasks: Array.isArray(x.tasks) ? x.tasks.map(cleanTask).filter(Boolean) : [],
+      applied: Array.isArray(x.applied) ? [...new Set(x.applied.map(v => safeId(v, '')).filter(Boolean))] : [],
       water: num(x.water, 0, 40, 0),
       cardio: { status: pick(c.status, CARDIO), mins: num(c.mins ?? 60, 0, 300, 60), makeup: !!c.makeup },
       meals: { b: str(m.b), l: str(m.l), s: str(m.s), d: str(m.d) }, dietOk: pick(x.dietOk, DIET),
@@ -153,7 +174,7 @@
     const a = fill(mine), b = fill(theirs), ids = new Set(a.tasks.map(t => t.id));
     return {
       ...a, title: a.title || b.title, desc: a.desc || b.desc, note: a.note || b.note,
-      tasks: [...a.tasks, ...b.tasks.filter(t => !ids.has(t.id))],
+      tasks: [...a.tasks, ...b.tasks.filter(t => !ids.has(t.id))], applied: [...new Set([...a.applied, ...b.applied])],
       water: Math.max(a.water, b.water), cardio: a.cardio.status ? a.cardio : b.cardio,
       meals: { b: a.meals.b || b.meals.b, l: a.meals.l || b.meals.l, s: a.meals.s || b.meals.s, d: a.meals.d || b.meals.d },
       dietOk: a.dietOk || b.dietOk,
@@ -177,11 +198,15 @@
 
   const eventsOn = d => db.events.filter(e => e.date <= d && d <= (e.end || e.date));
   const dueHere = d => deadlines().filter(x => x.t.due === d);
+  const openApp = a => a.status !== 'offer' && a.status !== 'rejected';
+  const jobSteps = () => db.apps.filter(a => a.nextDate && openApp(a)).sort((a, b) => a.nextDate.localeCompare(b.nextDate));
+  const jobsOn = d => jobSteps().filter(a => a.nextDate === d);
+  const stepName = a => `${a.company} · ${a.next || JOB[a.status]}`;
   const upcoming = () => db.events.filter(e => (e.end || e.date) >= today()).sort((a, b) => a.date.localeCompare(b.date));
 
   // ---------- state + routing ----------
-  const VIEWS_LIST = ['home', 'day', 'today', 'review', 'calendar', 'stats', 'settings'];
-  const state = { edit: null, view: 'home', date: today(), month: today().slice(0, 7), cmonth: today().slice(0, 7), sel: today(), focus: null, q: '', chip: 'all' };
+  const VIEWS_LIST = ['home', 'day', 'today', 'review', 'calendar', 'jobs', 'stats', 'settings'];
+  const state = { edit: null, jedit: null, jfilter: 'active', view: 'home', date: today(), month: today().slice(0, 7), cmonth: today().slice(0, 7), sel: today(), focus: null, q: '', chip: 'all' };
   function parseHash() {
     const [v, d] = location.hash.slice(1).split('/');
     if (!VIEWS_LIST.includes(v)) return false;
@@ -270,12 +295,45 @@
   const dueInput = (v, d) => `<label class="duepick" title="Deadline (optional)">${CAL_ICO}<span class="duepick-lbl">Due</span>
     <input type="date" name="due" value="${v || ''}" ${v ? '' : 'data-empty'} ${d ? `min="${d}"` : ''} aria-label="Deadline (optional)"></label>`;
 
+  // ---------- repeating tasks ----------
+  const REP_ICO = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 2.5 20.5 6 17 9.5"/><path d="M3.5 11V9.5A3.5 3.5 0 0 1 7 6h13.5M7 21.5 3.5 18 7 14.5"/><path d="M20.5 13v1.5A3.5 3.5 0 0 1 17 18H3.5"/></svg>';
+  const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const repeatKey = days => Object.keys(DAYSETS).find(k => DAYSETS[k].join() === days.join()) || '';
+  const daysLabel = days => REPEAT[repeatKey(days)] || [...days.filter(n => n), ...days.filter(n => !n)].map(n => WD[n]).join(', ');
+  const routineOf = t => (t.rid ? db.routines.find(r => r.id === t.rid) : null);
+  const repTag = t => { const r = routineOf(t); return r ? `<span class="rep" title="Repeats: ${daysLabel(r.days)}" aria-label="Repeats ${daysLabel(r.days)}">${REP_ICO}</span>` : ''; };
+  const repeatInput = (cur, custom) => `<label class="duepick reppick" title="Repeat (optional)">${REP_ICO}
+    <select name="rep" aria-label="Repeat" ${cur ? '' : 'data-empty'}>${Object.entries(REPEAT).map(([k, v]) => `<option value="${k}"${k === cur ? ' selected' : ''}>${v}</option>`).join('')}${
+      custom ? `<option value="keep" selected>${esc(custom)}</option>` : ''}</select></label>`;
+  // Drop today's (and later) copies of a routine into their days. Past days are never back-filled.
+  function applyRoutines(d) {
+    if (!db.routines.length || d < today()) return false;
+    const wd = parse(d).getDay(), done = peek(d).applied; let x = null;
+    for (const r of db.routines) {
+      if (!r.days.includes(wd) || d < r.start || done.includes(r.id)) continue;
+      x = x || day(d);
+      x.tasks.push({ id: uid(), text: r.text, cat: r.cat, done: false, rid: r.id, ...(r.mins ? { mins: r.mins } : {}) });
+      x.applied.push(r.id);
+    }
+    return !!x;
+  }
+  // Stopping a repeat also clears the copies already waiting on later days that you have not touched.
+  function dropFuture(rid) {
+    for (const d of Object.keys(db.days)) if (d > today() && peek(d).tasks.some(t => t.rid === rid && !t.done)) { const x = day(d); x.tasks = x.tasks.filter(t => t.rid !== rid || t.done); }
+  }
+  function makeRoutine(t, key, d) {
+    const r = { id: uid(), text: t.text, cat: t.cat, days: DAYSETS[key], start: d, ...(t.mins ? { mins: t.mins } : {}) };
+    db.routines.push(r); t.rid = r.id;
+    const x = day(d); if (!x.applied.includes(r.id)) x.applied.push(r.id);
+    return r;
+  }
+
   function taskItem(d, t, review) {
     if (state.edit === d + ':' + t.id) return `<li class="task editing">
       <form class="editrow" data-form="editTask" data-d="${d}" data-id="${t.id}">
         <input name="text" value="${esc(t.text)}" maxlength="140" required autocomplete="off" aria-label="Task">
         <select name="cat" aria-label="Category">${catOptions(t.cat)}</select>
-        ${durInput(t.mins)}${dueInput(t.due, d)}
+        ${durInput(t.mins)}${(() => { const r = routineOf(t), k = r ? repeatKey(r.days) : ''; return repeatInput(k, r && !k ? daysLabel(r.days) : ''); })()}${dueInput(t.due, d)}
         <span class="editbtns"><button type="button" class="btn ghost" data-act="cancelEdit">Cancel</button><button class="btn">Save</button></span>
       </form></li>`;
     const status = t.moved ? `<span class="tag">→ ${short(add(d, 1))}</span>` : t.dropped ? '<span class="tag">dropped</span>' : '';
@@ -288,12 +346,12 @@
     return `<li class="task ${t.done ? 'done' : ''} ${t.dropped ? 'dropped' : ''}">
       <button class="check" data-act="toggle" data-d="${d}" data-id="${t.id}" aria-label="${t.done ? 'Mark not done' : 'Mark done'}" aria-pressed="${!!t.done}"></button>
       <span class="t-text">${esc(t.text)}${t.from ? ` <span class="tag">from ${short(t.from)}</span>` : ''}</span>
-      <span class="t-meta">${durTag(t)}<span class="chip c-${t.cat}">${CATS[t.cat] || esc(t.cat)}</span>${dueTag(t)}${status}</span>
+      <span class="t-meta">${repTag(t)}${durTag(t)}<span class="chip c-${t.cat}">${CATS[t.cat] || esc(t.cat)}</span>${dueTag(t)}${status}</span>
       <span class="t-act">${actions}</span></li>`;
   }
   const addTaskForm = (d, ph) => `<form class="addrow" data-form="addTask" data-d="${d}">
     <input name="text" placeholder="${ph}" maxlength="140" required autocomplete="off" aria-label="New task">
-    <select name="cat" aria-label="Category">${catOptions()}</select>${durInput(0)}${dueInput('', d)}<button class="btn">Add</button></form>`;
+    <select name="cat" aria-label="Category">${catOptions()}</select>${durInput(0)}${repeatInput('')}${dueInput('', d)}<button class="btn">Add</button></form>`;
 
   // Open tasks that carry a deadline, wherever they were assigned. Moved tasks are skipped: their copy on the next day counts.
   function deadlines() {
@@ -308,8 +366,14 @@
       <a class="e-main" href="#today/${d}"><b>${esc(t.text)}</b><span class="muted">${CATS[t.cat]} · due ${nice(t.due)}${d !== t.due ? ` · from ${short(d)}` : ''}</span></a>
       <span class="count ${n <= 3 ? 'soon' : ''}">${count}</span></li>`;
   }
+  function jobRow(a) {
+    const n = diff(a.nextDate, today());
+    return `<li class="event"><span class="dot e-job"></span>
+      <a class="e-main" href="#jobs"><b>${esc(stepName(a))}</b><span class="muted">Placement${a.role ? ' · ' + esc(a.role) : ''} · ${nice(a.nextDate)}</span></a>
+      <span class="count ${n <= 3 ? 'soon' : ''}">${n < 0 ? 'late' : n === 0 ? 'today' : n + 'd'}</span></li>`;
+  }
   // Dates and deadlines in one list, soonest first (overdue tasks lead).
-  const agenda = del => [...upcoming().map(e => ({ k: e.date, html: eventRow(e, del) })), ...deadlines().map(x => ({ k: x.t.due, html: dueRow(x) }))]
+  const agenda = del => [...upcoming().map(e => ({ k: e.date, html: eventRow(e, del) })), ...deadlines().map(x => ({ k: x.t.due, html: dueRow(x) })), ...jobSteps().filter(a => a.nextDate >= add(today(), -7)).map(a => ({ k: a.nextDate, html: jobRow(a) }))]
     .sort((a, b) => a.k.localeCompare(b.k));
 
   function eventRow(e, del) {
@@ -539,30 +603,31 @@
     for (let i = 0; i < offset; i++) cells.push('<span class="cell blank"></span>');
     for (let i = 1; i <= n; i++) {
       const d = `${yy}-${pad(mm)}-${pad(i)}`, x = peek(d), ev = eventsOn(d), p = pct(x);
-      const off = ev.some(e => e.type === 'holiday' || e.type === 'home'), due = dueHere(d);
-      cells.push(`<button class="cell ${d === today() ? 'is-today' : ''} ${d === state.sel ? 'is-sel' : ''} ${off ? 'is-off' : ''}" data-act="calSel" data-d="${d}" aria-label="${nice(d)}${ev.length || due.length ? ', ' + esc([...ev.map(e => e.title), ...due.map(x => 'due: ' + x.t.text)].join(', ')) : ''}">
+      const off = ev.some(e => e.type === 'holiday' || e.type === 'home'), due = dueHere(d), jb = jobsOn(d);
+      cells.push(`<button class="cell ${d === today() ? 'is-today' : ''} ${d === state.sel ? 'is-sel' : ''} ${off ? 'is-off' : ''}" data-act="calSel" data-d="${d}" aria-label="${nice(d)}${ev.length || due.length || jb.length ? ', ' + esc([...ev.map(e => e.title), ...due.map(x => 'due: ' + x.t.text), ...jb.map(stepName)].join(', ')) : ''}">
         <span class="num">${i}</span>
         ${calMarks([
           ...ev.map(e => ({ cls: 'e-' + e.type, label: e.title })),
+          ...jb.map(a => ({ cls: 'e-job', label: stepName(a) })),
           ...(due.length ? [{ cls: 'e-task', label: due.length === 1 ? due[0].t.text : `${due.length} tasks due` }] : []),
           ...(x.cardio.status === 'trainer' ? [{ cls: 'e-trainer', label: 'Trainer missed' }] : []),
         ])}
         ${p != null ? `<span class="bar"><i class="${p >= .8 ? 'hi' : p >= .5 ? 'mid' : 'lo'}" style="width:${Math.max(8, p * 100)}%"></i></span>` : ''}</button>`);
     }
-    const d = state.sel, x = peek(d), ev = eventsOn(d), c = counted(x), up = agenda(true), dueSel = dueHere(d);
+    const d = state.sel, x = peek(d), ev = eventsOn(d), c = counted(x), up = agenda(true), dueSel = dueHere(d), jobSel = jobsOn(d);
     return `
     ${datebar(first.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' }), '', 'calMove')}
     <section class="card pad-s">
       <div class="grid head">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map(w => `<span>${w}</span>`).join('')}</div>
       <div class="grid">${cells.join('')}</div>
-      <div class="legend">${Object.entries(EVT).map(([k, v]) => `<span><span class="dot e-${k}"></span>${v}</span>`).join('')}<span><span class="dot e-task"></span>Task due</span><span><span class="dot e-trainer"></span>Trainer missed</span></div>
+      <div class="legend">${Object.entries(EVT).map(([k, v]) => `<span><span class="dot e-${k}"></span>${v}</span>`).join('')}<span><span class="dot e-job"></span>Placement</span><span><span class="dot e-task"></span>Task due</span><span><span class="dot e-trainer"></span>Trainer missed</span></div>
     </section>
 
     <section class="card">
       <div class="card-head"><div><h2>${nice(d, LONG)}</h2>
         <span class="muted">${rel(d)}${c.length ? ` · ${c.filter(t => t.done).length}/${c.length} tasks` : ''}${x.cardio.status ? ` · cardio: ${CARDIO[x.cardio.status].toLowerCase()}` : ''}</span></div>
         <span class="row"><a class="link" href="#day/${d}">Open</a><a class="link" href="#today/${d}">Edit</a></span></div>
-      ${ev.length || dueSel.length ? `<ul class="events">${ev.map(e => eventRow(e, true)).join('')}${dueSel.map(dueRow).join('')}</ul>` : ''}
+      ${ev.length || dueSel.length || jobSel.length ? `<ul class="events">${ev.map(e => eventRow(e, true)).join('')}${jobSel.map(jobRow).join('')}${dueSel.map(dueRow).join('')}</ul>` : ''}
       <form class="evform" data-form="addEvent" data-d="${d}">
         <input name="title" placeholder="Add a date — eval, deadline, holiday…" maxlength="80" required autocomplete="off" aria-label="Event title">
         <select name="type" aria-label="Type">${Object.entries(EVT).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select>
@@ -680,6 +745,7 @@
       </div>
       <label class="field"><span>Cardio holidays allowed per month</span><input type="number" min="0" max="31" inputmode="numeric" data-in="set" data-k="restAllowance" value="${s.restAllowance}"></label>
     </section>
+    ${routinesCard()}
     <section class="card">
       <div class="card-head"><div><h2>Appearance</h2><span class="muted">Saved on this device</span></div></div>
       ${seg('theme', '', { system: 'Match device', light: 'Light', dark: 'Dark' }, getTheme())}
@@ -701,9 +767,83 @@
     </section>`;
   }
 
+  function routinesCard() {
+    const list = db.routines;
+    return `<section class="card" id="routines">
+      <div class="card-head"><div><h2>Repeating tasks</h2><span class="muted">Added to your day automatically. Removing one here keeps the tasks already made.</span></div></div>
+      ${list.length ? `<ul class="events">${list.map(r => `<li class="event"><span class="rep big">${REP_ICO}</span>
+        <div class="e-main"><b>${esc(r.text)}</b><span class="muted">${CATS[r.cat]} · ${daysLabel(r.days)}${r.mins ? ' · ' + fmtDur(r.mins) : ''}</span></div>
+        <button class="x" data-act="delRoutine" data-id="${r.id}" aria-label="Stop repeating ${esc(r.text)}" title="Stop repeating">×</button></li>`).join('')}</ul>` : ''}
+      <form class="addrow" data-form="addRoutine">
+        <input name="text" placeholder="e.g. DSA practice, Gym, Revise notes" maxlength="140" required autocomplete="off" aria-label="Repeating task">
+        <select name="cat" aria-label="Category">${catOptions()}</select>${durInput(0)}
+        <label class="duepick reppick">${REP_ICO}<select name="rep" aria-label="Repeat">${Object.entries(REPEAT).filter(([k]) => k).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label>
+        <button class="btn">Add</button></form>
+    </section>`;
+  }
+
+  // ---------- placements ----------
+  const JFILTER = { active: ['Active', openApp], all: ['All', () => true], offer: ['Offers', a => a.status === 'offer'], rejected: ['Rejected', a => a.status === 'rejected'] };
+  const LINK_ICO = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v4.5A1.5 1.5 0 0 1 16.5 20h-11A1.5 1.5 0 0 1 4 18.5v-11A1.5 1.5 0 0 1 5.5 6H10"/></svg>';
+  const jobOptions = cur => Object.entries(JOB).map(([k, v]) => `<option value="${k}"${k === cur ? ' selected' : ''}>${v}</option>`).join('');
+  function jobForm(a) {
+    a = a || { status: 'todo' };
+    return `<form class="jobform" data-form="saveJob" data-id="${a.id || ''}">
+      <div class="jf-two">
+        <label class="field"><span>Company</span><input name="company" value="${esc(a.company || '')}" maxlength="80" required autocomplete="off" placeholder="e.g. Infosys"></label>
+        <label class="field"><span>Role</span><input name="role" value="${esc(a.role || '')}" maxlength="80" autocomplete="off" placeholder="e.g. SDE intern"></label>
+      </div>
+      <div class="jf-two">
+        <label class="field"><span>Status</span><select name="status">${jobOptions(a.status)}</select></label>
+        <label class="field"><span>Applied on</span><input type="date" name="applied" value="${a.applied || ''}"></label>
+      </div>
+      <div class="jf-two">
+        <label class="field"><span>Next step</span><input name="next" value="${esc(a.next || '')}" maxlength="60" autocomplete="off" placeholder="e.g. OA, HR round, apply by"></label>
+        <label class="field"><span>Next step date</span><input type="date" name="nextDate" value="${a.nextDate || ''}"></label>
+      </div>
+      <label class="field"><span>Job post link</span><input type="text" inputmode="url" name="link" value="${esc(a.link || '')}" maxlength="300" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="careers.company.com/…"></label>
+      <label class="field"><span>Notes</span><textarea name="notes" rows="2" placeholder="Package, eligibility, contacts, what they asked…">${esc(a.notes || '')}</textarea></label>
+      <div class="row end-btns">${a.id ? '<button type="button" class="btn ghost" data-act="jobCancel">Cancel</button>' : ''}<button class="btn">${a.id ? 'Save' : 'Add company'}</button></div>
+    </form>`;
+  }
+  function jobCard(a) {
+    if (state.jedit === a.id) return `<article class="job card editing">${jobForm(a)}</article>`;
+    const n = a.nextDate ? diff(a.nextDate, today()) : null, open = openApp(a);
+    const when = n == null ? '' : n < 0 ? `${-n} day${n === -1 ? '' : 's'} ago` : n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`;
+    let host = ''; try { host = a.link ? new URL(a.link).hostname.replace(/^www\./, '') : ''; } catch { /* cleaned already */ }
+    return `<article class="job card j-${a.status}">
+      <div class="job-top">
+        <div class="job-name"><h3>${esc(a.company)}</h3>${a.role ? `<span class="muted">${esc(a.role)}</span>` : ''}</div>
+        <label class="jstatus j-${a.status}"><span class="sr">Status</span><select data-jstatus data-id="${a.id}" aria-label="Status for ${esc(a.company)}">${jobOptions(a.status)}</select></label>
+      </div>
+      ${a.nextDate || a.next ? `<p class="job-next ${open && n != null && n < 0 ? 'late' : open && n != null && n <= 2 ? 'soon' : ''}">${CAL_ICO}<span><b>${esc(a.next || 'Next step')}</b>${a.nextDate ? ` · ${nice(a.nextDate)} · ${when}` : ''}</span></p>` : ''}
+      ${a.notes ? `<p class="job-notes">${esc(a.notes)}</p>` : ''}
+      <div class="job-foot">
+        <span class="muted">${a.applied ? `Applied ${short(a.applied)}` : 'Not applied yet'}</span>
+        ${host ? `<a class="link" href="${esc(a.link)}" target="_blank" rel="noopener noreferrer">${LINK_ICO} ${esc(host)}</a>` : ''}
+        <span class="t-act"><button class="x" data-act="jobEdit" data-id="${a.id}" aria-label="Edit ${esc(a.company)}" title="Edit">${PEN_ICO}</button><button class="x" data-act="jobDel" data-id="${a.id}" aria-label="Remove ${esc(a.company)}" title="Remove">×</button></span>
+      </div>
+    </article>`;
+  }
+  function viewJobs() {
+    const apps = db.apps, f = JFILTER[state.jfilter] || JFILTER.active;
+    const count = k => apps.filter(a => a.status === k).length;
+    const list = apps.filter(f[1]).sort((a, b) => (a.nextDate && openApp(a) ? a.nextDate : '~').localeCompare(b.nextDate && openApp(b) ? b.nextDate : '~') || (b.updated || '').localeCompare(a.updated || ''));
+    const total = apps.length || 1;
+    return `
+    <div class="datebar"><div class="datebar-mid"><h1>Placements</h1><span class="muted">${apps.length ? `${apps.filter(openApp).length} active · ${count('offer')} offer${count('offer') === 1 ? '' : 's'} · ${apps.length} total` : 'Track every company from applying to the offer'}</span></div></div>
+    ${apps.length ? `<section class="card pipeline">
+      <div class="pbar" aria-hidden="true">${Object.keys(JOB).map(k => count(k) ? `<i class="j-${k}" style="flex:${count(k) / total}"></i>` : '').join('')}</div>
+      <div class="ptiles">${Object.entries(JOB).map(([k, v]) => `<div class="ptile j-${k}"><b>${count(k)}</b><span>${v}</span></div>`).join('')}</div>
+    </section>` : ''}
+    <details class="card addjob" ${apps.length && !state.jopen ? '' : 'open'}><summary><span class="plus" aria-hidden="true">+</span> Add a company</summary>${state.jedit ? '' : jobForm()}</details>
+    ${apps.length ? `<div class="chips" role="tablist">${Object.entries(JFILTER).map(([k, [v, fn]]) => `<button class="${state.jfilter === k ? 'on' : ''}" data-act="jfilter" data-v="${k}" role="tab" aria-selected="${state.jfilter === k}">${v} <span class="cnt">${apps.filter(fn).length}</span></button>`).join('')}</div>` : ''}
+    <div class="jobs">${list.length ? list.map(jobCard).join('') : apps.length ? '<p class="empty wide">Nothing in this list.</p>' : ''}</div>`;
+  }
+
   // ---------- render ----------
-  const VIEWS = { home: viewHome, day: viewDay, today: viewToday, review: viewReview, calendar: viewCalendar, stats: viewStats, settings: viewSettings };
-  const NAV = [['home', 'Home'], ['today', 'Today'], ['review', 'Review'], ['calendar', 'Calendar'], ['stats', 'Stats'], ['settings', 'Settings']];
+  const VIEWS = { home: viewHome, day: viewDay, today: viewToday, review: viewReview, calendar: viewCalendar, jobs: viewJobs, stats: viewStats, settings: viewSettings };
+  const NAV = [['home', 'Home'], ['today', 'Today'], ['review', 'Review'], ['calendar', 'Calendar'], ['jobs', 'Placements'], ['stats', 'Stats'], ['settings', 'Settings']];
   const app = document.getElementById('app'), nav = document.getElementById('nav');
   nav.innerHTML = NAV.map(([v, label]) => `<a href="#${v}" data-v="${v}">${ico(v)}<span>${label}</span></a>`).join('');
 
@@ -720,6 +860,10 @@
   }
   function render() {
     const held = state.focus ? null : heldFocus(), strip = app.querySelector('.chips')?.scrollLeft || 0;
+    const want = [today()];
+    if (state.view === 'today') want.push(state.date);
+    if (state.view === 'review') want.push(state.date, add(state.date, 1));
+    if ([...new Set(want)].map(applyRoutines).some(Boolean)) save();
     app.className = 'v-' + state.view;
     app.innerHTML = VIEWS[state.view]();
     if (strip) { const c = app.querySelector('.chips'); if (c) c.scrollLeft = strip; }
@@ -774,6 +918,14 @@
 
     editTask({ d, id }) { state.edit = d + ':' + id; state.focus = `form[data-form="editTask"][data-id="${id}"] input[name=text]`; render(); },
     cancelEdit() { state.edit = null; render(); },
+    delRoutine({ id }) { const r = db.routines.find(k => k.id === id); db.routines = db.routines.filter(k => k.id !== id); dropFuture(id); commit(); if (r) toast(`Stopped repeating "${r.text}"`); },
+    jfilter({ v }) { state.jfilter = v; render(); },
+    jobEdit({ id }) { state.jedit = id; state.focus = `form[data-id="${id}"] [name=company]`; render(); },
+    jobCancel() { state.jedit = null; render(); },
+    jobDel({ id }) {
+      const a = db.apps.find(k => k.id === id); if (!a) return;
+      if (confirm(`Remove ${a.company} from your placements?`)) { db.apps = db.apps.filter(k => k.id !== id); commit(); toast(`Removed ${a.company}`); }
+    },
     followSetup() { state.focus = '[data-k="followUrl"]'; toast('Paste your profile link to switch on the Follow button'); },
 
     toggle({ d, id }) {
@@ -792,7 +944,11 @@
     carry({ d, id }) {
       const t = findTask(d, id); if (!t) return;
       t.moved = true;
-      day(add(d, 1)).tasks.push({ id: uid(), text: t.text, cat: t.cat, done: false, from: d, src: t.id, ...(t.due ? { due: t.due } : {}), ...(t.mins ? { mins: t.mins } : {}) });
+      const y = day(add(d, 1));
+      // a repeating task already has its own copy on tomorrow: do not stack a second one
+      if (t.rid && y.tasks.some(k => k.rid === t.rid && !k.done)) { commit(); return toast('Already on tomorrow (it repeats)'); }
+      y.tasks.push({ id: uid(), text: t.text, cat: t.cat, done: false, from: d, src: t.id, ...(t.due ? { due: t.due } : {}), ...(t.mins ? { mins: t.mins } : {}), ...(t.rid ? { rid: t.rid } : {}) });
+      if (t.rid && !y.applied.includes(t.rid)) y.applied.push(t.rid);
       commit();
     },
     drop({ d, id }) { const t = findTask(d, id); if (t) t.dropped = true; commit(); },
@@ -845,7 +1001,9 @@
       const text = f.text.value.trim(); if (!text) return;
       const due = okDate(f.due.value) ? f.due.value : undefined;
       const mins = +f.mins.value;
-      day(d).tasks.push({ id: uid(), text, cat: f.cat.value, done: false, ...(due ? { due } : {}), ...(okMins(mins) ? { mins } : {}) });
+      const t = { id: uid(), text, cat: f.cat.value, done: false, ...(due ? { due } : {}), ...(okMins(mins) ? { mins } : {}) };
+      day(d).tasks.push(t);
+      if (DAYSETS[f.rep.value]) { makeRoutine(t, f.rep.value, d); toast(`Repeats ${REPEAT[f.rep.value].toLowerCase()}. Manage it in Settings.`); }
       state.focus = `form[data-form="addTask"][data-d="${d}"] input`;
       commit();
     },
@@ -854,9 +1012,29 @@
       t.text = text; t.cat = f.cat.value in CATS ? f.cat.value : t.cat;
       if (okDate(f.due.value)) t.due = f.due.value; else delete t.due;
       if (okMins(+f.mins.value)) t.mins = +f.mins.value; else delete t.mins;
+      const r = routineOf(t), key = f.rep.value;
+      if (r && key === '') { db.routines = db.routines.filter(k => k !== r); dropFuture(r.id); delete t.rid; toast('Stopped repeating'); }
+      else if (r) { r.text = t.text; r.cat = t.cat; if (t.mins) r.mins = t.mins; else delete r.mins; if (DAYSETS[key]) r.days = DAYSETS[key]; }
+      else if (DAYSETS[key]) { delete t.rid; makeRoutine(t, key, d); toast(`Repeats ${REPEAT[key].toLowerCase()}`); }
       // keep the copy that was carried to tomorrow in step with the original
       if (t.moved) day(add(d, 1)).tasks.filter(k => k.src === id).forEach(k => { k.text = t.text; k.cat = t.cat; if (t.due) k.due = t.due; else delete k.due; if (t.mins) k.mins = t.mins; else delete k.mins; });
       state.edit = null; commit();
+    },
+    addRoutine(f) {
+      const text = f.text.value.trim(), key = f.rep.value; if (!text || !DAYSETS[key]) return;
+      const mins = +f.mins.value;
+      db.routines.push({ id: uid(), text, cat: f.cat.value in CATS ? f.cat.value : 'personal', days: DAYSETS[key], start: today(), ...(okMins(mins) ? { mins } : {}) });
+      state.focus = 'form[data-form="addRoutine"] input'; commit(); toast(`Added. It shows up ${REPEAT[key].toLowerCase()}.`);
+    },
+    saveJob(f, { id }) {
+      const company = f.company.value.trim(); if (!company) return;
+      const a = id ? db.apps.find(k => k.id === id) : { id: uid() }; if (!a) return;
+      Object.assign(a, { company: company.slice(0, 80), role: f.role.value.trim().slice(0, 80), status: f.status.value in JOB ? f.status.value : 'todo',
+        next: f.next.value.trim().slice(0, 60), link: cleanUrl(f.link.value), notes: f.notes.value.slice(0, 2000), updated: today() });
+      for (const k of ['applied', 'nextDate']) { if (okDate(f[k].value)) a[k] = f[k].value; else delete a[k]; }
+      if (a.status !== 'todo' && !a.applied) a.applied = today();
+      if (!id) db.apps.push(a);
+      state.jedit = null; state.jopen = false; commit(); toast(id ? 'Saved' : `Added ${a.company}`);
     },
     addEvent(f, { d }) {
       const title = f.title.value.trim(); if (!title) return;
@@ -917,6 +1095,11 @@
   });
   document.addEventListener('change', e => {
     const el = e.target;
+    if (el.matches('[data-jstatus]')) {
+      const a = db.apps.find(k => k.id === el.dataset.id); if (!a || !(el.value in JOB)) return;
+      a.status = el.value; a.updated = today(); if (a.status !== 'todo' && !a.applied) a.applied = today();
+      commit(); return toast(`${a.company}: ${JOB[a.status]}`);
+    }
     if (el.matches('[data-thumb]') && el.files[0]) {
       if (!idb.db) return toast('This browser cannot store images');
       const d = el.dataset.d;
@@ -934,8 +1117,9 @@
       commit(); toast('Backup imported');
     }).catch(() => toast('Could not read that file'));
   });
-  document.addEventListener('keydown', e => { if (e.key === 'Escape' && state.edit) { state.edit = null; render(); } });
-  window.addEventListener('hashchange', () => { if (parseHash()) { state.edit = null; render(); window.scrollTo(0, 0); } });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && (state.edit || state.jedit)) { state.edit = state.jedit = null; render(); } });
+  document.addEventListener('toggle', e => { if (e.target.matches?.('details.addjob')) state.jopen = e.target.open; }, true);
+  window.addEventListener('hashchange', () => { if (parseHash()) { state.edit = null; state.jedit = null; render(); window.scrollTo(0, 0); } });
 
   // ---------- sync (Supabase) ----------
   // Every day ("day:DATE"), every thumbnail ("thumb:DATE") and one "meta" doc (settings, diet plan, dates) is a row.
@@ -958,7 +1142,7 @@
     b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
     return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
   };
-  const metaDoc = x => ({ settings: x.settings, plan: x.plan, events: x.events });
+  const metaDoc = x => ({ settings: x.settings, plan: x.plan, events: x.events, routines: x.routines, apps: x.apps });
   const BLANK_META = hash(metaDoc(blankDb()));
   const isThumb = k => k.startsWith('thumb:');
   const syncable = k => !isThumb(k) || !!idb.db;          // without IndexedDB we never touch thumbnails on the server
@@ -968,6 +1152,7 @@
     if (isThumb(k)) return setThumb(k.slice(6), v?.img);
     if (k !== 'meta') { if (okDate(k.slice(4)) && v && typeof v === 'object') db.days[k.slice(4)] = v; return; }
     v = obj(v); db.settings = cleanSettings(v.settings); db.plan = cleanPlan(v.plan); db.events = cleanEvents(v.events);
+    db.routines = cleanRoutines(v.routines); db.apps = cleanApps(v.apps);
   };
   const delDoc = k => { if (isThumb(k)) setThumb(k.slice(6), null); else if (k !== 'meta') delete db.days[k.slice(4)]; };
 
@@ -1020,6 +1205,9 @@
           else if (k === 'meta' && remote.has(k) && sh[k] !== rh) {   // both sides changed: keep local settings, union the dates
             const ids = new Set(db.events.map(e => e.id));
             cleanEvents(r?.events).forEach(e => { if (!ids.has(e.id)) db.events.push(e); });
+            const rids = new Set(db.routines.map(x => x.id)), jids = new Set(db.apps.map(x => x.id));
+            cleanRoutines(r?.routines).forEach(x => { if (!rids.has(x.id)) db.routines.push(x); });
+            cleanApps(r?.apps).forEach(x => { if (!jids.has(x.id)) db.apps.push(x); });
             changed = true;
           }
           else if (k.startsWith('day:') && remote.has(k) && sh[k] == null && loc !== undefined) {   // same day written on two devices before they ever synced

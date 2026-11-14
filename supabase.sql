@@ -21,3 +21,72 @@ create policy "daylog own rows" on public.daylog_docs
 -- Only signed-in users may touch the table at all (needed if the Data API does not auto-expose new tables).
 revoke all on public.daylog_docs from anon;
 grant select, insert, update, delete on public.daylog_docs to authenticated;
+
+-- ---------- Family viewers (added 2026-11-14) ----------
+-- People (e.g. Mom) who may read one owner's days. The owner creates an invite code; the viewer signs in and claims it.
+-- Safe to run again.
+create table if not exists public.daylog_viewers (
+  code         text        primary key default replace(gen_random_uuid()::text, '-', ''),
+  owner_id     uuid        not null default auth.uid() references auth.users (id) on delete cascade,
+  viewer_id    uuid        references auth.users (id) on delete cascade,
+  viewer_email text,
+  created_at   timestamptz not null default now(),
+  accepted_at  timestamptz
+);
+create index if not exists daylog_viewers_owner_idx  on public.daylog_viewers (owner_id);
+create index if not exists daylog_viewers_viewer_idx on public.daylog_viewers (viewer_id, owner_id);
+create unique index if not exists daylog_viewers_once on public.daylog_viewers (owner_id, viewer_id) where viewer_id is not null;
+
+alter table public.daylog_viewers enable row level security;
+
+drop policy if exists "owner reads invites" on public.daylog_viewers;
+create policy "owner reads invites" on public.daylog_viewers for select to authenticated
+  using ((select auth.uid()) = owner_id or (select auth.uid()) = viewer_id);
+drop policy if exists "owner creates invites" on public.daylog_viewers;
+create policy "owner creates invites" on public.daylog_viewers for insert to authenticated
+  with check ((select auth.uid()) = owner_id and viewer_id is null and viewer_email is null and accepted_at is null);
+drop policy if exists "owner removes viewers" on public.daylog_viewers;
+create policy "owner removes viewers" on public.daylog_viewers for delete to authenticated
+  using ((select auth.uid()) = owner_id);
+
+revoke all on public.daylog_viewers from anon;
+grant select, insert, delete on public.daylog_viewers to authenticated;
+
+-- A viewer may read the owner's rows, except private notes ("private:DATE"). Viewers can never write.
+drop policy if exists "daylog viewers read" on public.daylog_docs;
+create policy "daylog viewers read" on public.daylog_docs for select to authenticated
+  using (key not like 'private:%' and exists (
+    select 1 from public.daylog_viewers v where v.owner_id = daylog_docs.user_id and v.viewer_id = (select auth.uid())));
+
+-- Claim an invite (valid 7 days, single use). Returns the owner's id, or null if the code is wrong, used or expired.
+create or replace function public.daylog_accept_invite(p_code text)
+returns uuid language plpgsql security definer set search_path = '' as $$
+declare v_owner uuid; v_me uuid := auth.uid();
+begin
+  if v_me is null then return null; end if;
+  select v.owner_id into v_owner from public.daylog_viewers v where v.code = p_code;
+  if v_owner is null or v_owner = v_me then return null; end if;
+  if exists (select 1 from public.daylog_viewers v where v.owner_id = v_owner and v.viewer_id = v_me) then
+    delete from public.daylog_viewers v where v.code = p_code and v.viewer_id is null;   -- already following: drop the spare invite
+    return v_owner;
+  end if;
+  update public.daylog_viewers v
+     set viewer_id = v_me, accepted_at = now(),
+         viewer_email = (select u.email from auth.users u where u.id = v_me)
+   where v.code = p_code and v.viewer_id is null and v.created_at > now() - interval '7 days';
+  if not found then return null; end if;
+  return v_owner;
+end $$;
+revoke execute on function public.daylog_accept_invite(text) from public, anon;
+grant execute on function public.daylog_accept_invite(text) to authenticated;
+
+-- The invite page shows who sent it before the viewer signs in: only the owner's display name, only for a live code.
+create or replace function public.daylog_invite_name(p_code text)
+returns text language sql stable security definer set search_path = '' as $$
+  select coalesce(nullif(trim(d.data -> 'settings' ->> 'name'), ''), 'Someone')
+    from public.daylog_viewers v
+    left join public.daylog_docs d on d.user_id = v.owner_id and d.key = 'meta'
+   where v.code = p_code and v.viewer_id is null and v.created_at > now() - interval '7 days';
+$$;
+revoke execute on function public.daylog_invite_name(text) from public;
+grant execute on function public.daylog_invite_name(text) to anon, authenticated;

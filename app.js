@@ -1,13 +1,21 @@
 (() => {
   'use strict';
 
-  const KEY = 'daylog.v1';
+  const KEY = 'daylog.v1', JOIN_KEY = 'daylog.join';
   const CATS = { placement: 'Placement', study: 'Study', college: 'College', health: 'Health', personal: 'Personal' };
   const EVT = { deadline: 'Deadline', eval: 'Eval / Exam', holiday: 'Holiday', home: 'Home trip', other: 'Other' };
   const CARDIO = { done: 'Done', trainer: 'Trainer missed', skipped: 'I skipped', rest: 'Holiday' };
   const MEALS = { b: 'Breakfast', l: 'Lunch', s: 'Snacks', d: 'Dinner' };
   const DIET = { yes: 'On plan', partly: 'Partly', no: 'Off plan' };
   const CHIPS = { all: 'All', month: 'This month', reviewed: 'Reviewed', great: '80%+ days', cardio: 'Cardio done' };
+  const MOOD = { 1: 'Rough', 2: 'Low', 3: 'Okay', 4: 'Good', 5: 'Great' };
+  const MAX_PHOTOS = 6;
+  const TTABS = { tasks: 'Tasks', health: 'Health', diary: 'Diary', time: 'Time' };
+  // Things that take time every day whether you plan them or not. They fill the 24-hour chart.
+  const DEFAULT_BASICS = [['ready', 'Getting ready', 45], ['meals', 'Meals', 90], ['classes', 'Classes', 240], ['commute', 'Commute', 60], ['friends', 'Friends and family', 60]]
+    .map(([id, name, mins]) => ({ id, name, mins }));
+  const BASIC_OPTS = [15, 30, 45, 60, 75, 90, 120, 150, 180, 240, 300, 360, 420, 480, 600];
+  const MAX_BASICS = 12, DAY_MIN = 1440;
   const JOB = { todo: 'To apply', applied: 'Applied', oa: 'OA / Test', interview: 'Interview', offer: 'Offer', rejected: 'Rejected' };
   const DAYSETS = { daily: [0, 1, 2, 3, 4, 5, 6], weekdays: [1, 2, 3, 4, 5], mwf: [1, 3, 5], tts: [2, 4, 6], weekend: [0, 6] };
   const REPEAT = { '': "Doesn't repeat", daily: 'Every day', weekdays: 'Mon to Fri', mwf: 'Mon, Wed, Fri', tts: 'Tue, Thu, Sat', weekend: 'Sat and Sun' };
@@ -23,6 +31,9 @@
     week: '<path d="M4 6h16M4 12h10M4 18h7"/><circle cx="18" cy="16" r="3"/>',
     calendar: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/>',
     stats: '<path d="M5 20V10M12 20V4M19 20v-7"/>',
+    board: '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8.5 21l1.5-4M15.5 21 14 17M7.5 9h5M7.5 12.5h8.5"/>',
+    dsa: '<path d="m8 8-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14"/>',
+    family: '<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17.5" cy="9.5" r="2.5"/><path d="M16 14.3c.5-.2 1-.3 1.5-.3 2.5 0 4.5 2 4.5 4.6V20"/>',
     settings: '<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>',
   };
   const ico = n => `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[n]}</svg>`;
@@ -53,11 +64,12 @@
     tasks: [], applied: [], water: 0, sleep: { bed: '', wake: '' },
     cardio: { status: '', mins: 60, makeup: false },
     meals: { b: '', l: '', s: '', d: '' }, dietOk: '',
-    note: '',
+    note: '', mood: 0, life: {},
     review: { done: false, well: '', fix: '', rating: 0 },
   });
   const blankDb = () => ({
     settings: { name: '', waterGoal: 8, glassMl: 250, followUrl: '', restAllowance: 4 },
+    priv: {}, basics: DEFAULT_BASICS.map(b => ({ ...b })),
     plan: { b: '', l: '', s: '', d: '' },
     days: {}, events: [], routines: [], apps: [], topics: DEFAULT_TOPICS.map(t => ({ ...t })), weeks: {},
   });
@@ -121,10 +133,14 @@
   const cleanTopics = v => !Array.isArray(v) ? DEFAULT_TOPICS.map(t => ({ ...t }))
     : v.map((t, i) => (t && typeof t.name === 'string' && t.name.trim() ? { id: safeId(t.id, 'tp' + i), name: t.name.slice(0, 40) } : null)).filter(Boolean);
   const cleanWeeks = v => { const out = {}; for (const [k, w] of Object.entries(obj(v))) if (okDate(k) && w && typeof w === 'object') out[k] = { well: str(w.well).slice(0, 4000), change: str(w.change).slice(0, 4000) }; return out; };
+  // Private notes live apart from the day so they sync as their own rows, which family viewers can never read.
+  const cleanPriv = v => { const out = {}; for (const [k, t] of Object.entries(obj(v))) if (okDate(k) && typeof t === 'string' && t.trim()) out[k] = t.slice(0, 20000); return out; };
+  const cleanBasics = v => !Array.isArray(v) ? DEFAULT_BASICS.map(b => ({ ...b }))
+    : v.map((b, i) => (b && typeof b.name === 'string' && b.name.trim() ? { id: safeId(b.id, 'b' + i), name: b.name.slice(0, 40), mins: num(b.mins, 0, DAY_MIN, 60) } : null)).filter(Boolean).slice(0, MAX_BASICS);
   const cleanDb = raw => {
     raw = obj(raw); const days = {};
     for (const [d, x] of Object.entries(obj(raw.days))) if (okDate(d) && x && typeof x === 'object') days[d] = x;
-    return { settings: cleanSettings(raw.settings), plan: cleanPlan(raw.plan), days, events: cleanEvents(raw.events), routines: cleanRoutines(raw.routines), apps: cleanApps(raw.apps), topics: cleanTopics(raw.topics), weeks: cleanWeeks(raw.weeks) };
+    return { settings: cleanSettings(raw.settings), plan: cleanPlan(raw.plan), days, events: cleanEvents(raw.events), routines: cleanRoutines(raw.routines), apps: cleanApps(raw.apps), topics: cleanTopics(raw.topics), weeks: cleanWeeks(raw.weeks), priv: cleanPriv(raw.priv), basics: cleanBasics(raw.basics) };
   };
 
   function load() {
@@ -137,35 +153,39 @@
   const persist = () => { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch { toast('Could not save — storage is full or blocked'); } };
   const save = () => { persist(); touch(); };
 
-  // Thumbnails are images, so they live in IndexedDB instead of localStorage.
-  let thumbs = {};
+  // Thumbnails and photos are images, so they live in IndexedDB instead of localStorage.
+  // photos: { "DATE:ID": dataURL }
+  let thumbs = {}, photos = {};
   const idb = {
     db: null,
     open() {
       return new Promise(res => {
         try {
-          const r = indexedDB.open('daylog', 1);
-          r.onupgradeneeded = () => r.result.createObjectStore('thumbs');
+          const r = indexedDB.open('daylog', 2);
+          r.onupgradeneeded = () => { for (const n of ['thumbs', 'photos']) if (!r.result.objectStoreNames.contains(n)) r.result.createObjectStore(n); };
           r.onsuccess = () => { this.db = r.result; res(); };
           r.onerror = () => res();
         } catch { res(); }
       });
     },
-    all() {
+    all(name = 'thumbs') {
       return new Promise(res => {
         const out = {}; if (!this.db) return res(out);
-        const c = this.db.transaction('thumbs').objectStore('thumbs').openCursor();
+        const c = this.db.transaction(name).objectStore(name).openCursor();
         c.onsuccess = () => { const cur = c.result; if (cur) { out[cur.key] = cur.value; cur.continue(); } else res(out); };
         c.onerror = () => res(out);
       });
     },
-    store(mode) { return this.db?.transaction('thumbs', mode).objectStore('thumbs'); },
-    put(k, v) { this.store('readwrite')?.put(v, k); },
-    del(k) { this.store('readwrite')?.delete(k); },
-    clear() { this.store('readwrite')?.clear(); },
+    store(mode, name = 'thumbs') { return this.db?.transaction(name, mode).objectStore(name); },
+    put(k, v, name) { this.store('readwrite', name)?.put(v, k); },
+    del(k, name) { this.store('readwrite', name)?.delete(k); },
+    clear(name) { this.store('readwrite', name)?.clear(); },
   };
   const okImg = v => typeof v === 'string' && v.startsWith('data:image/');
   const setThumb = (d, url) => { if (okImg(url)) { thumbs[d] = url; idb.put(d, url); } else { delete thumbs[d]; idb.del(d); } };
+  const okPhotoKey = k => /^\d{4}-\d{2}-\d{2}:[\w-]{1,24}$/.test(k) && okDate(k.slice(0, 10));
+  const setPhoto = (k, url) => { if (!okPhotoKey(k)) return; if (okImg(url)) { photos[k] = url; idb.put(k, url, 'photos'); } else { delete photos[k]; idb.del(k, 'photos'); } };
+  const photosOf = d => Object.keys(photos).filter(k => k.startsWith(d + ':')).sort().map(k => ({ k, img: photos[k] }));
 
   const fill = x => {
     x = obj(x); const c = obj(x.cardio), m = obj(x.meals), r = obj(x.review);
@@ -178,7 +198,8 @@
       water: num(x.water, 0, 40, 0),
       cardio: { status: pick(c.status, CARDIO), mins: num(c.mins ?? 60, 0, 300, 60), makeup: !!c.makeup },
       meals: { b: str(m.b), l: str(m.l), s: str(m.s), d: str(m.d) }, dietOk: pick(x.dietOk, DIET),
-      note: str(x.note), review,
+      note: str(x.note), mood: num(x.mood, 0, 5, 0), review,
+      life: Object.fromEntries(Object.entries(obj(x.life)).map(([k, v]) => [safeId(k, ''), num(v, 0, DAY_MIN, 0)]).filter(([k]) => k)),
       sleep: (sl => ({ bed: okClock(sl.bed) ? sl.bed : '', wake: okClock(sl.wake) ? sl.wake : '' }))(obj(x.sleep)),
     };
   };
@@ -190,7 +211,7 @@
       tasks: [...a.tasks, ...b.tasks.filter(t => !ids.has(t.id))], applied: [...new Set([...a.applied, ...b.applied])],
       water: Math.max(a.water, b.water), cardio: a.cardio.status ? a.cardio : b.cardio,
       meals: { b: a.meals.b || b.meals.b, l: a.meals.l || b.meals.l, s: a.meals.s || b.meals.s, d: a.meals.d || b.meals.d },
-      dietOk: a.dietOk || b.dietOk, sleep: a.sleep.wake ? a.sleep : b.sleep,
+      dietOk: a.dietOk || b.dietOk, sleep: a.sleep.wake ? a.sleep : b.sleep, mood: a.mood || b.mood,
       review: a.review.done ? a.review : b.review.done ? b.review
         : { done: false, well: a.review.well || b.review.well, fix: a.review.fix || b.review.fix, rating: a.review.rating || b.review.rating },
     };
@@ -198,7 +219,7 @@
   const peek = d => (db.days[d] ? fill(db.days[d]) : blankDay());           // read only
   const day = d => (db.days[d] = fill(db.days[d] || {}));                   // for writes
 
-  const hasContent = (x, d) => x.tasks.length || x.sleep?.wake || x.water || x.cardio.status || Object.values(x.meals).some(Boolean) || x.note || x.review.done || x.title || x.desc || thumbs[d];
+  const hasContent = (x, d) => x.tasks.length || x.sleep?.wake || x.water || x.cardio.status || Object.values(x.meals).some(Boolean) || x.note || x.mood || x.review.done || x.title || x.desc || thumbs[d] || photosOf(d).length;
   const counted = x => x.tasks.filter(t => !t.dropped);
   const pct = x => { const c = counted(x); return c.length ? c.filter(t => t.done).length / c.length : null; };
   const titleOf = (d, x) => x.title || nice(d, LONG);
@@ -218,14 +239,16 @@
   const upcoming = () => db.events.filter(e => (e.end || e.date) >= today()).sort((a, b) => a.date.localeCompare(b.date));
 
   // ---------- state + routing ----------
-  const VIEWS_LIST = ['home', 'day', 'today', 'review', 'calendar', 'jobs', 'dsa', 'stats', 'week', 'settings'];
+  const VIEWS_LIST = ['home', 'day', 'today', 'review', 'calendar', 'jobs', 'dsa', 'stats', 'week', 'settings', 'family', 'join', 'board'];
   const state = { edit: null, jedit: null, jfilter: 'active', view: 'home', date: today(), month: today().slice(0, 7), cmonth: today().slice(0, 7), sel: today(), focus: null, q: '', chip: 'all' };
   function parseHash() {
     const [v, d] = location.hash.slice(1).split('/');
     if (!VIEWS_LIST.includes(v)) return false;
     state.view = v;
+    if (v === 'join') { if (/^[0-9a-f]{32}$/.test(d || '')) { state.join = d; try { localStorage.setItem(JOIN_KEY, d); } catch { /* used this visit */ } } return true; }
+    if (v === 'family') { state.fday = okDate(d) ? d : null; return true; }
     if (okDate(d)) state.date = d;
-    else if (v === 'today' || v === 'review' || v === 'day' || v === 'week') state.date = today();
+    else if (v === 'today' || v === 'review' || v === 'day' || v === 'week' || v === 'board') state.date = today();
     return true;
   }
   function go(view, d) {
@@ -259,6 +282,11 @@
   const seg = (act, d, opts, cur) => `<div class="seg">${Object.entries(opts).map(([k, v]) =>
     `<button type="button" class="${cur === k ? 'on' : ''}" data-act="${act}" data-d="${d}" data-v="${k}" aria-pressed="${cur === k}">${v}</button>`).join('')}</div>`;
 
+  // While a family member's days are on screen, `viewing` is their data and links stay inside the family view.
+  let viewing = null;
+  const dayHref = d => (viewing ? '#family/' : '#day/') + d;
+  const moodTag = m => (m ? `<span class="flair mood m-${m}"><i></i>${MOOD[m]}</span>` : '');
+
   // A day's thumbnail: the uploaded image, or a generated cover built from the date and score.
   function thumb(d, x, cls = '') {
     const img = thumbs[d], p = pct(x), c = counted(x), dt = parse(d);
@@ -271,6 +299,7 @@
   }
   function flairs(x) {
     const f = [];
+    if (x.mood) f.push(moodTag(x.mood));
     if (x.review.rating) f.push(`<span class="flair star">★ ${x.review.rating}</span>`);
     if (x.review.done) f.push('<span class="flair ok">Reviewed</span>');
     if (x.cardio.status) f.push(`<span class="flair f-${x.cardio.status}">Cardio · ${CARDIO[x.cardio.status].toLowerCase()}</span>`);
@@ -282,11 +311,12 @@
   // Follow opens the owner's own profile link (Settings). Until one is set it leads there instead.
   const followBtn = () => {
     const u = db.settings.followUrl;
-    if (!u) return '<a class="follow unset" href="#settings" data-act="followSetup">Add follow link</a>';
+    if (!u) return viewing ? '' : '<a class="follow unset" href="#settings" data-act="followSetup">Add follow link</a>';
     return `<a class="follow" href="${esc(u)}" target="_blank" rel="noopener noreferrer" title="Opens ${esc(new URL(u).hostname.replace(/^www\./, ''))}">Follow</a>`;
   };
 
   const CAL_ICO = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>';
+  const LOCK_ICO = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/></svg>';
   const PEN_ICO = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></svg>';
   const short = s => nice(s, { day: 'numeric', month: 'short' });
   // "due Sat 18 Nov", "due tomorrow", "2 days overdue". Red when late or within two days.
@@ -436,7 +466,7 @@
   function vcard(d) {
     const x = peek(d);
     const f = flairs(x);
-    return `<a class="vcard" href="#day/${d}">${thumb(d, x)}
+    return `<a class="vcard" href="${dayHref(d)}">${thumb(d, x)}
       <div class="vbody"><h3>${esc(titleOf(d, x))}</h3>
         <p class="vmeta">${rel(d)} · ${nice(d, { day: 'numeric', month: 'short', year: 'numeric' })}</p>
         ${f ? `<p class="flairs">${f}</p>` : ''}</div></a>`;
@@ -459,6 +489,143 @@
     if (!list.length && !ghost) return `<p class="empty wide">${all.length ? 'No days match that.' : 'No days yet.'}</p>`;
     return ghost + list.map(vcard).join('');
   }
+  // ---------- where the 24 hours go ----------
+  const fmtT = m => (m < 60 ? m + 'm' : fmtHM(m));
+  const lifeOf = (x, b) => x.life[b.id] ?? b.mins;
+  // Slices in a fixed order: sleep, task time by category, tasks still planned, then the daily basics.
+  // Anything past 24 hours is trimmed, so the chart can never show more than a day.
+  function timeParts(d, x) {
+    const parts = []; let left = DAY_MIN, raw = 0;
+    const put = (key, label, mins, cls, extra) => { mins = Math.max(0, Math.round(mins)); raw += mins; const m = Math.min(mins, left); left -= m; parts.push({ key, label, m, cls, ...extra }); };
+    put('sleep', 'Sleep', sleepMins(x), 'tp-sleep');
+    const live = counted(x);
+    for (const c of Object.keys(CATS)) put('c-' + c, CATS[c], live.filter(t => t.cat === c).reduce((n, t) => n + worked(t), 0), 'tp-' + c);
+    put('plan', 'Tasks still to do', d >= today() ? live.filter(t => !t.done && !t.moved).reduce((n, t) => n + Math.max(0, (t.mins || 0) - (t.spent || 0)), 0) : 0, 'tp-plan');
+    db.basics.forEach((b, i) => put('b-' + b.id, b.name, lifeOf(x, b), 'tp-b' + (i % 6 + 1), { basic: b.id }));
+    return { parts, free: left, over: Math.max(0, raw - DAY_MIN), raw };
+  }
+  function donut(parts, big, small) {
+    let cum = 0;
+    const segs = parts.filter(p => p.m > 0).map(p => {
+      const len = p.m / 14.4, show = Math.max(0.4, len - 0.55), off = ((25 - cum) % 100 + 100) % 100; cum += len;
+      return `<circle class="seg ${p.cls}" cx="21" cy="21" r="15.915" stroke-dasharray="${show.toFixed(3)} ${(100 - show).toFixed(3)}" stroke-dashoffset="${off.toFixed(3)}"/>`;
+    }).join('');
+    const label = parts.filter(p => p.m > 0).map(p => `${p.label} ${fmtT(p.m)}`).join(', ');
+    return `<svg class="donut" viewBox="0 0 42 42" role="img" aria-label="${esc(label || 'Nothing logged')}; ${esc(big)} ${esc(small)}">
+      <circle class="seg-bg" cx="21" cy="21" r="15.915"/>${segs}
+      <text x="21" y="20.6" text-anchor="middle" class="d-big">${esc(big)}</text><text x="21" y="25.6" text-anchor="middle" class="d-small">${esc(small)}</text></svg>`;
+  }
+  const pctOfDay = m => (m && m < 14.4 ? '<1' : Math.round(m / 14.4)) + '%';
+  function timeCard(d, x, edit) {
+    const { parts, free, over } = timeParts(d, x), used = DAY_MIN - free;
+    const row = p => `<li class="${p.cls}${p.m ? '' : ' zero'}"><i class="sw"></i><span class="tl-name">${esc(p.label)}</span>
+      ${edit && p.basic ? `<span class="tl-step"><button class="icon" data-act="lifeAdj" data-d="${d}" data-id="${p.basic}" data-n="-1" aria-label="15 minutes less ${esc(p.label)}">−</button><button class="icon" data-act="lifeAdj" data-d="${d}" data-id="${p.basic}" data-n="1" aria-label="15 minutes more ${esc(p.label)}">+</button></span>` : ''}
+      <b>${p.m ? fmtT(p.m) : '–'}</b><em>${p.m ? pctOfDay(p.m) : ''}</em></li>`;
+    const shown = parts.filter(p => p.m > 0 || (edit && p.basic));
+    return `<section class="card timecard">
+      <div class="card-head"><div><h2>Where the 24 hours go</h2><span class="muted">${fmtT(used)} accounted for · ${free ? fmtT(free) + ' free' : 'no free time left'}</span></div></div>
+      <div class="timewrap">${donut(parts, free ? fmtT(free) : '0h', 'free')}
+        <ul class="tlegend">${shown.map(row).join('')}<li class="tp-free"><i class="sw"></i><span class="tl-name">Free time</span><b>${free ? fmtT(free) : '–'}</b><em>${free ? pctOfDay(free) : ''}</em></li></ul></div>
+      ${over ? `<p class="warnline">That adds up to ${fmtT(DAY_MIN + over)}. A day only has 24 hours, so the chart trims the last ${fmtT(over)}.</p>` : ''}
+      ${edit ? `<p class="muted small">Sleep comes from your sleep log. Task time comes from each task's duration and the focus timer. Use − and + to change a basic for this day only; set your usual hours in <a class="link" href="#settings">Settings</a>.</p>` : ''}
+    </section>`;
+  }
+  function avgTimeCard(days) {
+    const got = days.filter(d => db.days[d] && hasContent(peek(d), d));
+    if (!got.length) return '';
+    const sum = new Map();
+    for (const d of got) for (const p of timeParts(d, peek(d)).parts) { const a = sum.get(p.key) || { ...p, m: 0 }; a.m += p.m; a.label = p.label; sum.set(p.key, a); }
+    const parts = [...sum.values()].map(p => ({ ...p, m: Math.round(p.m / got.length) })).filter(p => p.m > 0);
+    const free = Math.max(0, DAY_MIN - parts.reduce((n, p) => n + p.m, 0));
+    return `<section class="card timecard">
+      <div class="card-head"><div><h2>An average day</h2><span class="muted">From the ${got.length} day${got.length === 1 ? '' : 's'} you logged in the last week</span></div></div>
+      <div class="timewrap">${donut(parts, free ? fmtT(free) : '0h', 'free')}
+        <ul class="tlegend">${parts.map(p => `<li class="${p.cls}"><i class="sw"></i><span class="tl-name">${esc(p.label)}</span><b>${fmtT(p.m)}</b><em>${pctOfDay(p.m)}</em></li>`).join('')}
+          <li class="tp-free"><i class="sw"></i><span class="tl-name">Free time</span><b>${free ? fmtT(free) : '–'}</b><em>${free ? pctOfDay(free) : ''}</em></li></ul></div>
+    </section>`;
+  }
+  function basicsCard() {
+    const total = db.basics.reduce((n, b) => n + b.mins, 0);
+    const opts = cur => [...new Set([...BASIC_OPTS, cur])].sort((a, b) => a - b).map(m => `<option value="${m}"${m === cur ? ' selected' : ''}>${fmtT(m)}</option>`).join('');
+    return `<section class="card">
+      <div class="card-head"><div><h2>Daily basics</h2><span class="muted">Things that take time every day. They fill the 24-hour chart, together with sleep and tasks.</span></div><b class="sleep-sum">${fmtT(total)}</b></div>
+      ${db.basics.length ? `<ul class="basics">${db.basics.map((b, i) => `<li class="tp-b${i % 6 + 1}"><i class="sw"></i>
+        <input data-in="basicName" data-k="${b.id}" value="${esc(b.name)}" maxlength="40" autocomplete="off" aria-label="Name">
+        <select data-in="basicMins" data-k="${b.id}" aria-label="Time a day">${opts(b.mins)}</select>
+        <button class="x" data-act="basicDel" data-id="${b.id}" aria-label="Remove ${esc(b.name)}" title="Remove">×</button></li>`).join('')}</ul>` : ''}
+      ${db.basics.length < MAX_BASICS ? `<form class="basicadd" data-form="addBasic">
+        <input name="name" placeholder="Add one: gym, prayer, nap, phone…" maxlength="40" required autocomplete="off" aria-label="New daily basic">
+        <select name="mins" aria-label="Time a day">${opts(60)}</select><button class="btn">Add</button></form>` : ''}
+    </section>`;
+  }
+
+  // ---------- notice board ----------
+  function boardHtml(d, big) {
+    const x = peek(d), list = x.tasks.filter(t => !t.dropped), done = list.filter(t => t.done).length, ro = !!viewing;
+    const meta = t => [CATS[t.cat] || t.cat, t.mins ? fmtDur(t.mins) : '', t.due ? 'due ' + nice(t.due, { day: 'numeric', month: 'short' }) : '', t.moved ? 'moved to tomorrow' : ''].filter(Boolean).join(' · ');
+    return `<section class="board${big ? ' big' : ''}" aria-label="Notice board">
+      <header class="board-h"><div><h2>${d === today() ? 'Today’s board' : esc(nice(d, LONG))}</h2>
+        <span>${list.length ? `${done} of ${list.length} done${done === list.length ? '. Board cleared.' : ''}` : 'Nothing pinned yet'}</span></div>
+        ${big || ro ? '' : '<a class="link" href="#board">Open board</a>'}</header>
+      ${list.length ? `<ul class="notes">${list.map((t, i) => `<li class="note n-${t.cat} r${i % 4} ${t.done ? 'done' : ''}">
+        <button class="note-b" data-act="pinToggle" data-d="${d}" data-id="${t.id}" aria-pressed="${!!t.done}" ${ro ? 'disabled' : `title="${t.done ? 'Tap to put it back' : 'Tap when it is done'}"`}>
+          <i class="pin"></i><span class="note-t"><span>${esc(t.text)}</span></span><span class="note-m">${esc(meta(t))}</span><span class="stamp">Done</span></button></li>`).join('')}</ul>`
+        : `<p class="board-empty">${ro ? 'No tasks on the board today.' : 'Pin the first task for the day below.'}</p>`}
+      ${ro ? '' : `<form class="pinform" data-form="pin" data-d="${d}"><input name="text" placeholder="Pin a task to the board…" maxlength="140" required autocomplete="off" aria-label="New task">
+        <select name="cat" aria-label="Category">${catOptions('personal')}</select><button class="btn">Pin it</button></form>`}
+      <div class="tray" aria-hidden="true"><i class="tp-b1"></i><i class="tp-study"></i><i class="tp-health"></i><span></span></div>
+    </section>`;
+  }
+  // ---------- deadline board: every due date in one place, soonest first ----------
+  function deadlineItems() {
+    const t = today();
+    return [
+      ...deadlines().map(({ d, t: k }) => ({ date: k.due, title: k.text, kind: CATS[k.cat] || k.cat, cls: 'n-' + k.cat, task: { d, id: k.id } })),
+      ...db.events.filter(e => (e.type === 'deadline' || e.type === 'eval') && (e.end || e.date) >= t).map(e => ({ date: e.date, title: e.title, kind: EVT[e.type], cls: 'n-ev-' + e.type, href: '#calendar' })),
+      ...jobSteps().filter(a => a.nextDate >= add(t, -7)).map(a => ({ date: a.nextDate, title: stepName(a), kind: 'Placement', cls: 'n-placement', href: '#jobs' })),
+    ].sort((a, b) => a.date.localeCompare(b.date));
+  }
+  function deadlineBoard() {
+    const items = deadlineItems(), t = today(), ro = !!viewing;
+    const left = n => (n < 0 ? `${-n} day${n === -1 ? '' : 's'} late` : n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : `${n} days left`);
+    const week = items.filter(i => diff(i.date, t) <= 7).length;
+    const note = (i, k) => {
+      const n = diff(i.date, t), u = n < 0 ? 'late' : n <= 3 ? 'soon' : n <= 7 ? 'week' : 'later';
+      const body = `<i class="pin"></i><span class="dl-count">${left(n)}</span><span class="note-t"><span>${esc(i.title)}</span></span><span class="note-m">${esc(i.kind)} · ${nice(i.date)}</span>${i.task ? '<span class="stamp">Done</span>' : ''}`;
+      return `<li class="note dl ${i.cls} r${k % 4} u-${u}">${i.task && !ro
+        ? `<button class="note-b" data-act="pinToggle" data-d="${i.task.d}" data-id="${i.task.id}" aria-pressed="false" title="Tap when it is done">${body}</button>`
+        : `<a class="note-b" href="${ro ? '#family' : i.href || '#today/' + i.task.d}">${body}</a>`}</li>`;
+    };
+    return `<section class="board deadlines" aria-label="Deadline board">
+      <header class="board-h"><div><h2>Deadline board</h2>
+        <span>${items.length ? `${items.length} ahead${week ? ` · ${week} within a week` : ' · nothing due this week'}` : 'Nothing due. Breathe.'}</span></div>
+        ${ro ? '' : '<a class="link" href="#calendar">Calendar</a>'}</header>
+      ${items.length ? `<ul class="notes">${items.map(note).join('')}</ul>` : `<p class="board-empty">${ro ? 'No deadlines ahead.' : 'No deadlines ahead. Pin one below, or give any task a due date.'}</p>`}
+      ${ro ? '' : `<form class="pinform due" data-form="pinDue"><input name="text" placeholder="Pin a deadline: assignment, form, exam…" maxlength="140" required autocomplete="off" aria-label="Deadline">
+        <input type="date" name="due" min="${t}" required aria-label="Due date"><select name="cat" aria-label="Category">${catOptions('college')}</select><button class="btn">Pin it</button></form>`}
+      <div class="tray" aria-hidden="true"><i class="tp-b5"></i><i class="tp-b2"></i><span></span></div>
+    </section>`;
+  }
+
+  function viewBoard() {
+    const d = state.date, x = peek(d);
+    return `${datebar(nice(d, LONG), rel(d))}
+    ${d !== today() ? '<a class="link center" href="#board">Jump to today</a>' : ''}
+    ${boardHtml(d, true)}
+    ${deadlineBoard()}
+    ${timeCard(d, x, true)}
+    <div class="row end"><a class="btn ghost big" href="#today/${d}">Open the full day</a></div>`;
+  }
+
+  // ---------- mood ----------
+  function moodCard(days) {
+    const ms = days.map(d => [d, peek(d).mood]), got = ms.filter(([, m]) => m);
+    const ym = today().slice(0, 7), month = Object.entries(db.days).filter(([d]) => d.startsWith(ym)).map(([, x]) => num(x.mood, 0, 5, 0)).filter(Boolean);
+    const avg = month.length ? month.reduce((a, b) => a + b, 0) / month.length : 0;
+    return `<section class="card"><div class="card-head"><div><h2>Mood</h2><span class="muted">${month.length ? `Mostly <b>${MOOD[Math.round(avg)].toLowerCase()}</b> this month · ${month.length} day${month.length === 1 ? '' : 's'} logged` : 'Pick a mood in the diary each day to see it here'}</span></div></div>
+      ${got.length ? `<div class="moodstrip">${ms.map(([d, m]) => `<a href="${dayHref(d)}" class="ms ${m ? 'm-' + m : 'none'}" title="${nice(d)}: ${m ? MOOD[m] : 'no mood'}"><i></i><span>${parse(d).getDate()}</span></a>`).join('')}</div>` : ''}</section>`;
+  }
+
   // ---------- sleep ----------
   const toMin = v => { const [h, m] = v.split(':').map(Number); return h * 60 + m; };
   const sleepMins = x => { if (!x.sleep?.bed || !x.sleep?.wake) return 0; let n = toMin(x.sleep.wake) - toMin(x.sleep.bed); if (n <= 0) n += 1440; return n; };
@@ -566,16 +733,51 @@
     }, 1000);
   }
 
+  // ---------- home header: a greeting, the week at a glance and the one next thing to do ----------
+  const didSomething = x => x.tasks.some(t => t.done) || x.review.done || x.note || x.mood || x.water || sleepMins(x) || x.cardio.status;
+  const logStreak = () => {
+    let n = 0, d = didSomething(peek(today())) ? today() : add(today(), -1);
+    while (db.days[d] && didSomething(peek(d))) { n++; d = add(d, -1); }
+    return n;
+  };
+  const allDone = d => { const c = counted(peek(d)); return c.length > 0 && c.every(t => t.done); };
+  function hero() {
+    const t = today(), x = peek(t), c = counted(x), left = c.filter(k => !k.done && !k.moved), p = pct(x), h = new Date().getHours();
+    const hello = h < 5 ? 'Still up' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : h < 22 ? 'Good evening' : 'Winding down';
+    const who = db.settings.name.trim().split(' ')[0], st = logStreak(), today_in = didSomething(x), nx = upcoming()[0], next = left[0];
+    const line = !c.length ? 'Nothing planned yet. Two or three tasks is a good start.'
+      : !left.length ? 'Everything for today is done. The rest of the day is yours.'
+      : `${c.length - left.length} of ${c.length} done. ${left.length === 1 ? 'One thing left.' : 'One thing at a time.'}`;
+    const mon = mondayOf(t), week = Array.from({ length: 7 }, (_, i) => add(mon, i)).map(d => {
+      const y = peek(d), q = pct(y), lvl = d > t ? 'future' : q == null ? (didSomething(y) ? 'some' : 'none') : q >= .8 ? 'hi' : q >= .4 ? 'mid' : 'lo';
+      return `<a class="wkd w-${lvl}${d === t ? ' w-now' : ''}" href="#${d === t ? 'today' : d > t ? 'today/' + d : 'day/' + d}" title="${nice(d)}${q != null ? ': ' + Math.round(q * 100) + '% of tasks done' : ''}"><span>${nice(d, { weekday: 'narrow' })}</span><b>${+d.slice(8)}</b></a>`;
+    }).join('');
+    return `<section class="hero">
+      <div class="hero-top">
+        <div class="hero-hi"><p class="hero-date">${nice(t, LONG)}</p><h1>${hello}${who ? ', ' + esc(who) : ''}</h1><p class="hero-line">${line}</p></div>
+        <div class="hero-side">${ring(p, 76)}<div class="hero-streak"><b>${st}</b><span>day streak</span>${st && !today_in ? '<em>Log anything today to keep it</em>' : ''}</div></div>
+      </div>
+      <div class="hero-next">${next ? `<span class="hn-label">Next up</span><span class="hn-text">${esc(next.text)}<small>${[CATS[next.cat], next.mins ? fmtDur(next.mins) : ''].filter(Boolean).join(' · ')}${left.length > 1 ? ` · ${left.length - 1} more after this` : ''}</small></span>
+          <span class="hn-act">${focusBtn(t, next)}<button class="btn sm" data-act="toggle" data-d="${t}" data-id="${next.id}">Mark done</button></span>`
+        : c.length ? `<span class="hn-label">All clear</span><span class="hn-text">Nothing left for today<small>Write a line in your diary, or plan tomorrow in the night review.</small></span><span class="hn-act"><a class="btn sm" href="#review">Night review</a></span>`
+        : `<span class="hn-label">Start here</span><span class="hn-text">Plan your day<small>Pin a task on the board below, or open Today.</small></span><span class="hn-act"><a class="btn sm" href="#today">Open Today</a></span>`}</div>
+      <div class="hero-foot"><div class="wkrow" aria-label="This week">${week}</div>
+        <div class="hero-meta">${nx ? `<span class="next"><span class="dot e-${nx.type}"></span><span><b>${esc(nx.title)}</b> · ${nx.date <= t ? 'on now' : rel(nx.date).toLowerCase()}</span></span>` : ''}${followBtn()}</div></div>
+    </section>`;
+  }
+  function celebrate() {
+    toast('Every task done. Enjoy the rest of your day.');
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const box = document.createElement('div'); box.className = 'confetti'; box.setAttribute('aria-hidden', 'true');
+    const tones = ['tp-placement', 'tp-study', 'tp-college', 'tp-health', 'tp-personal', 'tp-b2'];
+    box.innerHTML = Array.from({ length: 36 }, (_, i) => `<i class="${tones[i % tones.length]}" style="left:${(4 + Math.random() * 92).toFixed(1)}%;--dx:${(Math.random() * 120 - 60).toFixed(0)}px;--r:${(Math.random() * 720 - 360).toFixed(0)}deg;animation-delay:${(Math.random() * .35).toFixed(2)}s;width:${6 + Math.round(Math.random() * 5)}px"></i>`).join('');
+    document.body.append(box); setTimeout(() => box.remove(), 2600);
+  }
+
   function viewHome() {
-    const n = postDates().length, s = streak(), nx = upcoming()[0];
     return `
-    <section class="channel">
-      <span class="avatar lg" aria-hidden="true">${initial()}</span>
-      <div class="channel-info"><h1>${db.settings.name ? esc(db.settings.name) : 'Your channel'}</h1>
-        <p class="muted">${n} day${n === 1 ? '' : 's'} logged · ${s}-day review streak</p>
-        ${nx ? `<p class="next"><span class="dot e-${nx.type}"></span><span>Next up: <b>${esc(nx.title)}</b> · ${nx.date <= today() ? 'on now' : rel(nx.date).toLowerCase()}</span></p>` : ''}</div>
-      <div class="channel-actions">${followBtn()}</div>
-    </section>
+    ${hero()}
+    ${boardHtml(today())}
     ${nudge()}
     <div class="chips" role="tablist">${Object.entries(CHIPS).map(([k, v]) => `<button class="${state.chip === k ? 'on' : ''}" data-act="chip" data-v="${k}" role="tab" aria-selected="${state.chip === k}">${v}</button>`).join('')}</div>
     <div class="grid-feed" id="grid">${gridHtml()}</div>`;
@@ -583,7 +785,7 @@
 
   // ---------- day: read a post ----------
   function viewDay() {
-    const d = state.date, x = peek(d), s = db.settings, c = counted(x), ev = eventsOn(d);
+    const d = viewing ? state.fday : state.date, x = peek(d), s = db.settings, c = counted(x), ev = eventsOn(d);
     const posts = postDates(), fl = flairs(x);
     const older = posts.find(k => k < d), newer = [...posts].reverse().find(k => k > d);
     const others = posts.filter(k => k !== d).sort((a, b) => Math.abs(diff(a, d)) - Math.abs(diff(b, d))).slice(0, 8);
@@ -598,19 +800,24 @@
         <div class="watch-bar">
           <div class="watch-owner">
             <span class="avatar" aria-hidden="true">${initial()}</span>
-            <div class="watch-by"><b>${s.name ? esc(s.name) : 'You'}</b><span class="muted">${posts.length} day${posts.length === 1 ? '' : 's'} logged</span></div>
+            <div class="watch-by"><b>${s.name ? esc(s.name) : viewing ? 'Family' : 'You'}</b><span class="muted">${posts.length} day${posts.length === 1 ? '' : 's'} logged</span></div>
             ${followBtn()}
           </div>
           <div class="watch-actions">
-            ${older || newer ? `<span class="pill-pair">${older ? `<a class="pill" href="#day/${older}" aria-label="Older day" title="Older day">‹</a>` : ''}${newer ? `<a class="pill" href="#day/${newer}" aria-label="Newer day" title="Newer day">›</a>` : ''}</span>` : ''}
-            <a class="pill" href="#review/${d}">Review</a><a class="pill" href="#today/${d}">Edit</a></div>
+            ${older || newer ? `<span class="pill-pair">${older ? `<a class="pill" href="${dayHref(older)}" aria-label="Older day" title="Older day">‹</a>` : ''}${newer ? `<a class="pill" href="${dayHref(newer)}" aria-label="Newer day" title="Newer day">›</a>` : ''}</span>` : ''}
+            ${viewing ? `<a class="pill" href="#family">All days</a>` : `<a class="pill" href="#review/${d}">Review</a><a class="pill" href="#today/${d}">Edit</a>`}</div>
         </div>
 
         <section class="descbox">
           <p class="desc-meta">${nice(d, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })} · ${rel(d)}</p>
           ${fl || ev.length ? `<p class="flairs">${fl}${ev.map(e => `<span class="flair"><span class="dot e-${e.type}"></span>${esc(e.title)}</span>`).join('')}</p>` : ''}
-          <p class="desc ${x.desc ? '' : 'none'}">${x.desc ? esc(x.desc) : empty ? 'Nothing logged for this day.' : 'No description yet. Open Edit to tell the story of the day.'}</p>
+          <p class="desc ${x.desc ? '' : 'none'}">${x.desc ? esc(x.desc) : empty ? 'Nothing logged for this day.' : viewing ? 'No description for this day.' : 'No description yet. Open Edit to tell the story of the day.'}</p>
         </section>
+
+        ${x.note || x.mood ? `<section class="block diary-read"><h2>Diary${x.mood ? ` <span class="muted">· felt ${MOOD[x.mood].toLowerCase()}</span>` : ''}</h2>
+          ${x.note ? `<p class="prose diary-text">${esc(x.note)}</p>` : ''}</section>` : ''}
+        ${(() => { const ph = photosOf(d); return ph.length ? `<section class="block"><h2>Photos <span class="muted">${ph.length}</span></h2>
+          <div class="photos">${ph.map(p => `<button class="ph" data-act="photoOpen" aria-label="Open photo"><img src="${esc(p.img)}" alt="" loading="lazy"></button>`).join('')}</div></section>` : viewing && !viewing.photoDays.has(d) ? '<p class="muted small">Loading photos…</p>' : ''; })()}
 
         ${x.tasks.length ? `<section class="block"><h2>Tasks <span class="muted">${c.filter(t => t.done).length} of ${c.length} done</span></h2>
           <ul class="rtasks">${(x.tasks).map(t => `<li class="${t.done ? 'ok' : ''}"><span class="rmark">${mark(t)}</span><span class="rtext">${esc(t.text)}</span><span class="t-meta">${durTag(t)}<span class="chip c-${t.cat}">${CATS[t.cat] || esc(t.cat)}</span>${dueTag(t)}</span></li>`).join('')}</ul></section>` : ''}
@@ -621,14 +828,16 @@
           ${x.cardio.status ? `<div><b>${x.cardio.status === 'done' ? x.cardio.mins + '<small> min</small>' : CARDIO[x.cardio.status]}</b><span>cardio${x.cardio.makeup ? ' · make-up session' : ''}</span></div>` : ''}
           ${x.dietOk ? `<div><b>${DIET[x.dietOk]}</b><span>diet</span></div>` : ''}</section>` : ''}
 
+        ${empty ? '' : timeCard(d, x, false)}
+
         ${meals.length ? `<section class="block"><h2>What I ate</h2><dl class="meals-read">${meals.map(([k, v]) => `<div><dt>${v}</dt><dd>${esc(x.meals[k])}</dd></div>`).join('')}</dl></section>` : ''}
         ${x.review.well || x.review.fix ? `<section class="block"><h2>Reflection</h2>
           ${x.review.well ? `<p class="quote"><span>Went well</span>${esc(x.review.well)}</p>` : ''}
           ${x.review.fix ? `<p class="quote"><span>To fix</span>${esc(x.review.fix)}</p>` : ''}</section>` : ''}
-        ${x.note ? `<section class="block"><h2>Notes</h2><p class="prose">${esc(x.note)}</p></section>` : ''}
+        ${!viewing && db.priv[d] ? `<section class="block private-read"><h2>${LOCK_ICO} Private note <span class="muted">only you see this</span></h2><p class="prose">${esc(db.priv[d])}</p></section>` : ''}
       </article>
-      ${others.length ? `<aside class="upnext"><h2>More days</h2>${others.map(k => { const y = peek(k); return `<a class="ncard" href="#day/${k}">${thumb(k, y, 'sm')}
-        <div><h3>${esc(titleOf(k, y))}</h3><p class="vmeta">${rel(k)}${y.review.rating ? ` · ★ ${y.review.rating}` : ''}</p></div></a>`; }).join('')}</aside>` : ''}
+      ${others.length ? `<aside class="upnext"><h2>More days</h2>${others.map(k => { const y = peek(k); return `<a class="ncard" href="${dayHref(k)}">${thumb(k, y, 'sm')}
+        <div><h3>${esc(titleOf(k, y))}</h3><p class="vmeta">${rel(k)}${y.mood ? ` · ${MOOD[y.mood]}` : ''}${y.review.rating ? ` · ★ ${y.review.rating}` : ''}</p></div></a>`; }).join('')}</aside>` : ''}
     </div>`;
   }
 
@@ -640,12 +849,21 @@
     const drops = Array.from({ length: Math.max(s.waterGoal, x.water) }, (_, i) =>
       `<button class="drop ${i < x.water ? 'full' : ''}" data-act="water" data-d="${d}" data-n="${i + 1}" aria-label="${i + 1} glasses"></button>`).join('');
 
+    // The page is split into four tabs so only one kind of thing is on screen at a time.
+    const tab = TTABS[state.ttab] ? state.ttab : 'tasks', hid = k => (k === tab ? '' : ' hidden');
+    const logged = [sleepMins(x), x.water, x.cardio.status, x.dietOk || Object.values(x.meals).some(Boolean)].filter(Boolean).length;
+    const tt = timeParts(d, x), ph = photosOf(d).length;
+    const sub = { tasks: c.length ? `${c.filter(t => t.done).length} of ${c.length} done` : 'none yet', health: `${logged} of 4 logged`,
+      diary: x.mood ? MOOD[x.mood] + (ph ? ` · ${ph} photo${ph > 1 ? 's' : ''}` : '') : x.note ? 'written' : 'not written', time: tt.free ? fmtT(tt.free) + ' free' : 'day is full' };
     return `
     ${datebar(nice(d, LONG), `${rel(d)}${x.review.done ? ' · reviewed' : ''}`)}
     ${d !== today() ? `<a class="link center" href="#today">Jump to today</a>` : ''}
     ${todays.length ? `<div class="banner">${todays.map(e => `<span><span class="dot e-${e.type}"></span>${esc(e.title)} <span class="muted">${EVT[e.type]}</span></span>`).join('')}</div>` : ''}
 
-    <section class="card post-edit">
+    <div class="ttabs" role="tablist" aria-label="Parts of the day">${Object.entries(TTABS).map(([k, label]) =>
+      `<button role="tab" class="${k === tab ? 'on' : ''}" aria-selected="${k === tab}" data-act="ttab" data-v="${k}"><b>${label}</b><span>${sub[k]}</span></button>`).join('')}</div>
+
+    <section class="card post-edit"${hid('diary')}>
       <div class="pe-thumb">
         <label class="thumb-pick">${thumb(d, x)}<span class="pick-cta">${thumbs[d] ? 'Change thumbnail' : 'Add thumbnail'}</span>
           <input type="file" accept="image/*" data-thumb data-d="${d}" hidden></label>
@@ -657,7 +875,7 @@
       </div>
     </section>
 
-    <section class="card">
+    <section class="card"${hid('tasks')}>
       <div class="card-head"><div><h2>Tasks</h2><span class="muted">${c.length ? `${c.filter(t => t.done).length} of ${c.length} done${sumMins(c) ? ` · ${fmtDur(sumMins(c.filter(t => t.done)))} of ${fmtDur(sumMins(c))}` : ''}` : 'Nothing assigned yet'}</span></div>${ring(p)}</div>
       ${x.tasks.length ? `<ul class="tasks">${(x.tasks).map(t => taskItem(d, t)).join('')}</ul>` : ''}
       ${(() => {
@@ -667,7 +885,7 @@
       ${addTaskForm(d, 'Add a task…')}
     </section>
 
-    <section class="card">
+    <section class="card"${hid('health')}>
       <div class="card-head"><div><h2>Sleep</h2><span class="muted">The night before ${diff(d, today()) === 0 ? 'today' : nice(d)}</span></div><b class="sleep-sum" id="sleep-sum">${sleepText(x)}</b></div>
       <div class="two">
         <label class="field"><span>Went to bed</span><input type="time" data-in="bed" data-d="${d}" value="${x.sleep.bed}"></label>
@@ -675,32 +893,44 @@
       </div>
     </section>
 
-    <section class="card">
+    ${tab === 'time' ? timeCard(d, x, true) : ''}
+
+    <section class="card"${hid('health')}>
       <div class="card-head"><div><h2>Water</h2><span class="muted">${x.water} of ${s.waterGoal} glasses · ${litres(x.water)} L of ${litres(s.waterGoal)} L</span></div>
         <div class="stepper"><button class="icon" data-act="waterAdd" data-d="${d}" data-n="-1" aria-label="One less glass">−</button><button class="icon solid" data-act="waterAdd" data-d="${d}" data-n="1" aria-label="One more glass">+</button></div></div>
       <div class="drops">${drops}</div>
     </section>
 
-    <section class="card">
+    <section class="card"${hid('health')}>
       <div class="card-head"><div><h2>Cardio</h2><span class="muted">${[owed ? `Trainer owes you ${owed} session${owed > 1 ? 's' : ''}` : '', holidayLine(d.slice(0, 7)) + ' this month'].filter(Boolean).join(' · ')}</span></div>
         <label class="mins"><input type="number" min="0" max="300" value="${x.cardio.mins}" data-in="mins" data-d="${d}" aria-label="Minutes"> min</label></div>
       ${seg('cardio', d, CARDIO, x.cardio.status)}
       ${x.cardio.status === 'done' && (owed || x.cardio.makeup) ? `<label class="checkline"><input type="checkbox" data-act="makeup" data-d="${d}" ${x.cardio.makeup ? 'checked' : ''}> This was a make-up for a session the trainer missed</label>` : ''}
     </section>
 
-    <section class="card">
+    <section class="card"${hid('health')}>
       <div class="card-head"><div><h2>Diet</h2><span class="muted">What you actually ate</span></div></div>
       <div class="meals">${Object.entries(MEALS).map(([k, v]) => `<label><span>${v}</span>
         <textarea rows="1" data-in="meal" data-d="${d}" data-k="${k}" placeholder="${esc(db.plan[k] ? 'Plan: ' + db.plan[k] : '—')}">${esc(x.meals[k])}</textarea></label>`).join('')}</div>
       ${seg('dietOk', d, DIET, x.dietOk)}
     </section>
 
-    <section class="card">
-      <div class="card-head"><div><h2>Notes</h2><span class="muted">Anything else about the day</span></div></div>
-      <textarea rows="3" data-in="note" data-d="${d}" placeholder="What happened, how you felt, what you decided…">${esc(x.note)}</textarea>
+    <section class="card diary"${hid('diary')}>
+      <div class="card-head"><div><h2>Diary</h2><span class="muted">How the day went, in your own words</span></div></div>
+      <div class="moods" role="group" aria-label="How did you feel today?">${Object.entries(MOOD).map(([k, v]) =>
+        `<button type="button" class="mood-b m-${k} ${x.mood === +k ? 'on' : ''}" data-act="mood" data-d="${d}" data-v="${k}" aria-pressed="${x.mood === +k}"><i></i>${v}</button>`).join('')}</div>
+      <textarea class="diary-in" rows="6" data-in="note" data-d="${d}" placeholder="What happened, who you met, how you felt, what you decided…">${esc(x.note)}</textarea>
+      ${(() => { const ph = photosOf(d); return `<div class="photos edit">${ph.map(p => `<span class="ph"><button class="ph-open" data-act="photoOpen" aria-label="Open photo"><img src="${esc(p.img)}" alt=""></button><button class="ph-x" data-act="photoDel" data-k="${p.k}" aria-label="Remove photo">×</button></span>`).join('')}
+        ${ph.length < MAX_PHOTOS ? `<label class="ph add"><input type="file" accept="image/*" multiple data-photo data-d="${d}" hidden><span class="plus">+</span><span>Add photo${ph.length ? '' : 's'}</span></label>` : ''}</div>
+        <p class="muted small">${ph.length} of ${MAX_PHOTOS} photos</p>`; })()}
     </section>
 
-    ${up.length ? `<section class="card"><div class="card-head"><div><h2>Coming up</h2></div><a class="link" href="#calendar">Calendar</a></div><ul class="events">${up.map(r => r.html).join('')}</ul></section>` : ''}
+    <section class="card private"${hid('diary')}>
+      <div class="card-head"><div><h2>${LOCK_ICO} Private note</h2><span class="muted">Only you see this. Family never does.</span></div></div>
+      <textarea rows="2" data-in="priv" data-d="${d}" placeholder="Anything just for you…">${esc(db.priv[d] || '')}</textarea>
+    </section>
+
+    ${up.length && tab === 'tasks' ? `<section class="card"><div class="card-head"><div><h2>Coming up</h2></div><a class="link" href="#calendar">Calendar</a></div><ul class="events">${up.map(r => r.html).join('')}</ul></section>` : ''}
 
     <div class="row end"><a class="btn ghost big" href="#day/${d}">View post</a><a class="btn big" href="#review/${d}">${x.review.done ? 'Edit night review' : 'Start night review'} →</a></div>`;
   }
@@ -759,7 +989,7 @@
       const d = `${yy}-${pad(mm)}-${pad(i)}`, x = peek(d), ev = eventsOn(d), p = pct(x);
       const off = ev.some(e => e.type === 'holiday' || e.type === 'home'), due = dueHere(d), jb = jobsOn(d);
       cells.push(`<button class="cell ${d === today() ? 'is-today' : ''} ${d === state.sel ? 'is-sel' : ''} ${off ? 'is-off' : ''}" data-act="calSel" data-d="${d}" aria-label="${nice(d)}${ev.length || due.length || jb.length ? ', ' + esc([...ev.map(e => e.title), ...due.map(x => 'due: ' + x.t.text), ...jb.map(stepName)].join(', ')) : ''}">
-        <span class="num">${i}</span>
+        <span class="num">${i}${x.mood ? `<i class="mdot m-${x.mood}" title="Mood: ${MOOD[x.mood]}"></i>` : ''}</span>
         ${calMarks([
           ...ev.map(e => ({ cls: 'e-' + e.type, label: e.title })),
           ...jb.map(a => ({ cls: 'e-job', label: stepName(a) })),
@@ -774,7 +1004,7 @@
     <section class="card pad-s">
       <div class="grid head">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map(w => `<span>${w}</span>`).join('')}</div>
       <div class="grid">${cells.join('')}</div>
-      <div class="legend">${Object.entries(EVT).map(([k, v]) => `<span><span class="dot e-${k}"></span>${v}</span>`).join('')}<span><span class="dot e-job"></span>Placement</span><span><span class="dot e-task"></span>Task due</span><span><span class="dot e-trainer"></span>Trainer missed</span></div>
+      <div class="legend">${Object.entries(EVT).map(([k, v]) => `<span><span class="dot e-${k}"></span>${v}</span>`).join('')}<span><span class="dot e-job"></span>Placement</span><span><span class="dot e-task"></span>Task due</span><span><span class="dot e-trainer"></span>Trainer missed</span><span class="mood-scale">Mood ${Object.entries(MOOD).map(([k, v]) => `<i class="mdot m-${k}" title="${v}"></i>`).join('')} rough → great</span></div>
     </section>
 
     <section class="card">
@@ -884,6 +1114,8 @@
       <div class="card-head"><div><h2>Task completion</h2><span class="muted">Last 14 days</span></div></div>
       <div class="chart">${chart}</div>
     </section>
+    ${avgTimeCard(last(7))}
+    ${moodCard(last(14))}
     ${sleepCard(last(14))}
     ${cardioCard()}
     ${cardioHistory()}`;
@@ -902,6 +1134,7 @@
       <label class="field"><span>Cardio holidays allowed per month</span><input type="number" min="0" max="31" inputmode="numeric" data-in="set" data-k="restAllowance" value="${s.restAllowance}"></label>
     </section>
     ${routinesCard()}
+    ${basicsCard()}
     ${appCard()}
     <section class="card">
       <div class="card-head"><div><h2>Appearance</h2><span class="muted">Saved on this device</span></div></div>
@@ -916,6 +1149,7 @@
       ${Object.entries(MEALS).map(([k, v]) => `<label class="field"><span>${v}</span><textarea rows="1" data-in="plan" data-k="${k}">${esc(db.plan[k])}</textarea></label>`).join('')}
     </section>
     ${syncCard()}
+    ${familyCard()}
     <section class="card">
       <div class="card-head"><div><h2>Your data</h2><span class="muted">${sync.user ? 'Saved in this browser and in your account.' : 'Stored only in this browser.'} A backup file is still worth exporting now and then.</span></div></div>
       <div class="row"><button class="btn" data-act="export">Export backup</button>
@@ -1165,10 +1399,18 @@
   }
 
   // ---------- render ----------
-  const VIEWS = { home: viewHome, day: viewDay, today: viewToday, review: viewReview, calendar: viewCalendar, jobs: viewJobs, dsa: viewDsa, stats: viewStats, week: viewWeek, settings: viewSettings };
-  const NAV = [['home', 'Home'], ['today', 'Today'], ['review', 'Review'], ['calendar', 'Calendar'], ['jobs', 'Placements'], ['stats', 'Stats'], ['settings', 'Settings']];
+  const VIEWS = { home: viewHome, day: viewDay, today: viewToday, review: viewReview, calendar: viewCalendar, jobs: viewJobs, dsa: viewDsa, stats: viewStats, week: viewWeek, settings: viewSettings, family: viewFamily, join: viewJoin, board: viewBoard };
+  const NAV = [['home', 'Home'], ['today', 'Today'], ['board', 'Board'], ['review', 'Review'], ['calendar', 'Calendar'], ['jobs', 'Placements'], ['dsa', 'DSA'], ['stats', 'Stats'], ['week', 'Week'], ['settings', 'Settings']];
   const app = document.getElementById('app'), nav = document.getElementById('nav');
-  nav.innerHTML = NAV.map(([v, label]) => `<a href="#${v}" data-v="${v}">${ico(v)}<span>${label}</span></a>`).join('');
+  // A family item appears once someone has shared their days with you, labelled with their name.
+  let navSig = '';
+  function paintNav() {
+    const o = fam.owners[0], extra = o ? [['family', fam.owners.length > 1 ? 'Family' : (o.db.settings.name.split(' ')[0] || 'Family')]] : [];
+    const items = [...NAV.slice(0, 1), ...extra, ...NAV.slice(1)], sig = JSON.stringify(items);
+    if (sig === navSig) return;
+    navSig = sig; nav.classList.toggle('has-fam', !!o);
+    nav.innerHTML = items.map(([v, label]) => `<a href="#${v}" data-v="${v}">${ico(v)}<span>${esc(label)}</span></a>`).join('');
+  }
 
   // A re-render can arrive while you are typing (a sync finishing). Remember the field and caret so nothing is lost.
   function heldFocus() {
@@ -1184,15 +1426,18 @@
   function render() {
     const held = state.focus ? null : heldFocus(), strip = app.querySelector('.chips')?.scrollLeft || 0;
     const want = [today()];
-    if (state.view === 'today') want.push(state.date);
+    if (state.view === 'today' || state.view === 'board') want.push(state.date);
     if (state.view === 'review') want.push(state.date, add(state.date, 1));
     if ([...new Set(want)].map(applyRoutines).some(Boolean)) save();
+    paintNav();
     app.className = 'v-' + state.view;
     app.innerHTML = VIEWS[state.view]();
     if (strip) { const c = app.querySelector('.chips'); if (c) c.scrollLeft = strip; }
-    const active = { day: 'home', dsa: 'jobs', week: 'stats' }[state.view] || state.view;
+    // Board, DSA and Week have their own menu items on a wide screen; on a phone their parent tab lights up instead.
+    const active = { day: 'home', join: 'family' }[state.view] || state.view, parent = { dsa: 'jobs', week: 'stats', board: 'home' }[state.view];
     nav.querySelectorAll('a').forEach(a => {
       const on = a.dataset.v === active;
+      a.classList.toggle('on-sub', a.dataset.v === parent);
       a.classList.toggle('on', on);
       on ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
     });
@@ -1226,6 +1471,24 @@
     c.getContext('2d').drawImage(bmp, (W - bmp.width * s) / 2, (H - bmp.height * s) / 2, bmp.width * s, bmp.height * s);
     bmp.close?.();
     return c.toDataURL('image/jpeg', 0.8);
+  }
+
+  async function makePhoto(file) {
+    const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => createImageBitmap(file));
+    const s = Math.min(1, 1280 / Math.max(bmp.width, bmp.height)), W = Math.round(bmp.width * s), H = Math.round(bmp.height * s);
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    c.getContext('2d').drawImage(bmp, 0, 0, W, H);
+    bmp.close?.();
+    return c.toDataURL('image/jpeg', 0.78);
+  }
+  function lightbox(src) {
+    const el = document.createElement('div');
+    el.className = 'lightbox'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Photo');
+    el.innerHTML = `<img src="${esc(src)}" alt=""><button class="lb-x" aria-label="Close">×</button>`;
+    const close = () => { el.remove(); document.removeEventListener('keydown', key); };
+    const key = e => { if (e.key === 'Escape') close(); };
+    el.addEventListener('click', close); document.addEventListener('keydown', key);
+    document.body.append(el); el.querySelector('.lb-x').focus();
   }
 
   // ---------- actions ----------
@@ -1344,6 +1607,32 @@
       save(); go('day', d); toast('Review saved. Sleep well.');
     },
     thumbDel({ d }) { setThumb(d, null); commit(); },
+    ttab({ v }) { state.ttab = v; render(); },
+    mood({ d, v }) { const x = day(d); x.mood = x.mood === +v ? 0 : +v; commit(); },
+    photoDel({ k }) { setPhoto(k, null); commit(); },
+    photoOpen(_, el) { const img = el.querySelector('img'); if (img) lightbox(img.src); },
+    // A note on the board: the line is drawn through first, then the task is saved as done.
+    pinToggle({ d, id }, el) {
+      const note = el.closest('.note'); if (!note || note.classList.contains('busy')) return;
+      if (note.classList.contains('done') || matchMedia('(prefers-reduced-motion: reduce)').matches) return A.toggle({ d, id });
+      note.classList.add('busy', 'done', 'just'); el.setAttribute('aria-pressed', 'true');
+      setTimeout(() => A.toggle({ d, id }), 620);
+    },
+    lifeAdj({ d, id, n }) {
+      const b = db.basics.find(k => k.id === id); if (!b) return;
+      const x = day(d), cur = lifeOf(x, b), others = timeParts(d, x).raw - cur, room = Math.max(0, DAY_MIN - others);
+      const next = Math.max(0, Math.min(room, Math.round((cur + +n * 15) / 15) * 15));
+      if (+n > 0 && next <= cur) return toast('The day is already full: 24 hours are used up');
+      if (next === b.mins) delete x.life[id]; else x.life[id] = next;
+      commit();
+    },
+    basicDel({ id }) { db.basics = db.basics.filter(b => b.id !== id); commit(); },
+    famInvite() { famInvite(); },
+    famRemove({ code, who }) { if (confirm(who ? `Stop sharing your days with ${who}?` : 'Cancel this invite link?')) famRemove(code); },
+    famCopy({ code }) { famShare(code, false); },
+    famShare({ code }) { famShare(code, true); },
+    famRefresh() { const o = famOwner(); if (o) loadOwner(o.id, true); },
+    famPick({ id }) { fam.sel = id; render(); },
 
     calMove({ n }) { const [y, m] = state.month.split('-').map(Number); const d = new Date(y, m - 1 + +n, 1); state.month = iso(d).slice(0, 7); render(); },
     calSel({ d }) { state.sel = d; render(); },
@@ -1351,17 +1640,21 @@
 
     export() {
       const a = document.createElement('a');
-      a.href = URL.createObjectURL(new Blob([JSON.stringify({ ...db, thumbs }, null, 2)], { type: 'application/json' }));
+      a.href = URL.createObjectURL(new Blob([JSON.stringify({ ...db, thumbs, photos }, null, 2)], { type: 'application/json' }));
       a.download = `daylog-backup-${today()}.json`; document.body.append(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(a.href), 10000);   // revoking straight away cancels the download in Safari and Firefox
     },
     reset() {
       const where = sync.user ? ' It will also be erased from your account and your other devices.' : '';
-      if (confirm(`Erase every day, task, thumbnail and date?${where} This cannot be undone.`)) { db = blankDb(); thumbs = {}; idb.clear(); commit(); toast('Everything erased'); }
+      if (confirm(`Erase every day, task, thumbnail and date?${where} This cannot be undone.`)) { db = blankDb(); thumbs = {}; photos = {}; idb.clear(); idb.clear('photos'); commit(); toast('Everything erased'); }
     },
     syncNow() { runSync(); },
     signOut() { sync.client?.auth.signOut(); },
   };
+
+  // Finishing the last task of a day gets a small celebration.
+  const plainToggle = A.toggle;
+  A.toggle = a => { const was = allDone(a.d); plainToggle.call(A, a); if (!was && allDone(a.d)) celebrate(); };
 
   const F = {
     addTask(f, { d }) {
@@ -1428,6 +1721,20 @@
       } catch { toast('Could not reach the sync service'); }
       btns.forEach(b => (b.disabled = false));
     },
+    pin(f, { d }) {
+      const text = f.text.value.trim(); if (!text) return;
+      day(d).tasks.push({ id: uid(), text: text.slice(0, 140), cat: pick(f.cat.value, CATS) || 'personal', done: false });
+      state.focus = `form[data-form="pin"][data-d="${d}"] [name="text"]`; commit();
+    },
+    pinDue(f) {
+      const text = f.text.value.trim(), due = f.due.value; if (!text || !okDate(due)) return;
+      day(today()).tasks.push({ id: uid(), text: text.slice(0, 140), cat: pick(f.cat.value, CATS) || 'college', done: false, due });
+      commit(); toast(`Pinned for ${nice(due)}`);
+    },
+    addBasic(f) {
+      const name = f.name.value.trim(); if (!name || db.basics.length >= MAX_BASICS) return;
+      db.basics.push({ id: 'b' + uid(), name: name.slice(0, 40), mins: num(f.mins.value, 0, DAY_MIN, 60) }); commit();
+    },
     search() { document.getElementById('q').blur(); if (state.view !== 'home') go('home'); },
   };
 
@@ -1435,6 +1742,7 @@
     title: (el, { d }) => { day(d).title = el.value.trim(); },
     desc: (el, { d }) => { day(d).desc = el.value; },
     note: (el, { d }) => { day(d).note = el.value; },
+    priv: (el, { d }) => { if (el.value.trim()) db.priv[d] = el.value.slice(0, 20000); else delete db.priv[d]; },
     wkwell: (el, { d }) => { db.weeks[d] = { well: el.value, change: db.weeks[d]?.change || '' }; },
     wkchange: (el, { d }) => { db.weeks[d] = { well: db.weeks[d]?.well || '', change: el.value }; },
     remind: (el, { k }) => { if (k === 'morning' || k === 'night') { remind[k] = okClock(el.value) ? el.value : ''; saveRemind(); } return 'local'; },
@@ -1445,6 +1753,8 @@
     well: (el, { d }) => { day(d).review.well = el.value; },
     fix: (el, { d }) => { day(d).review.fix = el.value; },
     plan: (el, { k }) => { db.plan[k] = el.value; },
+    basicName: (el, { k }) => { const b = db.basics.find(x => x.id === k); if (b && el.value.trim()) b.name = el.value.trim().slice(0, 40); },
+    basicMins: (el, { k }) => { const b = db.basics.find(x => x.id === k); if (b) { b.mins = num(el.value, 0, DAY_MIN, b.mins); setTimeout(render); } },
     set: (el, { k }) => {
       if (k === 'name') { db.settings.name = el.value.trim(); document.getElementById('sync').textContent = (db.settings.name[0] || 'D').toUpperCase(); }
       else if (k === 'followUrl') db.settings.followUrl = cleanUrl(el.value);
@@ -1487,6 +1797,14 @@
       makeThumb(el.files[0]).then(url => { day(d); setThumb(d, url); commit(); }).catch(() => toast('Could not read that image'));
       return;
     }
+    if (el.matches('[data-photo]') && el.files.length) {
+      if (!idb.db) return toast('This browser cannot store images');
+      const d = el.dataset.d, room = MAX_PHOTOS - photosOf(d).length, files = [...el.files].slice(0, Math.max(0, room));
+      if (el.files.length > room) toast(`Only ${MAX_PHOTOS} photos a day — added the first ${files.length}`);
+      Promise.all(files.map(f => makePhoto(f).then(url => setPhoto(`${d}:${Date.now().toString(36)}${uid().slice(0, 4)}`, url)).catch(() => toast('Could not read one of the images'))))
+        .then(() => { day(d); commit(); });
+      return;
+    }
     if (!el.matches('[data-file]') || !el.files[0]) return;
     el.files[0].text().then(txt => {
       let raw; try { raw = JSON.parse(txt); } catch { raw = null; }
@@ -1495,12 +1813,13 @@
       if (!confirm('Replace everything in this browser with the backup?')) return;
       db = cleanDb(raw);
       thumbs = {}; idb.clear(); Object.entries(obj(raw.thumbs)).forEach(([d, url]) => { if (okDate(d)) setThumb(d, url); });
+      photos = {}; idb.clear('photos'); Object.entries(obj(raw.photos)).forEach(([k, url]) => setPhoto(k, url));
       commit(); toast('Backup imported');
     }).catch(() => toast('Could not read that file'));
   });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && (state.edit || state.jedit)) { state.edit = state.jedit = null; render(); } });
   document.addEventListener('toggle', e => { if (e.target.matches?.('details.addjob')) state.jopen = e.target.open; }, true);
-  window.addEventListener('hashchange', () => { if (parseHash()) { state.edit = null; state.jedit = null; render(); window.scrollTo(0, 0); } });
+  window.addEventListener('hashchange', () => { if (parseHash()) { state.edit = null; state.jedit = null; render(); app.classList.add('enter'); window.scrollTo(0, 0); } });
 
   // ---------- sync (Supabase) ----------
   // Every day ("day:DATE"), every thumbnail ("thumb:DATE") and one "meta" doc (settings, diet plan, dates) is a row.
@@ -1523,19 +1842,25 @@
     b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
     return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
   };
-  const metaDoc = x => ({ settings: x.settings, plan: x.plan, events: x.events, routines: x.routines, apps: x.apps, topics: x.topics, weeks: x.weeks });
+  const metaDoc = x => ({ settings: x.settings, plan: x.plan, events: x.events, routines: x.routines, apps: x.apps, topics: x.topics, weeks: x.weeks, basics: x.basics });
   const BLANK_META = hash(metaDoc(blankDb()));
-  const isThumb = k => k.startsWith('thumb:');
-  const syncable = k => !isThumb(k) || !!idb.db;          // without IndexedDB we never touch thumbnails on the server
-  const docKeys = () => ['meta', ...Object.keys(db.days).map(d => 'day:' + d), ...Object.keys(thumbs).map(d => 'thumb:' + d)].filter(syncable);
-  const getDoc = k => (k === 'meta' ? metaDoc(db) : isThumb(k) ? (thumbs[k.slice(6)] ? { img: thumbs[k.slice(6)] } : undefined) : db.days[k.slice(4)]);
+  // Rows: meta, day:DATE, thumb:DATE, photo:DATE:ID, private:DATE (private rows are never readable by family).
+  const isThumb = k => k.startsWith('thumb:'), isPhoto = k => k.startsWith('photo:'), isPriv = k => k.startsWith('private:');
+  const syncable = k => (!isThumb(k) && !isPhoto(k)) || !!idb.db;          // without IndexedDB we never touch images on the server
+  const docKeys = () => ['meta', ...Object.keys(db.days).map(d => 'day:' + d), ...Object.keys(thumbs).map(d => 'thumb:' + d),
+    ...Object.keys(photos).map(k => 'photo:' + k), ...Object.keys(db.priv).map(d => 'private:' + d)].filter(syncable);
+  const getDoc = k => (k === 'meta' ? metaDoc(db) : isThumb(k) ? (thumbs[k.slice(6)] ? { img: thumbs[k.slice(6)] } : undefined)
+    : isPhoto(k) ? (photos[k.slice(6)] ? { img: photos[k.slice(6)] } : undefined)
+    : isPriv(k) ? (db.priv[k.slice(8)] ? { text: db.priv[k.slice(8)] } : undefined) : db.days[k.slice(4)]);
   const setDoc = (k, v) => {
     if (isThumb(k)) return setThumb(k.slice(6), v?.img);
+    if (isPhoto(k)) return setPhoto(k.slice(6), v?.img);
+    if (isPriv(k)) { const d = k.slice(8), t = v?.text; if (okDate(d)) { if (typeof t === 'string' && t.trim()) db.priv[d] = t.slice(0, 20000); else delete db.priv[d]; } return; }
     if (k !== 'meta') { if (okDate(k.slice(4)) && v && typeof v === 'object') db.days[k.slice(4)] = v; return; }
     v = obj(v); db.settings = cleanSettings(v.settings); db.plan = cleanPlan(v.plan); db.events = cleanEvents(v.events);
-    db.routines = cleanRoutines(v.routines); db.apps = cleanApps(v.apps); db.topics = cleanTopics(v.topics); db.weeks = cleanWeeks(v.weeks);
+    db.routines = cleanRoutines(v.routines); db.apps = cleanApps(v.apps); db.topics = cleanTopics(v.topics); db.weeks = cleanWeeks(v.weeks); db.basics = cleanBasics(v.basics);
   };
-  const delDoc = k => { if (isThumb(k)) setThumb(k.slice(6), null); else if (k !== 'meta') delete db.days[k.slice(4)]; };
+  const delDoc = k => { if (isThumb(k)) setThumb(k.slice(6), null); else if (isPhoto(k)) setPhoto(k.slice(6), null); else if (isPriv(k)) delete db.priv[k.slice(8)]; else if (k !== 'meta') delete db.days[k.slice(4)]; };
 
   const STATUS = { off: 'Sync is off', out: 'Not signed in', syncing: 'Syncing…', ok: 'Synced', error: 'Sync failed', offline: 'Offline — changes will sync when you are back online' };
   const statusText = () => STATUS[sync.status] + (sync.status === 'error' && sync.msg ? `: ${sync.msg}` : '');
@@ -1561,14 +1886,14 @@
       // 1. list what the account has, then download only the rows that changed since we last looked
       const at = new Map(), remote = new Map(), sh = meta.shadow, seen = meta.at;
       for (let from = 0; ; from += 1000) {
-        const { data, error } = await tbl().select('key,updated_at').order('key').range(from, from + 999);
+        const { data, error } = await tbl().select('key,updated_at').eq('user_id', uid).order('key').range(from, from + 999);
         if (error) throw error;
         data.forEach(r => { if (syncable(r.key)) at.set(r.key, Date.parse(r.updated_at)); });
         if (data.length < 1000) break;
       }
       const need = [...at.keys()].filter(k => sh[k] == null || seen[k] !== at.get(k));
       for (let i = 0; i < need.length; i += 40) {
-        const { data, error } = await tbl().select('key,data').in('key', need.slice(i, i + 40));
+        const { data, error } = await tbl().select('key,data').eq('user_id', uid).in('key', need.slice(i, i + 40));
         if (error) throw error;
         data.forEach(r => remote.set(r.key, r.data));
       }
@@ -1621,7 +1946,7 @@
       }
       for (let i = 0; i < gone.length; i += 40) {
         const part = gone.slice(i, i + 40);
-        const { error } = await tbl().delete().in('key', part);
+        const { error } = await tbl().delete().eq('user_id', uid).in('key', part);
         if (error) throw error;
         part.forEach(k => { delete sh[k]; delete seen[k]; });
       }
@@ -1635,16 +1960,193 @@
     }
   }
 
+  const authForm = (first = 'signin') => `<form class="authform" data-form="auth">
+        <input type="email" name="email" placeholder="Email" required autocomplete="email" aria-label="Email">
+        <input type="password" name="password" placeholder="Password (6+ characters)" minlength="6" required autocomplete="current-password" aria-label="Password">
+        <div class="row">${first === 'signup' ? '<button class="btn" value="signup">Create account</button><button class="btn ghost" value="signin">I have an account</button>'
+          : '<button class="btn" value="signin">Sign in</button><button class="btn ghost" value="signup">Create account</button>'}</div>
+      </form>`;
+
+  // ---------- family: who can read your days, and whose days you can read ----------
+  const VTABLE = 'daylog_viewers', WEEK_MS = 7 * 864e5;
+  const fam = { mine: null, owners: [], loaded: false, missing: false, sel: null, fresh: null, inviteName: undefined };
+  const resetFamily = () => { fam.mine = null; fam.owners = []; fam.loaded = false; fam.missing = false; fam.sel = null; fam.fresh = null; };
+  const famOwner = () => fam.owners.find(o => o.id === fam.sel) || fam.owners[0] || null;
+  const inviteUrl = code => new URL('#join/' + code, location.href.split('#')[0]).href;
+  const pendingJoin = () => { try { return localStorage.getItem(JOIN_KEY); } catch { return null; } };
+  const clearJoin = () => { try { localStorage.removeItem(JOIN_KEY); } catch { /* fine */ } state.join = null; };
+
+  async function loadFamily() {
+    if (!sync.user) return;
+    const me = sync.user.id;
+    const { data, error } = await sync.client.from(VTABLE).select('code,owner_id,viewer_id,viewer_email,created_at,accepted_at').order('created_at');
+    if (sync.user?.id !== me) return;
+    if (error) { fam.missing = true; fam.loaded = true; fam.mine = []; render(); return; }
+    fam.missing = false;
+    fam.mine = data.filter(r => r.owner_id === me);
+    const ids = [...new Set(data.filter(r => r.viewer_id === me).map(r => r.owner_id))];
+    fam.owners = fam.owners.filter(o => ids.includes(o.id));
+    await Promise.all(ids.map(id => loadOwner(id, false)));
+    fam.loaded = true;
+    // Someone who only reads (no days of their own) lands on the shared days.
+    if (fam.owners.length && state.view === 'home' && !postDates().length) go('family');
+    else render();
+  }
+  async function loadOwner(id, redraw) {
+    const rows = [];
+    for (let from = 0; ; from += 500) {
+      const { data, error } = await sync.client.from(TABLE).select('key,data').eq('user_id', id).not('key', 'like', 'photo:%').order('key').range(from, from + 499);
+      if (error) return;
+      rows.push(...data);
+      if (data.length < 500) break;
+    }
+    const raw = { days: {} }, th = {};
+    for (const r of rows) {
+      if (r.key === 'meta') Object.assign(raw, obj(r.data));
+      else if (r.key.startsWith('day:') && okDate(r.key.slice(4))) raw.days[r.key.slice(4)] = r.data;
+      else if (isThumb(r.key) && okImg(r.data?.img)) th[r.key.slice(6)] = r.data.img;
+    }
+    const old = fam.owners.find(o => o.id === id);
+    const o = { id, db: cleanDb(raw), thumbs: th, photos: old ? old.photos : {}, photoDays: old ? old.photoDays : new Set(), at: Date.now() };
+    o.db.priv = {};
+    fam.owners = [...fam.owners.filter(x => x.id !== id), o];
+    if (redraw) { o.photoDays.clear(); render(); }
+  }
+  async function loadPhotos(o, d) {
+    o.photoDays.add(d);
+    const { data, error } = await sync.client.from(TABLE).select('key,data').eq('user_id', o.id).like('key', `photo:${d}:%`);
+    if (error) { o.photoDays.delete(d); return; }
+    for (const k of Object.keys(o.photos)) if (k.startsWith(d + ':')) delete o.photos[k];
+    data.forEach(r => { const k = r.key.slice(6); if (okPhotoKey(k) && okImg(r.data?.img)) o.photos[k] = r.data.img; });
+    if (state.view === 'family' && state.fday === d) render();
+  }
+  // Renders a family member's days with the same pages you use for your own, read-only.
+  function asOwner(o, fn) {
+    const keep = { db, thumbs, photos };
+    db = o.db; thumbs = o.thumbs; photos = o.photos; viewing = o;
+    try { return fn(); } finally { db = keep.db; thumbs = keep.thumbs; photos = keep.photos; viewing = null; }
+  }
+
+  async function claimInvite() {
+    const code = state.join || pendingJoin();
+    if (!code || !sync.user) return;
+    const { data, error } = await sync.client.rpc('daylog_accept_invite', { p_code: code });
+    clearJoin();
+    if (error) return toast('Could not open that invite. Try the link again in a moment.');
+    if (!data) return toast('That invite link has expired or was already used. Ask for a new one.');
+    fam.sel = data;
+    if (state.view === 'join' || state.view === 'home') go('family');
+    setTimeout(() => toast('You can now see their days'), 300);
+  }
+  async function famInvite() {
+    if (!sync.user) return toast('Sign in first');
+    const { data, error } = await sync.client.from(VTABLE).insert({}).select('code').single();
+    if (error) return toast(fam.missing ? 'Family sharing needs the database update first' : 'Could not create an invite: ' + error.message);
+    fam.fresh = data.code; await loadFamily();
+  }
+  async function famRemove(code) {
+    const { error } = await sync.client.from(VTABLE).delete().eq('code', code);
+    if (error) return toast('Could not remove: ' + error.message);
+    if (fam.fresh === code) fam.fresh = null;
+    await loadFamily(); toast('Removed');
+  }
+  async function famShare(code, share) {
+    const url = inviteUrl(code), who = db.settings.name.split(' ')[0];
+    if (share && navigator.share) {
+      try { await navigator.share({ title: 'Daylog', text: `${who ? who + ' wants' : 'I want'} you to see ${who ? 'their' : 'my'} days on Daylog. Open this link and make an account:`, url }); return; } catch (e) { if (e?.name === 'AbortError') return; }
+    }
+    try { await navigator.clipboard.writeText(url); toast('Invite link copied'); }
+    catch { prompt('Copy this invite link:', url); }
+  }
+
+  function familyCard() {
+    if (!sync.on) return '';
+    const head = sub => `<div class="card-head"><div><h2>${ico('family')} Family</h2><span class="muted">${sub}</span></div></div>`;
+    const what = 'They sign in with their own account and can read your days: tasks, diary, mood, photos, sleep, water, cardio, diet, placements and DSA. They can never change anything, and never see private notes.';
+    if (!sync.user) return `<section class="card fam">${head('Let Mom (or anyone you pick) follow your days')}<p class="muted small">Sign in under Sync first. ${what}</p></section>`;
+    if (fam.missing) return `<section class="card fam">${head('Needs a one-time database update')}<p class="muted small">Run the “Family viewers” part of supabase.sql in your Supabase project, then reload.</p></section>`;
+    if (!fam.mine) return `<section class="card fam">${head('Loading…')}</section>`;
+    const now = Date.now(), live = fam.mine.filter(r => r.viewer_id), open = fam.mine.filter(r => !r.viewer_id && now - Date.parse(r.created_at) < WEEK_MS);
+    const left = r => Math.max(1, Math.ceil((Date.parse(r.created_at) + WEEK_MS - now) / 864e5));
+    return `<section class="card fam">${head(live.length ? `${live.length} ${live.length === 1 ? 'person follows' : 'people follow'} your days` : 'Nobody can see your days yet')}
+      ${live.length ? `<ul class="famlist">${live.map(r => `<li><span class="avatar sm" aria-hidden="true">${esc((r.viewer_email || '?')[0].toUpperCase())}</span>
+        <span class="fam-who"><b>${esc(r.viewer_email || 'Viewer')}</b><span class="muted small">Following since ${nice(iso(new Date(r.accepted_at || r.created_at)), { day: 'numeric', month: 'short', year: 'numeric' })}</span></span>
+        <button class="btn ghost sm" data-act="famRemove" data-code="${r.code}" data-who="${esc(r.viewer_email || 'them')}">Remove</button></li>`).join('')}</ul>` : ''}
+      ${open.map(r => `<div class="invite ${r.code === fam.fresh ? 'fresh' : ''}">
+        <div class="inv-top"><b>Invite link</b><span class="muted small">Works once · expires in ${left(r)} day${left(r) === 1 ? '' : 's'}</span></div>
+        <input class="inv-url" readonly value="${esc(inviteUrl(r.code))}" aria-label="Invite link" onclick="this.select()">
+        <div class="row"><button class="btn" data-act="${navigator.share ? 'famShare' : 'famCopy'}" data-code="${r.code}">${navigator.share ? 'Send to Mom' : 'Copy link'}</button>
+          ${navigator.share ? `<button class="btn ghost" data-act="famCopy" data-code="${r.code}">Copy</button>` : ''}
+          <button class="btn ghost" data-act="famRemove" data-code="${r.code}">Cancel</button></div></div>`).join('')}
+      ${open.length ? '' : `<button class="btn" data-act="famInvite">Create invite link</button>`}
+      <p class="muted small">${what}</p></section>`;
+  }
+
+  function viewJoin() {
+    const code = state.join || pendingJoin();
+    if (code && fam.inviteName === undefined && sync.client) {
+      fam.inviteName = null;
+      sync.client.rpc('daylog_invite_name', { p_code: code }).then(({ data, error }) => { fam.inviteName = error ? '' : data || ''; if (state.view === 'join') render(); });
+    }
+    const name = fam.inviteName, who = name ? esc(name) : 'Someone';
+    const body = !code ? '<p class="desc">This invite link is not complete. Ask for the link again.</p>'
+      : !sync.on ? '<p class="desc">Sign-in is not set up on this site.</p>'
+      : !sync.client ? '<p class="desc">Connecting…</p>'
+      : sync.user ? '<p class="desc">Opening their days…</p>'
+      : name === '' ? '<p class="desc">This invite link has expired or was already used. Ask for a new one.</p>'
+      : `<p class="desc">${who} wants you to see their days on Daylog: what they planned, what got done, their diary and photos.</p>
+        <p class="muted small">Make an account with your email and a password (or sign in if you have one). You will only be able to read, never change anything.</p>${authForm('signup')}`;
+    return `<section class="card join"><span class="avatar lg" aria-hidden="true">${name ? esc(name[0].toUpperCase()) : 'd'}</span>
+      <h1>${name ? `Follow ${who}’s days` : 'You’re invited'}</h1>${body}</section>`;
+  }
+
+  function viewFamily() {
+    if (!sync.on || !sync.user) return `<section class="card join"><h1>Family</h1><p class="desc">Sign in to see the days people have shared with you.</p>${sync.client ? authForm() : ''}</section>`;
+    if (!fam.loaded) return '<p class="empty wide">Loading…</p>';
+    const o = famOwner();
+    if (!o) return `<section class="card join"><h1>Family</h1><p class="desc">Nobody has shared their days with you yet. Ask them to send you an invite link from their Settings.</p></section>`;
+    if (state.fday) {
+      if (!o.photoDays.has(state.fday)) loadPhotos(o, state.fday);
+      return asOwner(o, viewDay);
+    }
+    return asOwner(o, () => familyFeed(o));
+  }
+  function familyFeed(o) {
+    const s = db.settings, posts = postDates(), ym = today().slice(0, 7), last = posts[0];
+    const mdays = posts.filter(d => d.startsWith(ym)).map(peek);
+    const tasks = mdays.flatMap(counted), done = tasks.filter(t => t.done).length;
+    const moods = mdays.map(x => x.mood).filter(Boolean), avgMood = moods.length ? MOOD[Math.round(moods.reduce((a, b) => a + b, 0) / moods.length)] : '–';
+    const cardio = mdays.filter(x => x.cardio.status === 'done').length;
+    const apps = db.apps.filter(openApp), offers = db.apps.filter(a => a.status === 'offer');
+    const pick = fam.owners.length > 1 ? `<div class="chips">${fam.owners.map(x => `<button class="${x === o ? 'on' : ''}" data-act="famPick" data-id="${x.id}">${esc(x.db.settings.name || 'Someone')}</button>`).join('')}</div>` : '';
+    return `${pick}
+    <section class="channel">
+      <span class="avatar lg" aria-hidden="true">${initial()}</span>
+      <div class="channel-info"><h1>${s.name ? esc(s.name) : 'Their days'}</h1>
+        <p class="muted">${posts.length} day${posts.length === 1 ? '' : 's'} logged · ${streak()}-day review streak${last ? ` · last update ${rel(last).toLowerCase()}` : ''}</p></div>
+      <div class="channel-actions">${followBtn()}<button class="btn ghost sm" data-act="famRefresh">Refresh</button></div>
+    </section>
+    <div class="tiles">
+      <div class="tile"><b>${tasks.length ? Math.round(done / tasks.length * 100) + '%' : '–'}</b><span>tasks done this month${tasks.length ? ` (${done} of ${tasks.length})` : ''}</span></div>
+      <div class="tile"><b>${avgMood}</b><span>usual mood this month</span></div>
+      <div class="tile"><b>${cardio}</b><span>cardio sessions this month</span></div>
+      <div class="tile"><b>${apps.length}${offers.length ? `<small>+${offers.length} offer${offers.length > 1 ? 's' : ''}</small>` : ''}</b><span>placements in progress</span></div>
+    </div>
+    ${boardHtml(today())}
+    ${deadlineBoard()}
+    ${avgTimeCard(Array.from({ length: 7 }, (_, i) => add(today(), i - 6)))}
+    ${moodCard(Array.from({ length: 14 }, (_, i) => add(today(), i - 13)))}
+    ${apps.length || offers.length ? `<section class="card"><div class="card-head"><div><h2>Placements</h2><span class="muted">Where applications stand</span></div></div>
+      <ul class="famjobs">${[...offers, ...apps].map(a => `<li><b>${esc(a.company)}</b><span class="muted">${esc(a.role)}</span><span class="jstat j-${a.status}">${JOB[a.status]}</span></li>`).join('')}</ul></section>` : ''}
+    <h2 class="feed-h">Days</h2>
+    <div class="grid-feed">${posts.length ? posts.map(vcard).join('') : '<p class="empty wide">No days logged yet.</p>'}</div>`;
+  }
+
   function syncCard() {
     const head = (t, sub) => `<div class="card-head"><div><h2>${t}</h2><span class="muted">${sub}</span></div></div>`;
     if (!sync.on) return `<section class="card">${head('Sync', 'Off. Add your Supabase project URL and key to config.js to sign in and use Daylog on every device.')}</section>`;
     if (!sync.client) return `<section class="card">${head('Sync', 'Could not reach the sync service. Check your connection and reload.')}</section>`;
-    if (!sync.user) return `<section class="card">${head('Sync', 'Sign in to keep your days on every device. What is already in this browser gets uploaded.')}
-      <form class="authform" data-form="auth">
-        <input type="email" name="email" placeholder="Email" required autocomplete="email" aria-label="Email">
-        <input type="password" name="password" placeholder="Password (6+ characters)" minlength="6" required autocomplete="current-password" aria-label="Password">
-        <div class="row"><button class="btn" value="signin">Sign in</button><button class="btn ghost" value="signup">Create account</button></div>
-      </form></section>`;
+    if (!sync.user) return `<section class="card">${head('Sync', 'Sign in to keep your days on every device. What is already in this browser gets uploaded.')}${authForm()}</section>`;
     return `<section class="card">${head('Sync', `Signed in as ${esc(sync.user.email)}`)}
       <p class="empty" id="sync-status">${esc(statusText())}</p>
       <div class="row"><button class="btn" data-act="syncNow">Sync now</button><button class="btn ghost" data-act="signOut">Sign out</button></div></section>`;
@@ -1659,10 +2161,16 @@
       if (u) {
         if (meta.uid !== u.id) { meta = { uid: u.id, shadow: {}, at: {} }; saveMeta(); }   // different account: merge, never wipe
         runSync();
-      } else setStatus('out');
-      if (state.view === 'settings') render();
+        claimInvite().then(loadFamily);
+      } else { setStatus('out'); resetFamily(); }
+      if (state.view === 'settings' || state.view === 'family' || state.view === 'join') render();
     }, 0));
-    document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - sync.last > 30000) runSync(); });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) return;
+      if (Date.now() - sync.last > 30000) runSync();
+      const o = famOwner(); if (o && state.view === 'family' && Date.now() - o.at > 60000) loadOwner(o.id, true);
+    });
+    if (state.view === 'join') render();
     window.addEventListener('online', runSync);
   }
   function startSync() {
@@ -1686,5 +2194,5 @@
   document.addEventListener('visibilitychange', () => { if (!document.hidden) checkReminders(); });
   matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', paintChrome);
   // Sync only starts once thumbnails are loaded, otherwise they would look deleted and be removed from the server.
-  idb.open().then(() => idb.all()).then(t => { thumbs = t; if (Object.keys(t).length) render(); startSync(); });
+  idb.open().then(() => Promise.all([idb.all(), idb.all('photos')])).then(([t, p]) => { thumbs = t; photos = p; if (Object.keys(t).length || Object.keys(p).length) render(); startSync(); });
 })();

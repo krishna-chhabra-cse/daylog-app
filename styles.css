@@ -709,3 +709,69 @@ body.has-timer #toast { bottom: calc(146px + env(safe-area-inset-bottom)); }
 .nb.soon { background: color-mix(in srgb, var(--mid) 16%, transparent); color: var(--mid); }
 .nb.late { background: color-mix(in srgb, var(--lo) 14%, transparent); color: var(--lo); }
 @media (max-width: 560px) { .task .t-act { gap: 0; } .task .t-act .x { width: 32px; height: 32px; } }
+
+/* ---------- topic + solved pickers on task forms ---------- */
+.duepick.selpick { padding-right: 0; }
+.duepick.selpick select { flex: 1 1 auto; min-width: 0; width: auto; height: 100%; border: 0; border-radius: 0; background: none; padding: 0 10px 0 2px; color: var(--ink); font-size: 14px; cursor: pointer; }
+.duepick.selpick select:focus { outline: 0; }
+.duepick.selpick select[data-empty] { color: var(--muted); }
+.duepick.selpick select option { color: var(--ink); background: var(--surface); }
+.solvedpick input { width: 76px; padding: 0 8px 0 0; }
+.addrow:not([data-topic]) .topicpick, .editrow:not([data-topic]) .topicpick, .editrow:not([data-topic]) .solvedpick { display: none; }
+.addrow .topicpick { order: 7; }
+@media (max-width: 560px) {
+  .addrow .duepick.topicpick, .editrow .duepick.topicpick { flex: 1 1 calc(50% - 4px); min-width: 0; }
+  .editrow .duepick.solvedpick { flex: 1 1 calc(50% - 4px); min-width: 0; }
+  .solvedpick input { width: 100%; }
+  .duepick.selpick select { font-size: 15px; }
+}
+.topic { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 500; line-height: 1.5; padding: 1px 7px; border-radius: 5px; background: color-mix(in srgb, var(--c-placement) 12%, transparent); color: var(--c-placement); white-space: nowrap; }
+a.topic:hover { text-decoration: underline; }
+.task.done .topic { background: none; padding-left: 0; }
+
+/* ---------- placements tabs ---------- */
+.tabs { display: flex; gap: 4px; padding: 4px; border-radius: 12px; background: var(--raised); justify-self: center; }
+.tabs a { padding: 7px 18px; border-radius: 8px; font-size: 14px; font-weight: 500; color: var(--muted); }
+.tabs a:hover { color: var(--ink); }
+.tabs a.on { background: var(--surface); color: var(--ink); font-weight: 600; box-shadow: 0 0 0 1px var(--line); }
+
+/* ---------- DSA topics ---------- */
+.tiles.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 640px) { .tiles.three { grid-template-columns: repeat(3, minmax(0, 1fr)); } .tiles.three .tile b { font-size: 26px; } }
+.tile small { font: 500 15px/1 var(--sans); color: var(--muted); margin-left: 2px; letter-spacing: 0; }
+.weak .nb { border: 0; cursor: pointer; font: inherit; font-size: 14px; }
+.topics { list-style: none; margin: 0; padding: 0; display: grid; }
+.trow { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto auto; align-items: center; gap: 12px; padding: 9px 0; border-top: 1px solid var(--line); }
+.trow:first-child { border-top: 0; }
+.tname { display: grid; min-width: 0; line-height: 1.3; }
+.tname b { font-weight: 600; overflow-wrap: anywhere; }
+.trow.stale .tname .muted { color: var(--lo); }
+.tbar { position: relative; display: block; height: 10px; border-radius: 5px; background: var(--raised); overflow: hidden; }
+.tbar i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--c-placement); opacity: .35; border-radius: 5px; }
+.tbar em { position: absolute; left: 0; top: 0; bottom: 0; background: var(--c-placement); border-radius: 5px; }
+.thrs { font-size: 14px; font-variant-numeric: tabular-nums; min-width: 52px; text-align: right; }
+.trow .t-act { margin: 0; gap: 0; }
+.trow .x { font-size: 18px; }
+@media (max-width: 560px) {
+  .trow { grid-template-columns: minmax(0, 1fr) auto auto; row-gap: 6px; }
+  .trow .tbar { grid-column: 1 / -1; grid-row: 2; }
+}
+
+/* ---------- weekly review ---------- */
+.weeklink { display: flex; align-items: center; gap: 14px; padding: 14px 16px; }
+.weeklink:hover { border-color: var(--ink); }
+.weeklink > span:nth-child(2) { flex: 1; min-width: 0; display: grid; }
+.wl-ico { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 10px; background: var(--raised); flex: none; }
+.wl-go { font-size: 24px; color: var(--muted); }
+.wgrid { display: grid; gap: 14px; }
+@media (min-width: 720px) { .wgrid { grid-template-columns: 1fr 1fr; } }
+.wbars { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.wbars li { display: grid; grid-template-columns: minmax(0, 110px) minmax(0, 1fr) auto; align-items: center; gap: 10px; font-size: 14px; }
+.wbars li > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.wbars .tbar i { opacity: 1; background: var(--ink); }
+.wbars b { font-variant-numeric: tabular-nums; font-weight: 600; min-width: 48px; text-align: right; }
+
+/* ---------- app + reminders ---------- */
+.okline { color: var(--hi); font-weight: 600; font-size: 14px; }
+.muted.small { font-size: 12.5px; line-height: 1.5; }
+.field > p { margin: 0; }

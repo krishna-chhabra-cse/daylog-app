@@ -11,11 +11,16 @@
   const JOB = { todo: 'To apply', applied: 'Applied', oa: 'OA / Test', interview: 'Interview', offer: 'Offer', rejected: 'Rejected' };
   const DAYSETS = { daily: [0, 1, 2, 3, 4, 5, 6], weekdays: [1, 2, 3, 4, 5], mwf: [1, 3, 5], tts: [2, 4, 6], weekend: [0, 6] };
   const REPEAT = { '': "Doesn't repeat", daily: 'Every day', weekdays: 'Mon to Fri', mwf: 'Mon, Wed, Fri', tts: 'Tue, Thu, Sat', weekend: 'Sat and Sun' };
+  const DEFAULT_TOPICS = [['arrays', 'Arrays'], ['strings', 'Strings'], ['linkedlist', 'Linked list'], ['stackqueue', 'Stack & queue'], ['recursion', 'Recursion & backtracking'],
+    ['bsearch', 'Binary search'], ['trees', 'Trees & BST'], ['graphs', 'Graphs'], ['dp', 'Dynamic programming'], ['greedy', 'Greedy'], ['heap', 'Heap'], ['hashing', 'Hashing'], ['bits', 'Bit manipulation'], ['math', 'Math']]
+    .map(([id, name]) => ({ id, name }));
+  const TOPIC_CATS = new Set(['placement', 'study']);
   const ICON = {
     home: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
     today: '<rect x="3" y="3" width="18" height="18" rx="5"/><path d="M12 8v8M8 12h8"/>',
     review: '<path d="M20 14.5A8 8 0 1 1 9.5 4 6.5 6.5 0 0 0 20 14.5z"/>',
     jobs: '<rect x="3" y="7" width="18" height="13" rx="2.5"/><path d="M8.5 7V5.5A1.5 1.5 0 0 1 10 4h4a1.5 1.5 0 0 1 1.5 1.5V7M3 13h18"/>',
+    week: '<path d="M4 6h16M4 12h10M4 18h7"/><circle cx="18" cy="16" r="3"/>',
     calendar: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/>',
     stats: '<path d="M5 20V10M12 20V4M19 20v-7"/>',
     settings: '<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>',
@@ -54,7 +59,7 @@
   const blankDb = () => ({
     settings: { name: '', waterGoal: 8, glassMl: 250, followUrl: '', restAllowance: 4 },
     plan: { b: '', l: '', s: '', d: '' },
-    days: {}, events: [], routines: [], apps: [],
+    days: {}, events: [], routines: [], apps: [], topics: DEFAULT_TOPICS.map(t => ({ ...t })), weeks: {},
   });
 
   // Everything read from storage, a backup file or the server goes through these, so a damaged or
@@ -83,6 +88,8 @@
     if (okMins(t.mins)) out.mins = t.mins;
     if (t.rid != null) { const r = safeId(t.rid, ''); if (r) out.rid = r; }
     if (Number.isInteger(t.spent) && t.spent > 0) out.spent = Math.min(t.spent, 1440);
+    if (t.topic != null) { const tp = safeId(t.topic, ''); if (tp) out.topic = tp; }
+    if (Number.isInteger(t.solved) && t.solved > 0) out.solved = Math.min(t.solved, 500);
     return out;
   };
   const cleanSettings = v => {
@@ -111,10 +118,13 @@
     for (const k of ['nextDate', 'applied', 'updated']) if (okDate(a[k])) out[k] = a[k];
     return out;
   }).filter(Boolean);
+  const cleanTopics = v => !Array.isArray(v) ? DEFAULT_TOPICS.map(t => ({ ...t }))
+    : v.map((t, i) => (t && typeof t.name === 'string' && t.name.trim() ? { id: safeId(t.id, 'tp' + i), name: t.name.slice(0, 40) } : null)).filter(Boolean);
+  const cleanWeeks = v => { const out = {}; for (const [k, w] of Object.entries(obj(v))) if (okDate(k) && w && typeof w === 'object') out[k] = { well: str(w.well).slice(0, 4000), change: str(w.change).slice(0, 4000) }; return out; };
   const cleanDb = raw => {
     raw = obj(raw); const days = {};
     for (const [d, x] of Object.entries(obj(raw.days))) if (okDate(d) && x && typeof x === 'object') days[d] = x;
-    return { settings: cleanSettings(raw.settings), plan: cleanPlan(raw.plan), days, events: cleanEvents(raw.events), routines: cleanRoutines(raw.routines), apps: cleanApps(raw.apps) };
+    return { settings: cleanSettings(raw.settings), plan: cleanPlan(raw.plan), days, events: cleanEvents(raw.events), routines: cleanRoutines(raw.routines), apps: cleanApps(raw.apps), topics: cleanTopics(raw.topics), weeks: cleanWeeks(raw.weeks) };
   };
 
   function load() {
@@ -208,14 +218,14 @@
   const upcoming = () => db.events.filter(e => (e.end || e.date) >= today()).sort((a, b) => a.date.localeCompare(b.date));
 
   // ---------- state + routing ----------
-  const VIEWS_LIST = ['home', 'day', 'today', 'review', 'calendar', 'jobs', 'stats', 'settings'];
+  const VIEWS_LIST = ['home', 'day', 'today', 'review', 'calendar', 'jobs', 'dsa', 'stats', 'week', 'settings'];
   const state = { edit: null, jedit: null, jfilter: 'active', view: 'home', date: today(), month: today().slice(0, 7), cmonth: today().slice(0, 7), sel: today(), focus: null, q: '', chip: 'all' };
   function parseHash() {
     const [v, d] = location.hash.slice(1).split('/');
     if (!VIEWS_LIST.includes(v)) return false;
     state.view = v;
     if (okDate(d)) state.date = d;
-    else if (v === 'today' || v === 'review' || v === 'day') state.date = today();
+    else if (v === 'today' || v === 'review' || v === 'day' || v === 'week') state.date = today();
     return true;
   }
   function go(view, d) {
@@ -339,12 +349,23 @@
     return r;
   }
 
+  // ---------- DSA topics on tasks ----------
+  const HASH_ICO = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M9 4 7 20M17 4l-2 16M4.5 9h16M3.5 15h16"/></svg>';
+  const TICK_ICO = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>';
+  const topicName = id => db.topics.find(t => t.id === id)?.name || '';
+  const topicInput = cur => `<label class="duepick selpick topicpick" title="DSA topic (optional)">${HASH_ICO}
+    <select name="topic" aria-label="DSA topic (optional)" ${cur ? '' : 'data-empty'}><option value="">Topic</option>${db.topics.map(t => `<option value="${t.id}"${t.id === cur ? ' selected' : ''}>${esc(t.name)}</option>`).join('')}</select></label>`;
+  const solvedInput = v => `<label class="duepick solvedpick" title="Problems solved">${TICK_ICO}<input type="number" name="solved" min="0" max="500" inputmode="numeric" value="${v || ''}" placeholder="Solved" aria-label="Problems solved"></label>`;
+  const topicTag = t => (t.topic && topicName(t.topic) ? `<a class="topic" href="#dsa" title="DSA topic">${HASH_ICO}${esc(topicName(t.topic))}${t.solved ? ` · ${t.solved} solved` : ''}</a>` : t.solved ? `<span class="topic">${TICK_ICO}${t.solved} solved</span>` : '');
+  // Time a task counts for: the minutes focused, or the planned time if it was ticked off without the timer.
+  const worked = t => (t.done ? Math.max(t.spent || 0, t.mins || 0) : t.spent || 0);
+
   function taskItem(d, t, review) {
     if (state.edit === d + ':' + t.id) return `<li class="task editing">
-      <form class="editrow" data-form="editTask" data-d="${d}" data-id="${t.id}">
+      <form class="editrow" data-form="editTask" data-d="${d}" data-id="${t.id}" ${TOPIC_CATS.has(t.cat) || t.topic ? 'data-topic' : ''}>
         <input name="text" value="${esc(t.text)}" maxlength="140" required autocomplete="off" aria-label="Task">
         <select name="cat" aria-label="Category">${catOptions(t.cat)}</select>
-        ${durInput(t.mins)}${(() => { const r = routineOf(t), k = r ? repeatKey(r.days) : ''; return repeatInput(k, r && !k ? daysLabel(r.days) : ''); })()}${dueInput(t.due, d)}
+        ${durInput(t.mins)}${(() => { const r = routineOf(t), k = r ? repeatKey(r.days) : ''; return repeatInput(k, r && !k ? daysLabel(r.days) : ''); })()}${dueInput(t.due, d)}${topicInput(t.topic)}${solvedInput(t.solved)}
         <span class="editbtns"><button type="button" class="btn ghost" data-act="cancelEdit">Cancel</button><button class="btn">Save</button></span>
       </form></li>`;
     const status = t.moved ? `<span class="tag">→ ${short(add(d, 1))}</span>` : t.dropped ? '<span class="tag">dropped</span>' : '';
@@ -357,12 +378,12 @@
     return `<li class="task ${t.done ? 'done' : ''} ${t.dropped ? 'dropped' : ''}">
       <button class="check" data-act="toggle" data-d="${d}" data-id="${t.id}" aria-label="${t.done ? 'Mark not done' : 'Mark done'}" aria-pressed="${!!t.done}"></button>
       <span class="t-text">${esc(t.text)}${t.from ? ` <span class="tag">from ${short(t.from)}</span>` : ''}</span>
-      <span class="t-meta">${repTag(t)}${durTag(t)}<span class="chip c-${t.cat}">${CATS[t.cat] || esc(t.cat)}</span>${dueTag(t)}${status}</span>
+      <span class="t-meta">${repTag(t)}${durTag(t)}<span class="chip c-${t.cat}">${CATS[t.cat] || esc(t.cat)}</span>${topicTag(t)}${dueTag(t)}${status}</span>
       <span class="t-act">${actions}</span></li>`;
   }
-  const addTaskForm = (d, ph) => `<form class="addrow" data-form="addTask" data-d="${d}">
+  const addTaskForm = (d, ph) => `<form class="addrow" data-form="addTask" data-d="${d}" data-topic>
     <input name="text" placeholder="${ph}" maxlength="140" required autocomplete="off" aria-label="New task">
-    <select name="cat" aria-label="Category">${catOptions()}</select>${durInput(0)}${repeatInput('')}${dueInput('', d)}<button class="btn">Add</button></form>`;
+    <select name="cat" aria-label="Category">${catOptions()}</select>${durInput(0)}${repeatInput('')}${dueInput('', d)}${topicInput('')}<button class="btn">Add</button></form>`;
 
   // Open tasks that carry a deadline, wherever they were assigned. Moved tasks are skipped: their copy on the next day counts.
   function deadlines() {
@@ -467,6 +488,7 @@
       now ? `<a class="nb soon" href="#calendar"><b>${now}</b> due today</a>` : '',
       soon ? `<a class="nb" href="#calendar"><b>${soon}</b> due tomorrow</a>` : '',
       ...steps.map(a => `<a class="nb ${a.nextDate < t ? 'late' : a.nextDate === t ? 'soon' : ''}" href="#jobs"><span class="dot e-job"></span>${esc(stepName(a))} · ${a.nextDate < t ? 'missed?' : a.nextDate === t ? 'today' : 'tomorrow'}</a>`),
+      new Date().getDay() === 0 && !db.weeks[mondayOf(t)]?.change ? '<a class="nb soon" href="#week">Weekly review is due</a>' : '',
     ].filter(Boolean);
     return bits.length ? `<div class="nudge" role="note" aria-label="Needs attention">${bits.join('')}</div>` : '';
   }
@@ -478,7 +500,7 @@
     t.moved = true;
     const y = day(add(d, 1));
     if (t.rid && y.tasks.some(k => k.rid === t.rid && !k.done)) return false;
-    y.tasks.push({ id: uid(), text: t.text, cat: t.cat, done: false, from: d, src: t.id, ...(t.due ? { due: t.due } : {}), ...(t.mins ? { mins: t.mins } : {}), ...(t.rid ? { rid: t.rid } : {}) });
+    y.tasks.push({ id: uid(), text: t.text, cat: t.cat, done: false, from: d, src: t.id, ...(t.topic ? { topic: t.topic } : {}), ...(t.due ? { due: t.due } : {}), ...(t.mins ? { mins: t.mins } : {}), ...(t.rid ? { rid: t.rid } : {}) });
     if (t.rid && !y.applied.includes(t.rid)) y.applied.push(t.rid);
     return true;
   }
@@ -521,6 +543,7 @@
     const left = timeLeft();
     if (!timer.done && !timer.paused && left <= 0) {
       timer.done = true; timer.left = 0; creditTimer(); saveTimer(); chime();
+      if (document.hidden && canNotify() && Notification.permission === 'granted') notify("Time's up", timer.text, '#today', 'daylog-timer');
       toast(`Time's up: ${timer.text}`); render();
     }
     const fr = Math.min(1, (timer.total - timeLeft()) / timer.total);
@@ -850,6 +873,7 @@
     }).join('');
     return `
     <div class="datebar"><div class="datebar-mid"><h1>Stats</h1><span class="muted">How the last two weeks went</span></div></div>
+    <a class="card weeklink" href="#week"><span class="wl-ico" aria-hidden="true">${ico('week')}</span><span><b>Weekly review</b><span class="muted">${weekLine(mondayOf(t))}</span></span><span class="wl-go" aria-hidden="true">›</span></a>
     <div class="tiles">
       <div class="tile"><b>${streak()}</b><span>day review streak</span></div>
       <div class="tile"><b>${avg}</b><span>tasks done, last 7 days</span></div>
@@ -878,6 +902,7 @@
       <label class="field"><span>Cardio holidays allowed per month</span><input type="number" min="0" max="31" inputmode="numeric" data-in="set" data-k="restAllowance" value="${s.restAllowance}"></label>
     </section>
     ${routinesCard()}
+    ${appCard()}
     <section class="card">
       <div class="card-head"><div><h2>Appearance</h2><span class="muted">Saved on this device</span></div></div>
       ${seg('theme', '', { system: 'Match device', light: 'Light', dark: 'Dark' }, getTheme())}
@@ -964,6 +989,7 @@
     const total = apps.length || 1;
     return `
     <div class="datebar"><div class="datebar-mid"><h1>Placements</h1><span class="muted">${apps.length ? `${apps.filter(openApp).length} active · ${count('offer')} offer${count('offer') === 1 ? '' : 's'} · ${apps.length} total` : 'Track every company from applying to the offer'}</span></div></div>
+    ${placeTabs('jobs')}
     ${apps.length ? `<section class="card pipeline">
       <div class="pbar" aria-hidden="true">${Object.keys(JOB).map(k => count(k) ? `<i class="j-${k}" style="flex:${count(k) / total}"></i>` : '').join('')}</div>
       <div class="ptiles">${Object.entries(JOB).map(([k, v]) => `<div class="ptile j-${k}"><b>${count(k)}</b><span>${v}</span></div>`).join('')}</div>
@@ -973,8 +999,173 @@
     <div class="jobs">${list.length ? list.map(jobCard).join('') : apps.length ? '<p class="empty wide">Nothing in this list.</p>' : ''}</div>`;
   }
 
+  const placeTabs = on => `<nav class="tabs" aria-label="Placements sections"><a href="#jobs" class="${on === 'jobs' ? 'on' : ''}" ${on === 'jobs' ? 'aria-current="page"' : ''}>Companies</a><a href="#dsa" class="${on === 'dsa' ? 'on' : ''}" ${on === 'dsa' ? 'aria-current="page"' : ''}>DSA topics</a></nav>`;
+
+  // ---------- DSA topic tracker ----------
+  function topicStats() {
+    const m = {}, t = today(), from14 = add(t, -13), from7 = add(t, -6);
+    db.topics.forEach(tp => (m[tp.id] = { mins: 0, solved: 0, tasks: 0, last: '', recent: 0, week: 0 }));
+    for (const d of Object.keys(db.days)) {
+      if (d > t) continue;
+      for (const k of peek(d).tasks) {
+        const st = k.topic && m[k.topic]; if (!st) continue;
+        const w = worked(k);
+        st.tasks++; st.mins += w; st.solved += k.solved || 0;
+        if ((w || k.done || k.solved) && d > st.last) st.last = d;
+        if (d >= from14) st.recent += w;
+        if (d >= from7) st.week += w;
+      }
+    }
+    return m;
+  }
+  const hrs = m => (!m ? '0' : m < 60 ? `${m}m` : fmtHM(m));
+  function viewDsa() {
+    const st = topicStats(), list = db.topics.map(tp => ({ ...tp, ...st[tp.id] }));
+    const total = list.reduce((a, x) => a + x.mins, 0), solved = list.reduce((a, x) => a + x.solved, 0), active7 = list.filter(x => x.week > 0).length;
+    const max = Math.max(60, ...list.map(x => x.mins));
+    const since = x => (!x.last ? 'never practised' : diff(x.last, today()) === 0 ? 'practised today' : diff(x.last, today()) === -1 ? 'yesterday' : `${-diff(x.last, today())} days ago`);
+    const weak = list.filter(x => !x.last || diff(x.last, today()) <= -7).sort((a, b) => (!a.last) - (!b.last) || (a.last || '').localeCompare(b.last || '') || a.name.localeCompare(b.name)).slice(0, 4);
+    const rows = [...list].sort((a, b) => b.mins - a.mins || a.name.localeCompare(b.name)).map(x => `<li class="trow ${!x.last || diff(x.last, today()) <= -7 ? 'stale' : ''}">
+        <div class="tname"><b>${esc(x.name)}</b><span class="muted">${since(x)}${x.solved ? ` · ${x.solved} solved` : ''}</span></div>
+        <span class="tbar"><i style="width:${x.mins / max * 100}%"></i>${x.recent ? `<em style="width:${x.recent / max * 100}%"></em>` : ''}</span>
+        <b class="thrs">${hrs(x.mins)}</b>
+        <span class="t-act"><button class="x" data-act="topicTask" data-id="${x.id}" aria-label="Add a ${esc(x.name)} task to today" title="Add to today">+</button><button class="x" data-act="delTopic" data-id="${x.id}" aria-label="Remove topic ${esc(x.name)}" title="Remove topic">×</button></span></li>`).join('');
+    return `
+    <div class="datebar"><div class="datebar-mid"><h1>Placements</h1><span class="muted">Time and problems per DSA topic</span></div></div>
+    ${placeTabs('dsa')}
+    <div class="tiles three">
+      <div class="tile"><b>${hrs(total)}</b><span>practised in total</span></div>
+      <div class="tile"><b>${solved}</b><span>problems solved</span></div>
+      <div class="tile"><b>${active7}<small>/${list.length}</small></b><span>topics touched this week</span></div>
+    </div>
+    ${weak.length && list.length ? `<section class="card weak">
+      <div class="card-head"><div><h2>Needs practice</h2><span class="muted">Not touched for a week or more. Tap one to put it on today's list.</span></div></div>
+      <div class="nudge">${weak.map(x => `<button class="nb late" data-act="topicTask" data-id="${x.id}">${HASH_ICO}${esc(x.name)} · ${since(x)}</button>`).join('')}</div>
+    </section>` : ''}
+    <section class="card">
+      <div class="card-head"><div><h2>All topics</h2><span class="muted">Light bar: all time · dark bar: last 14 days. Tag a placement or study task with a topic and the timer fills this in.</span></div></div>
+      ${list.length ? `<ul class="topics">${rows}</ul>` : '<p class="empty">No topics yet. Add one below.</p>'}
+      <form class="addrow" data-form="addTopic"><input name="name" placeholder="Add a topic, e.g. Tries or SQL" maxlength="40" required autocomplete="off" aria-label="New topic"><button class="btn">Add</button></form>
+    </section>`;
+  }
+
+  // ---------- weekly review ----------
+  function mondayOf(d) { return add(d, -((parse(d).getDay() + 6) % 7)); }
+  function weekData(start) {
+    const days = Array.from({ length: 7 }, (_, i) => add(start, i)), past = days.filter(d => d <= today());
+    const out = { days, done: 0, total: 0, mins: 0, byCat: {}, byTopic: {}, sleep: [], water: [], reviews: 0, cardio: { done: 0, trainer: 0, rest: 0, skipped: 0 } };
+    for (const d of days) {
+      const x = peek(d), c = counted(x);
+      out.done += c.filter(t => t.done).length; out.total += c.length;
+      for (const t of x.tasks) { const w = worked(t); if (!w) continue; out.mins += w; out.byCat[t.cat] = (out.byCat[t.cat] || 0) + w; if (t.topic) out.byTopic[t.topic] = (out.byTopic[t.topic] || 0) + w; }
+      if (sleepMins(x)) out.sleep.push(sleepMins(x));
+      if (x.water) out.water.push(x.water);
+      if (x.review.done) out.reviews++;
+      if (x.cardio.status) out.cardio[x.cardio.status]++;
+    }
+    out.pastDays = past.length;
+    return out;
+  }
+  const weekLine = start => { const w = weekData(start); return w.total ? `${w.done} of ${w.total} tasks · ${hrs(w.mins)} worked so far` : 'Nothing logged this week yet'; };
+  function viewWeek() {
+    const start = mondayOf(state.date), end = add(start, 6), w = weekData(start), isNow = start === mondayOf(today()), note = db.weeks[start] || { well: '', change: '' };
+    const avg = a => (a.length ? Math.round(a.reduce((x, y) => x + y, 0) / a.length) : 0);
+    const label = `${short(start)} – ${nice(end, { day: 'numeric', month: 'short', year: 'numeric' })}`;
+    const cols = w.days.map(d => { const p = pct(peek(d)); return `<a class="col" href="#day/${d}" title="${nice(d)}: ${p == null ? 'no tasks' : Math.round(p * 100) + '%'}">
+      <div class="col-track"><i class="${p == null ? 'none' : p >= .8 ? 'hi' : p >= .5 ? 'mid' : 'lo'}" style="height:${p == null ? 3 : Math.max(6, p * 100)}%"></i></div>
+      <span class="${d === today() ? 'now' : ''}">${nice(d, { weekday: 'short' }).slice(0, 2)}</span></a>`; }).join('');
+    const bars = (obj, name) => { const e = Object.entries(obj).sort((a, b) => b[1] - a[1]); const mx = Math.max(1, ...e.map(x => x[1]));
+      return e.length ? `<ul class="wbars">${e.slice(0, 6).map(([k, v]) => `<li><span>${esc(name(k))}</span><span class="tbar"><i style="width:${v / mx * 100}%"></i></span><b>${hrs(v)}</b></li>`).join('')}</ul>` : '<p class="empty">Nothing logged yet. Ticked tasks with a duration and focus timer sessions count here.</p>'; };
+    const appliedWk = db.apps.filter(a => a.applied >= start && a.applied <= end), stepsWk = db.apps.filter(a => a.nextDate >= start && a.nextDate <= end);
+    const nextWk = jobSteps().filter(a => a.nextDate > end && a.nextDate <= add(end, 7));
+    return `
+    ${datebar('Week of ' + short(start), label + (isNow ? ' · this week' : ''), 'wkMove')}
+    <div class="tiles">
+      <div class="tile"><b>${w.total ? Math.round(w.done / w.total * 100) + '%' : '–'}</b><span>${w.done} of ${w.total} tasks done</span></div>
+      <div class="tile"><b>${hrs(w.mins)}</b><span>worked</span></div>
+      <div class="tile"><b>${avg(w.sleep) ? fmtHM(avg(w.sleep)) : '–'}</b><span>average sleep</span></div>
+      <div class="tile"><b>${w.reviews}<small>/${isNow ? w.pastDays : 7}</small></b><span>nights reviewed</span></div>
+    </div>
+    <section class="card"><div class="card-head"><div><h2>Day by day</h2><span class="muted">Share of tasks done each day</span></div></div><div class="chart">${cols}</div></section>
+    <div class="wgrid">
+      <section class="card"><div class="card-head"><div><h2>Time by category</h2></div></div>${bars(w.byCat, k => CATS[k] || k)}</section>
+      <section class="card"><div class="card-head"><div><h2>Time by DSA topic</h2></div><a class="link" href="#dsa">Topics</a></div>${bars(w.byTopic, k => topicName(k) || 'Removed topic')}</section>
+    </div>
+    <section class="card">
+      <div class="card-head"><div><h2>Body</h2></div></div>
+      <div class="facts">
+        <span><b>${w.cardio.done}</b> cardio done</span><span><b>${w.cardio.trainer}</b> trainer missed</span><span><b>${w.cardio.rest}</b> holidays</span><span><b>${w.cardio.skipped}</b> skipped</span>
+        <span><b>${avg(w.water) || '–'}</b> glasses of water a day</span>
+      </div>
+    </section>
+    <section class="card">
+      <div class="card-head"><div><h2>Placements</h2></div><a class="link" href="#jobs">Companies</a></div>
+      <div class="facts"><span><b>${appliedWk.length}</b> applied this week</span><span><b>${stepsWk.length}</b> steps this week</span><span><b>${nextWk.length}</b> coming next week</span></div>
+      ${nextWk.length ? `<ul class="events">${nextWk.map(jobRow).join('')}</ul>` : ''}
+    </section>
+    <section class="card">
+      <div class="card-head"><div><h2>Reflect</h2><span class="muted">Saved as you type</span></div></div>
+      <label class="field"><span>What went well this week</span><textarea rows="2" data-in="wkwell" data-d="${start}">${esc(note.well)}</textarea></label>
+      <label class="field"><span>What to change next week</span><textarea rows="2" data-in="wkchange" data-d="${start}">${esc(note.change)}</textarea></label>
+    </section>`;
+  }
+
+  // ---------- install + reminders (per device) ----------
+  let installEvt = null;
+  const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; if (state.view === 'settings') render(); });
+  window.addEventListener('appinstalled', () => { installEvt = null; toast('Daylog is installed'); if (state.view === 'settings') render(); });
+  const REMIND_KEY = 'daylog.remind', FIRED_KEY = 'daylog.fired';
+  let remind = (() => { try { return { on: false, morning: '08:00', night: '22:00', ...JSON.parse(localStorage.getItem(REMIND_KEY) || '{}') }; } catch { return { on: false, morning: '08:00', night: '22:00' }; } })();
+  const saveRemind = () => { try { localStorage.setItem(REMIND_KEY, JSON.stringify(remind)); } catch { /* per visit */ } };
+  const canNotify = () => 'Notification' in window;
+  async function notify(title, body, url, tag) {
+    try { const reg = await navigator.serviceWorker?.getRegistration(); if (reg) return await reg.showNotification(title, { body, tag, icon: 'icon-192.png', badge: 'icon-192.png', data: { url } }); } catch { /* fall through */ }
+    try { const n = new Notification(title, { body, tag, icon: 'icon-192.png' }); n.onclick = () => { window.focus(); location.hash = url; }; } catch { /* not allowed here */ }
+  }
+  function morningBody() {
+    const t = today(), x = peek(t), open = counted(x).filter(k => !k.done).length, dl = deadlines();
+    const late = dl.filter(k => k.t.due < t).length, due = dl.filter(k => k.t.due === t).length;
+    const steps = jobSteps().filter(a => a.nextDate === t || a.nextDate === add(t, 1));
+    return [open ? `${open} task${open === 1 ? '' : 's'} planned` : 'No tasks planned yet', due ? `${due} due today` : '', late ? `${late} overdue` : '', ...steps.map(a => `${stepName(a)} ${a.nextDate === t ? 'today' : 'tomorrow'}`)].filter(Boolean).join(' · ');
+  }
+  // Fires each reminder once a day, within three hours of its time, while Daylog is open or in the background.
+  function checkReminders() {
+    if (!remind.on || !canNotify() || Notification.permission !== 'granted') return;
+    const t = today(), d = new Date(), now = d.getHours() * 60 + d.getMinutes();
+    let fired; try { fired = JSON.parse(localStorage.getItem(FIRED_KEY) || '{}'); } catch { fired = {}; }
+    if (fired.date !== t) fired = { date: t, keys: [] };
+    const due = (key, at) => okClock(at) && !fired.keys.includes(key) && now >= toMin(at) && now < toMin(at) + 180;
+    const mark = key => { fired.keys.push(key); try { localStorage.setItem(FIRED_KEY, JSON.stringify(fired)); } catch { /* may repeat */ } };
+    if (due('morning', remind.morning)) { mark('morning'); notify('Plan your day', morningBody(), '#today', 'daylog-morning'); }
+    if (due('night', remind.night)) { mark('night'); if (!peek(t).review.done) notify('Night review', `${counted(peek(t)).filter(k => k.done).length} of ${counted(peek(t)).length} tasks done. Two minutes to close the day.`, '#review', 'daylog-night'); }
+  }
+  function appCard() {
+    const perm = canNotify() ? Notification.permission : 'unsupported';
+    const install = standalone() ? '<p class="okline">Installed on this device.</p>'
+      : installEvt ? '<button class="btn" data-act="install">Install Daylog</button>'
+      : isIOS() ? '<p class="muted">On iPhone or iPad: tap Share, then <b>Add to Home Screen</b>.</p>'
+      : '<p class="muted">Use your browser menu and choose <b>Install app</b> or <b>Add to Home screen</b>.</p>';
+    return `<section class="card">
+      <div class="card-head"><div><h2>App and reminders</h2><span class="muted">Daylog opens without internet once it has loaded here once. These settings are for this device.</span></div></div>
+      <div class="field"><span>Install</span>${install}</div>
+      <div class="field"><span>Reminders</span>
+        ${perm === 'unsupported' ? '<p class="muted">This browser cannot show notifications.' + (isIOS() && !standalone() ? ' Add Daylog to your Home Screen first, then open it from there.' : '') + '</p>'
+          : perm === 'denied' ? '<p class="muted">Notifications are blocked for this site. Allow them in your browser settings, then come back.</p>'
+          : remind.on && perm === 'granted' ? '<div class="row"><span class="okline">Reminders are on.</span><button class="btn ghost" data-act="remindTest">Send a test</button><button class="btn ghost" data-act="remindOff">Turn off</button></div>'
+          : '<div class="row"><button class="btn" data-act="remindOn">Turn on reminders</button></div>'}
+      </div>
+      ${perm !== 'unsupported' ? `<div class="two">
+        <label class="field"><span>Plan your day at</span><input type="time" data-in="remind" data-k="morning" value="${remind.morning}"></label>
+        <label class="field"><span>Night review at</span><input type="time" data-in="remind" data-k="night" value="${remind.night}"></label>
+      </div>
+      <p class="muted small">Morning note lists today's tasks, deadlines and placement steps. The night one only comes if you haven't reviewed yet. A reminder arrives while Daylog is open or running in the background; if the app has been fully closed, it shows up the next time you open it.</p>` : ''}
+    </section>`;
+  }
+
   // ---------- render ----------
-  const VIEWS = { home: viewHome, day: viewDay, today: viewToday, review: viewReview, calendar: viewCalendar, jobs: viewJobs, stats: viewStats, settings: viewSettings };
+  const VIEWS = { home: viewHome, day: viewDay, today: viewToday, review: viewReview, calendar: viewCalendar, jobs: viewJobs, dsa: viewDsa, stats: viewStats, week: viewWeek, settings: viewSettings };
   const NAV = [['home', 'Home'], ['today', 'Today'], ['review', 'Review'], ['calendar', 'Calendar'], ['jobs', 'Placements'], ['stats', 'Stats'], ['settings', 'Settings']];
   const app = document.getElementById('app'), nav = document.getElementById('nav');
   nav.innerHTML = NAV.map(([v, label]) => `<a href="#${v}" data-v="${v}">${ico(v)}<span>${label}</span></a>`).join('');
@@ -999,7 +1190,7 @@
     app.className = 'v-' + state.view;
     app.innerHTML = VIEWS[state.view]();
     if (strip) { const c = app.querySelector('.chips'); if (c) c.scrollLeft = strip; }
-    const active = state.view === 'day' ? 'home' : state.view;
+    const active = { day: 'home', dsa: 'jobs', week: 'stats' }[state.view] || state.view;
     nav.querySelectorAll('a').forEach(a => {
       const on = a.dataset.v === active;
       a.classList.toggle('on', on);
@@ -1050,6 +1241,28 @@
 
     editTask({ d, id }) { state.edit = d + ':' + id; state.focus = `form[data-form="editTask"][data-id="${id}"] input[name=text]`; render(); },
     cancelEdit() { state.edit = null; render(); },
+    topicTask({ id }) {
+      const tp = db.topics.find(k => k.id === id); if (!tp) return;
+      day(today()).tasks.push({ id: uid(), text: `Practise ${tp.name}`, cat: 'placement', done: false, topic: tp.id, mins: 60 });
+      commit(); toast(`Added "Practise ${tp.name}" to today`);
+    },
+    delTopic({ id }) {
+      const tp = db.topics.find(k => k.id === id); if (!tp) return;
+      const used = topicStats()[id]?.tasks || 0;
+      if (used && !confirm(`Remove "${tp.name}"? ${used} task${used === 1 ? ' keeps' : 's keep'} their time but lose the topic tag.`)) return;
+      db.topics = db.topics.filter(k => k.id !== id); commit();
+    },
+    wkMove({ n }) { state.date = add(mondayOf(state.date), 7 * n); history.replaceState(null, '', '#week/' + state.date); render(); },
+    async install() { if (!installEvt) return; installEvt.prompt(); await installEvt.userChoice.catch(() => {}); installEvt = null; render(); },
+    async remindOn() {
+      if (!canNotify()) return;
+      const p = await Notification.requestPermission();
+      if (p === 'granted') { remind.on = true; saveRemind(); notify('Reminders are on', 'You will get a plan for the day and a night review nudge.', '#today', 'daylog-test'); }
+      else toast('Notifications were not allowed');
+      render();
+    },
+    remindOff() { remind.on = false; saveRemind(); render(); },
+    remindTest() { notify('Daylog', morningBody(), '#today', 'daylog-test'); },
     focus({ d, id }) {
       const t = findTask(d, id); if (!t) return;
       if (timer && !timer.done && !confirm(`Stop the timer for "${timer.text}" and start this one?`)) return;
@@ -1155,7 +1368,8 @@
       const text = f.text.value.trim(); if (!text) return;
       const due = okDate(f.due.value) ? f.due.value : undefined;
       const mins = +f.mins.value;
-      const t = { id: uid(), text, cat: f.cat.value, done: false, ...(due ? { due } : {}), ...(okMins(mins) ? { mins } : {}) };
+      const tp = TOPIC_CATS.has(f.cat.value) && db.topics.some(k => k.id === f.topic.value) ? f.topic.value : '';
+      const t = { id: uid(), text, cat: f.cat.value, done: false, ...(due ? { due } : {}), ...(okMins(mins) ? { mins } : {}), ...(tp ? { topic: tp } : {}) };
       day(d).tasks.push(t);
       if (DAYSETS[f.rep.value]) { makeRoutine(t, f.rep.value, d); toast(`Repeats ${REPEAT[f.rep.value].toLowerCase()}. Manage it in Settings.`); }
       state.focus = `form[data-form="addTask"][data-d="${d}"] input`;
@@ -1166,6 +1380,8 @@
       t.text = text; t.cat = f.cat.value in CATS ? f.cat.value : t.cat;
       if (okDate(f.due.value)) t.due = f.due.value; else delete t.due;
       if (okMins(+f.mins.value)) t.mins = +f.mins.value; else delete t.mins;
+      if (f.closest('form').hasAttribute('data-topic') && db.topics.some(k => k.id === f.topic.value)) t.topic = f.topic.value; else delete t.topic;
+      const sv = Math.round(+f.solved.value); if (sv > 0 && sv <= 500) t.solved = sv; else delete t.solved;
       const r = routineOf(t), key = f.rep.value;
       if (r && key === '') { db.routines = db.routines.filter(k => k !== r); dropFuture(r.id); delete t.rid; toast('Stopped repeating'); }
       else if (r) { r.text = t.text; r.cat = t.cat; if (t.mins) r.mins = t.mins; else delete r.mins; if (DAYSETS[key]) r.days = DAYSETS[key]; }
@@ -1173,6 +1389,11 @@
       // keep the copy that was carried to tomorrow in step with the original
       if (t.moved) day(add(d, 1)).tasks.filter(k => k.src === id).forEach(k => { k.text = t.text; k.cat = t.cat; if (t.due) k.due = t.due; else delete k.due; if (t.mins) k.mins = t.mins; else delete k.mins; });
       state.edit = null; commit();
+    },
+    addTopic(f) {
+      const name = f.name.value.trim().slice(0, 40); if (!name) return;
+      if (db.topics.some(k => k.name.toLowerCase() === name.toLowerCase())) return toast('That topic is already there');
+      db.topics.push({ id: uid(), name }); state.focus = 'form[data-form="addTopic"] input'; commit();
     },
     addRoutine(f) {
       const text = f.text.value.trim(), key = f.rep.value; if (!text || !DAYSETS[key]) return;
@@ -1214,6 +1435,9 @@
     title: (el, { d }) => { day(d).title = el.value.trim(); },
     desc: (el, { d }) => { day(d).desc = el.value; },
     note: (el, { d }) => { day(d).note = el.value; },
+    wkwell: (el, { d }) => { db.weeks[d] = { well: el.value, change: db.weeks[d]?.change || '' }; },
+    wkchange: (el, { d }) => { db.weeks[d] = { well: db.weeks[d]?.well || '', change: el.value }; },
+    remind: (el, { k }) => { if (k === 'morning' || k === 'night') { remind[k] = okClock(el.value) ? el.value : ''; saveRemind(); } return 'local'; },
     bed: (el, { d }) => { day(d).sleep.bed = okClock(el.value) ? el.value : ''; const o = document.getElementById('sleep-sum'); if (o) o.textContent = sleepText(peek(d)); },
     wake: (el, { d }) => { day(d).sleep.wake = okClock(el.value) ? el.value : ''; const o = document.getElementById('sleep-sum'); if (o) o.textContent = sleepText(peek(d)); },
     mins: (el, { d }) => { day(d).cardio.mins = Math.max(0, Math.min(300, +el.value || 0)); },
@@ -1247,10 +1471,11 @@
     }
     if (el.tagName === 'TEXTAREA') grow(el);
     if (el.name === 'due' || el.name === 'mins') el.toggleAttribute('data-empty', !el.value);
-    if (el.dataset.in && I[el.dataset.in]) { I[el.dataset.in](el, el.dataset); save(); }
+    if (el.dataset.in && I[el.dataset.in]) { if (I[el.dataset.in](el, el.dataset) !== 'local') save(); }
   });
   document.addEventListener('change', e => {
     const el = e.target;
+    if (el.name === 'cat' && el.form?.matches('.addrow, .editrow')) el.form.toggleAttribute('data-topic', TOPIC_CATS.has(el.value));
     if (el.matches('[data-jstatus]')) {
       const a = db.apps.find(k => k.id === el.dataset.id); if (!a || !(el.value in JOB)) return;
       a.status = el.value; a.updated = today(); if (a.status !== 'todo' && !a.applied) a.applied = today();
@@ -1298,7 +1523,7 @@
     b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
     return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
   };
-  const metaDoc = x => ({ settings: x.settings, plan: x.plan, events: x.events, routines: x.routines, apps: x.apps });
+  const metaDoc = x => ({ settings: x.settings, plan: x.plan, events: x.events, routines: x.routines, apps: x.apps, topics: x.topics, weeks: x.weeks });
   const BLANK_META = hash(metaDoc(blankDb()));
   const isThumb = k => k.startsWith('thumb:');
   const syncable = k => !isThumb(k) || !!idb.db;          // without IndexedDB we never touch thumbnails on the server
@@ -1308,7 +1533,7 @@
     if (isThumb(k)) return setThumb(k.slice(6), v?.img);
     if (k !== 'meta') { if (okDate(k.slice(4)) && v && typeof v === 'object') db.days[k.slice(4)] = v; return; }
     v = obj(v); db.settings = cleanSettings(v.settings); db.plan = cleanPlan(v.plan); db.events = cleanEvents(v.events);
-    db.routines = cleanRoutines(v.routines); db.apps = cleanApps(v.apps);
+    db.routines = cleanRoutines(v.routines); db.apps = cleanApps(v.apps); db.topics = cleanTopics(v.topics); db.weeks = cleanWeeks(v.weeks);
   };
   const delDoc = k => { if (isThumb(k)) setThumb(k.slice(6), null); else if (k !== 'meta') delete db.days[k.slice(4)]; };
 
@@ -1364,6 +1589,9 @@
             const rids = new Set(db.routines.map(x => x.id)), jids = new Set(db.apps.map(x => x.id));
             cleanRoutines(r?.routines).forEach(x => { if (!rids.has(x.id)) db.routines.push(x); });
             cleanApps(r?.apps).forEach(x => { if (!jids.has(x.id)) db.apps.push(x); });
+            const tids = new Set(db.topics.map(x => x.id));
+            (Array.isArray(r?.topics) ? cleanTopics(r.topics) : []).forEach(x => { if (!tids.has(x.id)) db.topics.push(x); });
+            for (const [k, w] of Object.entries(cleanWeeks(r?.weeks))) if (!db.weeks[k]) db.weeks[k] = w;
             changed = true;
           }
           else if (k.startsWith('day:') && remote.has(k) && sh[k] == null && loc !== undefined) {   // same day written on two devices before they ever synced
@@ -1453,6 +1681,9 @@
   render();
   paintChrome();
   paintTimer();
+  if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+  setInterval(checkReminders, 30000); checkReminders();
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkReminders(); });
   matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', paintChrome);
   // Sync only starts once thumbnails are loaded, otherwise they would look deleted and be removed from the server.
   idb.open().then(() => idb.all()).then(t => { thumbs = t; if (Object.keys(t).length) render(); startSync(); });

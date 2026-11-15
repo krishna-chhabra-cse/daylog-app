@@ -33,6 +33,7 @@
     stats: '<path d="M5 20V10M12 20V4M19 20v-7"/>',
     board: '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8.5 21l1.5-4M15.5 21 14 17M7.5 9h5M7.5 12.5h8.5"/>',
     dsa: '<path d="m8 8-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14"/>',
+    more: '<circle cx="5.5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18.5" cy="12" r="1.6"/>',
     family: '<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17.5" cy="9.5" r="2.5"/><path d="M16 14.3c.5-.2 1-.3 1.5-.3 2.5 0 4.5 2 4.5 4.6V20"/>',
     settings: '<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>',
   };
@@ -616,12 +617,11 @@ ${y}`);
   }
 
   function viewBoard() {
-    const d = state.date, x = peek(d);
+    const d = state.date;
     return `${datebar(nice(d, LONG), rel(d))}
     ${d !== today() ? '<a class="link center" href="#board">Jump to today</a>' : ''}
     ${boardHtml(d, true)}
     ${deadlineBoard()}
-    ${timeCard(d, x, true)}
     <div class="row end"><a class="btn ghost big" href="#today/${d}">Open the full day</a></div>`;
   }
 
@@ -752,8 +752,8 @@ ${y}`);
   function hero() {
     const t = today(), x = peek(t), c = counted(x), left = c.filter(k => !k.done && !k.moved), p = pct(x), h = new Date().getHours();
     const hello = h < 5 ? 'Still up' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : h < 22 ? 'Good evening' : 'Winding down';
-    const who = db.settings.name.trim().split(' ')[0], st = logStreak(), today_in = didSomething(x), nx = upcoming()[0], next = left[0];
-    const line = !c.length ? 'Nothing planned yet. Two or three tasks is a good start.'
+    const who = db.settings.name.trim().split(' ')[0], st = logStreak(), today_in = didSomething(x), nx = upcoming()[0];
+    const line = !c.length ? 'Nothing planned yet. Pin two or three tasks on the board below.'
       : !left.length ? 'Everything for today is done. The rest of the day is yours.'
       : `${c.length - left.length} of ${c.length} done. ${left.length === 1 ? 'One thing left.' : 'One thing at a time.'}`;
     const mon = mondayOf(t), week = Array.from({ length: 7 }, (_, i) => add(mon, i)).map(d => {
@@ -765,10 +765,6 @@ ${y}`);
         <div class="hero-hi"><p class="hero-date">${nice(t, LONG)}</p><h1>${hello}${who ? ', ' + esc(who) : ''}</h1><p class="hero-line">${line}</p></div>
         <div class="hero-side">${ring(p, 76)}<div class="hero-streak"><b>${st}</b><span>day streak</span>${st && !today_in ? '<em>Log anything today to keep it</em>' : ''}</div></div>
       </div>
-      <div class="hero-next">${next ? `<span class="hn-label">Next up</span><span class="hn-text">${esc(next.text)}<small>${[CATS[next.cat], next.mins ? fmtDur(next.mins) : ''].filter(Boolean).join(' · ')}${left.length > 1 ? ` · ${left.length - 1} more after this` : ''}</small></span>
-          <span class="hn-act">${focusBtn(t, next)}<button class="btn sm" data-act="toggle" data-d="${t}" data-id="${next.id}">Mark done</button></span>`
-        : c.length ? `<span class="hn-label">All clear</span><span class="hn-text">Nothing left for today<small>Write a line in your diary, or plan tomorrow in the night review.</small></span><span class="hn-act"><a class="btn sm" href="#review">Night review</a></span>`
-        : `<span class="hn-label">Start here</span><span class="hn-text">Plan your day<small>Pin a task on the board below, or open Today.</small></span><span class="hn-act"><a class="btn sm" href="#today">Open Today</a></span>`}</div>
       <div class="hero-foot"><div class="wkrow" aria-label="This week">${week}</div>
         <div class="hero-meta">${nx ? `<span class="next"><span class="dot e-${nx.type}"></span><span><b>${esc(nx.title)}</b> · ${nx.date <= t ? 'on now' : rel(nx.date).toLowerCase()}</span></span>` : ''}${followBtn()}</div></div>
     </section>`;
@@ -938,7 +934,8 @@ ${y}`);
       <textarea rows="2" data-in="priv" data-d="${d}" placeholder="Anything just for you…">${esc(db.priv[d] || '')}</textarea>
     </section>
 
-    ${up.length && tab === 'tasks' ? `<section class="card"><div class="card-head"><div><h2>Coming up</h2></div><a class="link" href="#calendar">Calendar</a></div><ul class="events">${up.map(r => r.html).join('')}</ul></section>` : ''}
+    ${tab === 'tasks' ? (() => { const dl = deadlineItems(), n0 = dl[0]; return n0 ? `<a class="card weeklink" href="#board"><span class="wl-ico" aria-hidden="true">${ico('board')}</span>
+      <span><b>${dl.length} deadline${dl.length > 1 ? 's' : ''} ahead</b><span class="muted">Next: ${esc(n0.title)} · ${rel(n0.date).toLowerCase()}</span></span><span class="wl-go" aria-hidden="true">›</span></a>` : ''; })() : ''}
 
     <div class="row end"><a class="btn ghost big" href="#day/${d}">View post</a><a class="btn big" href="#review/${d}">${x.review.done ? 'Edit night review' : 'Start night review'} →</a></div>`;
   }
@@ -1111,9 +1108,9 @@ ${y}`);
     }).join('');
     return `
     <div class="datebar"><div class="datebar-mid"><h1>Stats</h1><span class="muted">How the last two weeks went</span></div></div>
-    <a class="card weeklink" href="#week"><span class="wl-ico" aria-hidden="true">${ico('week')}</span><span><b>Weekly review</b><span class="muted">${weekLine(mondayOf(t))}</span></span><span class="wl-go" aria-hidden="true">›</span></a>
+    ${statTabs('stats')}
     <div class="tiles">
-      <div class="tile"><b>${streak()}</b><span>day review streak</span></div>
+      <div class="tile"><b>${logStreak()}</b><span>day streak</span></div>
       <div class="tile"><b>${avg}</b><span>tasks done, last 7 days</span></div>
       <div class="tile"><b>${cardioDone}</b><span>cardio sessions this month</span></div>
       <div class="tile"><b>${wAvg}</b><span>glasses a day, last 7 days</span></div>
@@ -1241,6 +1238,7 @@ ${y}`);
     <div class="jobs">${list.length ? list.map(jobCard).join('') : apps.length ? '<p class="empty wide">Nothing in this list.</p>' : ''}</div>`;
   }
 
+  const statTabs = on => `<nav class="tabs" aria-label="Stats sections"><a href="#stats" class="${on === 'stats' ? 'on' : ''}" ${on === 'stats' ? 'aria-current="page"' : ''}>Overview</a><a href="#week" class="${on === 'week' ? 'on' : ''}" ${on === 'week' ? 'aria-current="page"' : ''}>Week by week</a></nav>`;
   const placeTabs = on => `<nav class="tabs" aria-label="Placements sections"><a href="#jobs" class="${on === 'jobs' ? 'on' : ''}" ${on === 'jobs' ? 'aria-current="page"' : ''}>Companies</a><a href="#dsa" class="${on === 'dsa' ? 'on' : ''}" ${on === 'dsa' ? 'aria-current="page"' : ''}>DSA topics</a></nav>`;
 
   // ---------- DSA topic tracker ----------
@@ -1321,6 +1319,7 @@ ${y}`);
     const appliedWk = db.apps.filter(a => a.applied >= start && a.applied <= end), stepsWk = db.apps.filter(a => a.nextDate >= start && a.nextDate <= end);
     const nextWk = jobSteps().filter(a => a.nextDate > end && a.nextDate <= add(end, 7));
     return `
+    ${statTabs('week')}
     ${datebar('Week of ' + short(start), label + (isNow ? ' · this week' : ''), 'wkMove')}
     <div class="tiles">
       <div class="tile"><b>${w.total ? Math.round(w.done / w.total * 100) + '%' : '–'}</b><span>${w.done} of ${w.total} tasks done</span></div>
@@ -1408,7 +1407,9 @@ ${y}`);
 
   // ---------- render ----------
   const VIEWS = { home: viewHome, day: viewDay, today: viewToday, review: viewReview, calendar: viewCalendar, jobs: viewJobs, dsa: viewDsa, stats: viewStats, week: viewWeek, settings: viewSettings, family: viewFamily, join: viewJoin, board: viewBoard };
-  const NAV = [['home', 'Home'], ['today', 'Today'], ['board', 'Board'], ['review', 'Review'], ['calendar', 'Calendar'], ['jobs', 'Placements'], ['dsa', 'DSA'], ['stats', 'Stats'], ['week', 'Week'], ['settings', 'Settings']];
+  const NAV = [['home', 'Home'], ['today', 'Today'], ['board', 'Board'], ['review', 'Review'], ['calendar', 'Calendar'], ['jobs', 'Placements'], ['stats', 'Stats'], ['settings', 'Settings']];
+  // On a phone the bar keeps these four; everything else sits in the More sheet.
+  const PHONE = new Set(['home', 'today', 'board', 'calendar']);
   const app = document.getElementById('app'), nav = document.getElementById('nav');
   // A family item appears once someone has shared their days with you, labelled with their name.
   let navSig = '';
@@ -1417,8 +1418,22 @@ ${y}`);
     const items = [...NAV.slice(0, 1), ...extra, ...NAV.slice(1)], sig = JSON.stringify(items);
     if (sig === navSig) return;
     navSig = sig; nav.classList.toggle('has-fam', !!o);
-    nav.innerHTML = items.map(([v, label]) => `<a href="#${v}" data-v="${v}">${ico(v)}<span>${esc(label)}</span></a>`).join('');
+    nav.innerHTML = items.map(([v, label]) => `<a href="#${v}" data-v="${v}"${PHONE.has(v) ? ' data-phone' : ''}>${ico(v)}<span>${esc(label)}</span></a>`).join('')
+      + `<button class="more-b" data-act="more" aria-haspopup="dialog" aria-label="More sections">${ico('more')}<span>More</span></button>`;
+    sheetItems = items.filter(([v]) => !PHONE.has(v));
   }
+  let sheetItems = [];
+  function openMore() {
+    closeMore();
+    const el = document.createElement('div'); el.className = 'sheet-wrap'; el.id = 'more';
+    const sub = { review: 'Close the day and plan tomorrow', jobs: 'Companies and DSA topics', stats: 'Trends and week by week', settings: 'Name, basics, family, sync', family: 'Days shared with you' };
+    el.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-label="More sections"><span class="sheet-grip" aria-hidden="true"></span>
+      ${sheetItems.map(([v, label]) => `<a href="#${v}" class="sheet-i${v === state.view || ({ dsa: 'jobs', week: 'stats' }[state.view] === v) ? ' on' : ''}">${ico(v)}<span><b>${esc(label)}</b><small>${sub[v] || ''}</small></span></a>`).join('')}</div>`;
+    el.addEventListener('click', e => { if (e.target === el || e.target.closest('a')) closeMore(); });
+    document.body.append(el); requestAnimationFrame(() => el.classList.add('open'));
+    el.querySelector('a')?.focus();
+  }
+  function closeMore() { document.getElementById('more')?.remove(); }
 
   // A re-render can arrive while you are typing (a sync finishing). Remember the field and caret so nothing is lost.
   function heldFocus() {
@@ -1442,10 +1457,12 @@ ${y}`);
     app.innerHTML = VIEWS[state.view]();
     if (strip) { const c = app.querySelector('.chips'); if (c) c.scrollLeft = strip; }
     // Board, DSA and Week have their own menu items on a wide screen; on a phone their parent tab lights up instead.
-    const active = { day: 'home', join: 'family' }[state.view] || state.view, parent = { dsa: 'jobs', week: 'stats', board: 'home' }[state.view];
+    const active = { day: 'home', join: 'family', dsa: 'jobs', week: 'stats' }[state.view] || state.view;
+    const parent = PHONE.has(active) ? null : 'more';
+    nav.querySelector('.more-b')?.classList.toggle('on', parent === 'more');
     nav.querySelectorAll('a').forEach(a => {
       const on = a.dataset.v === active;
-      a.classList.toggle('on-sub', a.dataset.v === parent);
+
       a.classList.toggle('on', on);
       on ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
     });
@@ -1615,6 +1632,7 @@ ${y}`);
       save(); go('day', d); toast('Review saved. Sleep well.');
     },
     thumbDel({ d }) { setThumb(d, null); commit(); },
+    more() { openMore(); },
     ttab({ v }) { state.ttab = v; render(); },
     mood({ d, v }) { const x = day(d); x.mood = x.mood === +v ? 0 : +v; commit(); },
     photoDel({ k }) { setPhoto(k, null); commit(); },
@@ -1825,6 +1843,7 @@ ${y}`);
       commit(); toast('Backup imported');
     }).catch(() => toast('Could not read that file'));
   });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeMore(); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && (state.edit || state.jedit)) { state.edit = state.jedit = null; render(); } });
   document.addEventListener('toggle', e => { if (e.target.matches?.('details.addjob')) state.jopen = e.target.open; }, true);
   window.addEventListener('hashchange', () => { if (parseHash()) { state.edit = null; state.jedit = null; render(); app.classList.add('enter'); window.scrollTo(0, 0); } });
@@ -2134,7 +2153,7 @@ ${y}`);
     <section class="channel">
       <span class="avatar lg" aria-hidden="true">${initial()}</span>
       <div class="channel-info"><h1>${s.name ? esc(s.name) : 'Their days'}</h1>
-        <p class="muted">${posts.length} day${posts.length === 1 ? '' : 's'} logged · ${streak()}-day review streak${last ? ` · last update ${rel(last).toLowerCase()}` : ''}</p></div>
+        <p class="muted">${posts.length} day${posts.length === 1 ? '' : 's'} logged · ${logStreak()}-day streak${last ? ` · last update ${rel(last).toLowerCase()}` : ''}</p></div>
       <div class="channel-actions">${followBtn()}<button class="btn ghost sm" data-act="famRefresh">Refresh</button></div>
     </section>
     <div class="tiles">

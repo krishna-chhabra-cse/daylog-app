@@ -1016,3 +1016,26 @@ a.note-b { text-decoration: none; }
 .note.dl.u-late .note-b { border-color: var(--lo); }
 .pinform.due { grid-template-columns: minmax(0, 1fr) 150px 120px auto; }
 @media (max-width: 720px) { .pinform.due { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .pinform.due input[name=text] { grid-column: 1 / -1; } .pinform.due select { display: block; } .pinform.due .btn { grid-column: 1 / -1; } }
+
+/* ---------- menu: four tabs + More on phone, full list on wider screens ---------- */
+.more-b { display: none; }
+@media (max-width: 719px) {
+  #nav a:not([data-phone]) { display: none !important; }
+  #nav a[data-phone] { display: grid !important; }
+  #nav .more-b { flex: 1; min-width: 0; display: grid; justify-items: center; gap: 3px; padding: 8px 2px 7px; font-size: 11px; font-weight: 500; color: var(--muted); background: none; border: 0; cursor: pointer; }
+  #nav .more-b svg { box-sizing: content-box; padding: 3px 14px; border-radius: 999px; }
+  #nav .more-b.on { color: var(--ink); font-weight: 600; } #nav .more-b.on svg { background: var(--raised); }
+}
+@media (min-width: 720px) { #nav a[data-v=board] { display: grid; } }
+@media (min-width: 1200px) { #nav a[data-v=board] { display: flex; } }
+.sheet-wrap { position: fixed; inset: 0; z-index: 60; background: rgba(0, 0, 0, 0); display: flex; align-items: flex-end; transition: background-color .2s ease; }
+.sheet-wrap.open { background: rgba(0, 0, 0, .45); }
+.sheet { width: 100%; background: var(--surface); border-radius: 18px 18px 0 0; padding: 8px 12px calc(14px + env(safe-area-inset-bottom)); display: grid; gap: 2px; transform: translateY(100%); transition: transform .24s cubic-bezier(.2, .8, .3, 1); }
+.sheet-wrap.open .sheet { transform: none; }
+.sheet-grip { justify-self: center; width: 40px; height: 4px; border-radius: 2px; background: var(--line); margin: 2px 0 8px; }
+.sheet-i { display: flex; align-items: center; gap: 14px; padding: 12px 10px; border-radius: 12px; color: var(--ink); min-height: 56px; }
+.sheet-i svg { flex: none; color: var(--muted); }
+.sheet-i span { display: grid; gap: 1px; } .sheet-i b { font-weight: 600; font-size: 15.5px; } .sheet-i small { color: var(--muted); font-size: 13px; }
+.sheet-i:hover, .sheet-i.on { background: var(--raised); } .sheet-i.on svg { color: var(--ink); }
+@media (min-width: 720px) { .sheet-wrap { display: none; } }
+@media (prefers-reduced-motion: reduce) { .sheet, .sheet-wrap { transition: none; } }

@@ -203,12 +203,20 @@
       sleep: (sl => ({ bed: okClock(sl.bed) ? sl.bed : '', wake: okClock(sl.wake) ? sl.wake : '' }))(obj(x.sleep)),
     };
   };
-  // Two copies of one day that never met (first sign-in on a device that already has entries): keep both sides.
+  // Two copies of one day that both changed since they last agreed (edited on two devices, or a first sign-in on a
+  // device that already has entries): keep both sides. Where both wrote different text, both texts are kept.
+  const both = (x, y) => (!x ? y : !y || x === y || x.includes(y) ? x : y.includes(x) ? y : `${x}
+
+${y}`);
+  const mergeTask = (x, y) => ({ ...x, done: x.done || y.done, spent: Math.max(x.spent || 0, y.spent || 0) || undefined,
+    mins: x.mins || y.mins, due: x.due || y.due, topic: x.topic || y.topic, solved: Math.max(x.solved || 0, y.solved || 0) || undefined });
   const mergeDay = (mine, theirs) => {
-    const a = fill(mine), b = fill(theirs), ids = new Set(a.tasks.map(t => t.id));
+    const a = fill(mine), b = fill(theirs), theirTask = new Map(b.tasks.map(t => [t.id, t])), ids = new Set(a.tasks.map(t => t.id));
     return {
-      ...a, title: a.title || b.title, desc: a.desc || b.desc, note: a.note || b.note,
-      tasks: [...a.tasks, ...b.tasks.filter(t => !ids.has(t.id))], applied: [...new Set([...a.applied, ...b.applied])],
+      ...a, title: a.title || b.title, desc: both(a.desc, b.desc), note: both(a.note, b.note),
+      life: { ...b.life, ...a.life },
+      tasks: [...a.tasks.map(t => (theirTask.has(t.id) ? mergeTask(t, theirTask.get(t.id)) : t)), ...b.tasks.filter(t => !ids.has(t.id))],
+      applied: [...new Set([...a.applied, ...b.applied])],
       water: Math.max(a.water, b.water), cardio: a.cardio.status ? a.cardio : b.cardio,
       meals: { b: a.meals.b || b.meals.b, l: a.meals.l || b.meals.l, s: a.meals.s || b.meals.s, d: a.meals.d || b.meals.d },
       dietOk: a.dietOk || b.dietOk, sleep: a.sleep.wake ? a.sleep : b.sleep, mood: a.mood || b.mood,
@@ -1919,8 +1927,11 @@
             for (const [k, w] of Object.entries(cleanWeeks(r?.weeks))) if (!db.weeks[k]) db.weeks[k] = w;
             changed = true;
           }
-          else if (k.startsWith('day:') && remote.has(k) && sh[k] == null && loc !== undefined) {   // same day written on two devices before they ever synced
-            db.days[k.slice(4)] = mergeDay(loc, r); changed = true;
+          else if (k.startsWith('day:') && remote.has(k) && sh[k] !== rh && loc !== undefined) {   // the same day changed here and on another device: keep both
+            db.days[k.slice(4)] = fill(mergeDay(loc, r)); sh[k] = rh; changed = true;
+          }
+          else if (isPriv(k) && remote.has(k) && sh[k] !== rh && loc !== undefined) {
+            const t = both(loc.text, r?.text); if (t) db.priv[k.slice(8)] = t.slice(0, 20000); sh[k] = rh; changed = true;
           }
           seen[k] = at.get(k);
         } else if (sh[k] != null) {                                   // was synced before, now gone from the server

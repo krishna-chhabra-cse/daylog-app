@@ -24,6 +24,9 @@
     .map(([id, name]) => ({ id, name }));
   const TOPIC_CATS = new Set(['placement', 'study']);
   const SPEND = { food: 'Food', travel: 'Travel', shop: 'Shopping', bills: 'Bills & recharge', study: 'Study', health: 'Health', fun: 'Fun', other: 'Other' };
+  // Things you can log every day. Any of them can be switched off in Settings; what was already logged is kept.
+  const TRACK = { sleep: ['Sleep', 'Bed and wake-up times'], water: ['Water', 'Glasses a day'], cardio: ['Cardio', 'Sessions, trainer and holidays'], diet: ['Diet', 'Meals and whether you stayed on plan'],
+    mood: ['Mood', 'How the day felt'], photos: ['Photos', 'Pictures in the diary'], time: ['Time chart', 'Where the 24 hours went'], spend: ['Quick expense box', 'Add an expense from Home and Today'] };
   const WORTH = { yes: 'Worth it', ok: 'Okay', no: 'Not worth it' };
   const SPEND_COL = { food: '--mid', travel: '--water', shop: '--c-personal', bills: '--c-college', study: '--c-study', health: '--hi', fun: '--c-placement', other: '--muted' };
   const ICON = {
@@ -73,7 +76,7 @@
     review: { done: false, well: '', fix: '', rating: 0 },
   });
   const blankDb = () => ({
-    settings: { name: '', waterGoal: 8, glassMl: 250, followUrl: '', restAllowance: 4 },
+    settings: { name: '', waterGoal: 8, glassMl: 250, followUrl: '', restAllowance: 4, off: [] },
     priv: {}, basics: DEFAULT_BASICS.map(b => ({ ...b })),
     plan: { b: '', l: '', s: '', d: '' },
     days: {}, events: [], routines: [], apps: [], topics: DEFAULT_TOPICS.map(t => ({ ...t })), weeks: {}, spend: [],
@@ -111,7 +114,8 @@
   };
   const cleanSettings = v => {
     const b = blankDb().settings; v = obj(v);
-    return { name: str(v.name).slice(0, 40), waterGoal: num(v.waterGoal, 1, 20, b.waterGoal), glassMl: num(v.glassMl, 50, 1000, b.glassMl), followUrl: cleanUrl(v.followUrl), restAllowance: num(v.restAllowance, 0, 31, b.restAllowance) };
+    return { name: str(v.name).slice(0, 40), waterGoal: num(v.waterGoal, 1, 20, b.waterGoal), glassMl: num(v.glassMl, 50, 1000, b.glassMl), followUrl: cleanUrl(v.followUrl), restAllowance: num(v.restAllowance, 0, 31, b.restAllowance),
+      off: [...new Set((Array.isArray(v.off) ? v.off : []).filter(k => pick(k, TRACK)))].sort() };
   };
   const cleanPlan = v => { v = obj(v); return { b: str(v.b), l: str(v.l), s: str(v.s), d: str(v.d) }; };
   const cleanEvents = v => (Array.isArray(v) ? v : []).map((e, i) => {
@@ -166,6 +170,7 @@
     } catch { return blankDb(); }
   }
   let db = load();
+  const on = k => !db.settings.off.includes(k);
   const persist = () => { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch { toast('Could not save — storage is full or blocked'); } };
   const save = () => { persist(); touch(); };
 
@@ -323,12 +328,12 @@ ${y}`);
   }
   function flairs(x) {
     const f = [];
-    if (x.mood) f.push(moodTag(x.mood));
+    if (x.mood && on('mood')) f.push(moodTag(x.mood));
     if (x.review.rating) f.push(`<span class="flair star">★ ${x.review.rating}</span>`);
     if (x.review.done) f.push('<span class="flair ok">Reviewed</span>');
-    if (x.cardio.status) f.push(`<span class="flair f-${x.cardio.status}">Cardio · ${CARDIO[x.cardio.status].toLowerCase()}</span>`);
-    if (x.water) f.push(`<span class="flair">${x.water}/${db.settings.waterGoal} water</span>`);
-    if (x.dietOk) f.push(`<span class="flair">Diet · ${DIET[x.dietOk].toLowerCase()}</span>`);
+    if (x.cardio.status && on('cardio')) f.push(`<span class="flair f-${x.cardio.status}">Cardio · ${CARDIO[x.cardio.status].toLowerCase()}</span>`);
+    if (x.water && on('water')) f.push(`<span class="flair">${x.water}/${db.settings.waterGoal} water</span>`);
+    if (x.dietOk && on('diet')) f.push(`<span class="flair">Diet · ${DIET[x.dietOk].toLowerCase()}</span>`);
     return f.join('');
   }
   const initial = () => esc((db.settings.name.trim()[0] || 'D').toUpperCase());
@@ -793,12 +798,25 @@ ${y}`);
     document.body.append(box); setTimeout(() => box.remove(), 2600);
   }
 
+  // One line to note money the moment it is spent. The category follows what the item was filed under last time.
+  const knownItems = () => [...new Map([...db.spend].sort((a, b) => a.date.localeCompare(b.date)).map(e => [e.item.toLowerCase(), e.item])).values()].slice(-300);
+  const quickSpend = d => (on('spend') ? `<section class="card qs">
+      <form class="qsform" data-form="quickSpend" data-d="${d}">
+        <input name="item" list="qs-items" maxlength="60" required autocomplete="off" placeholder="Spent on… e.g. Chai" aria-label="What you bought">
+        <input type="number" name="amt" min="0.01" max="10000000" step="0.01" inputmode="decimal" required placeholder="₹" aria-label="Amount in rupees">
+        <button class="btn">Add</button>
+      </form>
+      <datalist id="qs-items">${knownItems().map(n => `<option value="${esc(n)}"></option>`).join('')}</datalist>
+      <p class="muted small">${rs(sumAmt(db.spend.filter(e => e.date === d)))} spent ${d === today() ? 'today' : 'on ' + nice(d)} · <a class="link" href="#money">All expenses</a></p>
+    </section>` : '');
+
   function viewHome() {
     return `
     ${hero()}
     ${boardHtml(today())}
+    ${quickSpend(today())}
     ${nudge()}
-    <div class="chips" role="tablist">${Object.entries(CHIPS).map(([k, v]) => `<button class="${state.chip === k ? 'on' : ''}" data-act="chip" data-v="${k}" role="tab" aria-selected="${state.chip === k}">${v}</button>`).join('')}</div>
+    <div class="chips" role="tablist">${Object.entries(CHIPS).filter(([k]) => k !== 'cardio' || on('cardio')).map(([k, v]) => `<button class="${state.chip === k ? 'on' : ''}" data-act="chip" data-v="${k}" role="tab" aria-selected="${state.chip === k}">${v}</button>`).join('')}</div>
     <div class="grid-feed" id="grid">${gridHtml()}</div>`;
   }
 
@@ -841,13 +859,13 @@ ${y}`);
         ${x.tasks.length ? `<section class="block"><h2>Tasks <span class="muted">${c.filter(t => t.done).length} of ${c.length} done</span></h2>
           <ul class="rtasks">${(x.tasks).map(t => `<li class="${t.done ? 'ok' : ''}"><span class="rmark">${mark(t)}</span><span class="rtext">${esc(t.text)}</span><span class="t-meta">${durTag(t)}<span class="chip c-${t.cat}">${CATS[t.cat] || esc(t.cat)}</span>${dueTag(t)}</span></li>`).join('')}</ul></section>` : ''}
 
-        ${x.water || x.cardio.status || x.dietOk || sleepMins(x) ? `<section class="statrow">
-          ${sleepMins(x) ? `<div><b>${fmtHM(sleepMins(x))}</b><span>sleep · ${fmtClock(x.sleep.bed)} to ${fmtClock(x.sleep.wake)}</span></div>` : ''}
-          ${x.water ? `<div><b>${x.water}<small>/${s.waterGoal}</small></b><span>glasses of water</span></div>` : ''}
-          ${x.cardio.status ? `<div><b>${x.cardio.status === 'done' ? x.cardio.mins + '<small> min</small>' : CARDIO[x.cardio.status]}</b><span>cardio${x.cardio.makeup ? ' · make-up session' : ''}</span></div>` : ''}
-          ${x.dietOk ? `<div><b>${DIET[x.dietOk]}</b><span>diet</span></div>` : ''}</section>` : ''}
+        ${(on('water') && x.water) || (on('cardio') && x.cardio.status) || (on('diet') && x.dietOk) || (on('sleep') && sleepMins(x)) ? `<section class="statrow">
+          ${on('sleep') && sleepMins(x) ? `<div><b>${fmtHM(sleepMins(x))}</b><span>sleep · ${fmtClock(x.sleep.bed)} to ${fmtClock(x.sleep.wake)}</span></div>` : ''}
+          ${on('water') && x.water ? `<div><b>${x.water}<small>/${s.waterGoal}</small></b><span>glasses of water</span></div>` : ''}
+          ${on('cardio') && x.cardio.status ? `<div><b>${x.cardio.status === 'done' ? x.cardio.mins + '<small> min</small>' : CARDIO[x.cardio.status]}</b><span>cardio${x.cardio.makeup ? ' · make-up session' : ''}</span></div>` : ''}
+          ${on('diet') && x.dietOk ? `<div><b>${DIET[x.dietOk]}</b><span>diet</span></div>` : ''}</section>` : ''}
 
-        ${empty ? '' : timeCard(d, x, false)}
+        ${empty || !on('time') ? '' : timeCard(d, x, false)}
 
         ${meals.length ? `<section class="block"><h2>What I ate</h2><dl class="meals-read">${meals.map(([k, v]) => `<div><dt>${v}</dt><dd>${esc(x.meals[k])}</dd></div>`).join('')}</dl></section>` : ''}
         ${x.review.well || x.review.fix ? `<section class="block"><h2>Reflection</h2>
@@ -869,17 +887,19 @@ ${y}`);
       `<button class="drop ${i < x.water ? 'full' : ''}" data-act="water" data-d="${d}" data-n="${i + 1}" aria-label="${i + 1} glasses"></button>`).join('');
 
     // The page is split into four tabs so only one kind of thing is on screen at a time.
-    const tab = TTABS[state.ttab] ? state.ttab : 'tasks', hid = k => (k === tab ? '' : ' hidden');
-    const logged = [sleepMins(x), x.water, x.cardio.status, x.dietOk || Object.values(x.meals).some(Boolean)].filter(Boolean).length;
+    const health = [['sleep', sleepMins(x)], ['water', x.water], ['cardio', x.cardio.status], ['diet', x.dietOk || Object.values(x.meals).some(Boolean)]].filter(([k]) => on(k));
+    const tabs = Object.entries(TTABS).filter(([k]) => (k === 'health' ? health.length : k === 'time' ? on('time') : true));
+    const tab = tabs.some(([k]) => k === state.ttab) ? state.ttab : 'tasks', hid = (k, tr) => (k === tab && (!tr || on(tr)) ? '' : ' hidden');
+    const logged = health.filter(([, v]) => v).length;
     const tt = timeParts(d, x), ph = photosOf(d).length;
-    const sub = { tasks: c.length ? `${c.filter(t => t.done).length} of ${c.length} done` : 'none yet', health: `${logged} of 4 logged`,
-      diary: x.mood ? MOOD[x.mood] + (ph ? ` · ${ph} photo${ph > 1 ? 's' : ''}` : '') : x.note ? 'written' : 'not written', time: tt.free ? fmtT(tt.free) + ' free' : 'day is full' };
+    const sub = { tasks: c.length ? `${c.filter(t => t.done).length} of ${c.length} done` : 'none yet', health: `${logged} of ${health.length} logged`,
+      diary: x.mood && on('mood') ? MOOD[x.mood] + (ph ? ` · ${ph} photo${ph > 1 ? 's' : ''}` : '') : x.note ? 'written' : 'not written', time: tt.free ? fmtT(tt.free) + ' free' : 'day is full' };
     return `
     ${datebar(nice(d, LONG), `${rel(d)}${x.review.done ? ' · reviewed' : ''}`)}
     ${d !== today() ? `<a class="link center" href="#today">Jump to today</a>` : ''}
     ${todays.length ? `<div class="banner">${todays.map(e => `<span><span class="dot e-${e.type}"></span>${esc(e.title)} <span class="muted">${EVT[e.type]}</span></span>`).join('')}</div>` : ''}
 
-    <div class="ttabs" role="tablist" aria-label="Parts of the day">${Object.entries(TTABS).map(([k, label]) =>
+    <div class="ttabs" role="tablist" aria-label="Parts of the day">${tabs.map(([k, label]) =>
       `<button role="tab" class="${k === tab ? 'on' : ''}" aria-selected="${k === tab}" data-act="ttab" data-v="${k}"><b>${label}</b><span>${sub[k]}</span></button>`).join('')}</div>
 
     <section class="card post-edit"${hid('diary')}>
@@ -903,8 +923,9 @@ ${y}`);
       })()}
       ${addTaskForm(d, 'Add a task…')}
     </section>
+    ${tab === 'tasks' ? quickSpend(d) : ''}
 
-    <section class="card"${hid('health')}>
+    <section class="card"${hid('health', 'sleep')}>
       <div class="card-head"><div><h2>Sleep</h2><span class="muted">The night before ${diff(d, today()) === 0 ? 'today' : nice(d)}</span></div><b class="sleep-sum" id="sleep-sum">${sleepText(x)}</b></div>
       <div class="two">
         <label class="field"><span>Went to bed</span><input type="time" data-in="bed" data-d="${d}" value="${x.sleep.bed}"></label>
@@ -914,20 +935,20 @@ ${y}`);
 
     ${tab === 'time' ? timeCard(d, x, true) : ''}
 
-    <section class="card"${hid('health')}>
+    <section class="card"${hid('health', 'water')}>
       <div class="card-head"><div><h2>Water</h2><span class="muted">${x.water} of ${s.waterGoal} glasses · ${litres(x.water)} L of ${litres(s.waterGoal)} L</span></div>
         <div class="stepper"><button class="icon" data-act="waterAdd" data-d="${d}" data-n="-1" aria-label="One less glass">−</button><button class="icon solid" data-act="waterAdd" data-d="${d}" data-n="1" aria-label="One more glass">+</button></div></div>
       <div class="drops">${drops}</div>
     </section>
 
-    <section class="card"${hid('health')}>
+    <section class="card"${hid('health', 'cardio')}>
       <div class="card-head"><div><h2>Cardio</h2><span class="muted">${[owed ? `Trainer owes you ${owed} session${owed > 1 ? 's' : ''}` : '', holidayLine(d.slice(0, 7)) + ' this month'].filter(Boolean).join(' · ')}</span></div>
         <label class="mins"><input type="number" min="0" max="300" value="${x.cardio.mins}" data-in="mins" data-d="${d}" aria-label="Minutes"> min</label></div>
       ${seg('cardio', d, CARDIO, x.cardio.status)}
       ${x.cardio.status === 'done' && (owed || x.cardio.makeup) ? `<label class="checkline"><input type="checkbox" data-act="makeup" data-d="${d}" ${x.cardio.makeup ? 'checked' : ''}> This was a make-up for a session the trainer missed</label>` : ''}
     </section>
 
-    <section class="card"${hid('health')}>
+    <section class="card"${hid('health', 'diet')}>
       <div class="card-head"><div><h2>Diet</h2><span class="muted">What you actually ate</span></div></div>
       <div class="meals">${Object.entries(MEALS).map(([k, v]) => `<label><span>${v}</span>
         <textarea rows="1" data-in="meal" data-d="${d}" data-k="${k}" placeholder="${esc(db.plan[k] ? 'Plan: ' + db.plan[k] : '—')}">${esc(x.meals[k])}</textarea></label>`).join('')}</div>
@@ -936,10 +957,10 @@ ${y}`);
 
     <section class="card diary"${hid('diary')}>
       <div class="card-head"><div><h2>Diary</h2><span class="muted">How the day went, in your own words</span></div></div>
-      <div class="moods" role="group" aria-label="How did you feel today?">${Object.entries(MOOD).map(([k, v]) =>
+      <div class="moods" role="group" aria-label="How did you feel today?"${on('mood') ? '' : ' hidden'}>${Object.entries(MOOD).map(([k, v]) =>
         `<button type="button" class="mood-b m-${k} ${x.mood === +k ? 'on' : ''}" data-act="mood" data-d="${d}" data-v="${k}" aria-pressed="${x.mood === +k}"><i></i>${v}</button>`).join('')}</div>
       <textarea class="diary-in" rows="6" data-in="note" data-d="${d}" placeholder="What happened, who you met, how you felt, what you decided…">${esc(x.note)}</textarea>
-      ${(() => { const ph = photosOf(d); return `<div class="photos edit">${ph.map(p => `<span class="ph"><button class="ph-open" data-act="photoOpen" aria-label="Open photo"><img src="${esc(p.img)}" alt=""></button><button class="ph-x" data-act="photoDel" data-k="${p.k}" aria-label="Remove photo">×</button></span>`).join('')}
+      ${!on('photos') ? '' : (() => { const ph = photosOf(d); return `<div class="photos edit">${ph.map(p => `<span class="ph"><button class="ph-open" data-act="photoOpen" aria-label="Open photo"><img src="${esc(p.img)}" alt=""></button><button class="ph-x" data-act="photoDel" data-k="${p.k}" aria-label="Remove photo">×</button></span>`).join('')}
         ${ph.length < MAX_PHOTOS ? `<label class="ph add"><input type="file" accept="image/*" multiple data-photo data-d="${d}" hidden><span class="plus">+</span><span>Add photo${ph.length ? '' : 's'}</span></label>` : ''}</div>
         <p class="muted small">${ph.length} of ${MAX_PHOTOS} photos</p>`; })()}
     </section>
@@ -965,10 +986,10 @@ ${y}`);
     <section class="card">
       <div class="card-head"><div><h2>1 · How today went</h2><span class="muted">${c.length ? `${done.length} of ${c.length} tasks done${sumMins(c) ? ` · ${fmtDur(sumMins(done))} of ${fmtDur(sumMins(c))} planned` : ''}` : 'No tasks were assigned'}</span></div>${ring(pct(x))}</div>
       <div class="facts">
-        <span><b>${sleepMins(x) ? fmtHM(sleepMins(x)) : 'Not logged'}</b> sleep</span>
-        <span><b>${x.water}/${s.waterGoal}</b> water</span>
-        <span><b>${x.cardio.status ? CARDIO[x.cardio.status] : 'Not logged'}</b> cardio</span>
-        <span><b>${x.dietOk ? DIET[x.dietOk] : 'Not logged'}</b> diet</span>
+        ${on('sleep') ? `<span><b>${sleepMins(x) ? fmtHM(sleepMins(x)) : 'Not logged'}</b> sleep</span>` : ''}
+        ${on('water') ? `<span><b>${x.water}/${s.waterGoal}</b> water</span>` : ''}
+        ${on('cardio') ? `<span><b>${x.cardio.status ? CARDIO[x.cardio.status] : 'Not logged'}</b> cardio</span>` : ''}
+        ${on('diet') ? `<span><b>${x.dietOk ? DIET[x.dietOk] : 'Not logged'}</b> diet</span>` : ''}
       </div>
       ${done.length ? `<ul class="tasks">${(done).map(t => taskItem(d, t, true)).join('')}</ul>` : ''}
     </section>
@@ -1014,7 +1035,7 @@ ${y}`);
           ...ev.map(e => ({ cls: 'e-' + e.type, label: e.title })),
           ...jb.map(a => ({ cls: 'e-job', label: stepName(a) })),
           ...(due.length ? [{ cls: 'e-task', label: due.length === 1 ? due[0].t.text : `${due.length} tasks due` }] : []),
-          ...(x.cardio.status === 'trainer' ? [{ cls: 'e-trainer', label: 'Trainer missed' }] : []),
+          ...(x.cardio.status === 'trainer' && on('cardio') ? [{ cls: 'e-trainer', label: 'Trainer missed' }] : []),
         ])}
         ${p != null ? `<span class="bar"><i class="${p >= .8 ? 'hi' : p >= .5 ? 'mid' : 'lo'}" style="width:${Math.max(8, p * 100)}%"></i></span>` : ''}</button>`);
     }
@@ -1024,7 +1045,7 @@ ${y}`);
     <section class="card pad-s">
       <div class="grid head">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map(w => `<span>${w}</span>`).join('')}</div>
       <div class="grid">${cells.join('')}</div>
-      <div class="legend">${Object.entries(EVT).map(([k, v]) => `<span><span class="dot e-${k}"></span>${v}</span>`).join('')}<span><span class="dot e-job"></span>Placement</span><span><span class="dot e-task"></span>Task due</span><span><span class="dot e-trainer"></span>Trainer missed</span><span class="mood-scale">Mood ${Object.entries(MOOD).map(([k, v]) => `<i class="mdot m-${k}" title="${v}"></i>`).join('')} rough → great</span></div>
+      <div class="legend">${Object.entries(EVT).map(([k, v]) => `<span><span class="dot e-${k}"></span>${v}</span>`).join('')}<span><span class="dot e-job"></span>Placement</span><span><span class="dot e-task"></span>Task due</span>${on('cardio') ? '<span><span class="dot e-trainer"></span>Trainer missed</span>' : ''}${on('mood') ? `<span class="mood-scale">Mood ${Object.entries(MOOD).map(([k, v]) => `<i class="mdot m-${k}" title="${v}"></i>`).join('')} rough → great</span>` : ''}</div>
     </section>
 
     <section class="card">
@@ -1124,21 +1145,20 @@ ${y}`);
     return `
     <div class="datebar"><div class="datebar-mid"><h1>Stats</h1><span class="muted">How the last two weeks went</span></div></div>
     ${statTabs('stats')}
-    <div class="tiles">
+    <div class="tiles n${2 + on('cardio') + on('water')}">
       <div class="tile"><b>${logStreak()}</b><span>day streak</span></div>
       <div class="tile"><b>${avg}</b><span>tasks done, last 7 days</span></div>
-      <div class="tile"><b>${cardioDone}</b><span>cardio sessions this month</span></div>
-      <div class="tile"><b>${wAvg}</b><span>glasses a day, last 7 days</span></div>
+      ${on('cardio') ? `<div class="tile"><b>${cardioDone}</b><span>cardio sessions this month</span></div>` : ''}
+      ${on('water') ? `<div class="tile"><b>${wAvg}</b><span>glasses a day, last 7 days</span></div>` : ''}
     </div>
     <section class="card">
       <div class="card-head"><div><h2>Task completion</h2><span class="muted">Last 14 days</span></div></div>
       <div class="chart">${chart}</div>
     </section>
-    ${avgTimeCard(last(7))}
-    ${moodCard(last(14))}
-    ${sleepCard(last(14))}
-    ${cardioCard()}
-    ${cardioHistory()}`;
+    ${on('time') ? avgTimeCard(last(7)) : ''}
+    ${on('mood') ? moodCard(last(14)) : ''}
+    ${on('sleep') ? sleepCard(last(14)) : ''}
+    ${on('cardio') ? cardioCard() + cardioHistory() : ''}`;
   }
 
   function viewSettings() {
@@ -1147,14 +1167,19 @@ ${y}`);
     <div class="datebar"><div class="datebar-mid"><h1>Settings</h1></div></div>
     <section class="card">
       <label class="field"><span>Your name</span><input data-in="set" data-k="name" value="${esc(s.name)}" maxlength="40" autocomplete="off"></label>
-      <div class="two">
+      <div class="two"${on('water') ? '' : ' hidden'}>
         <label class="field"><span>Water goal (glasses)</span><input type="number" min="1" max="20" data-in="set" data-k="waterGoal" value="${s.waterGoal}"></label>
         <label class="field"><span>Glass size (ml)</span><input type="number" min="50" max="1000" step="50" data-in="set" data-k="glassMl" value="${s.glassMl}"></label>
       </div>
-      <label class="field"><span>Cardio holidays allowed per month</span><input type="number" min="0" max="31" inputmode="numeric" data-in="set" data-k="restAllowance" value="${s.restAllowance}"></label>
+      <label class="field"${on('cardio') ? '' : ' hidden'}><span>Cardio holidays allowed per month</span><input type="number" min="0" max="31" inputmode="numeric" data-in="set" data-k="restAllowance" value="${s.restAllowance}"></label>
+    </section>
+    <section class="card" id="track">
+      <div class="card-head"><div><h2>What you track</h2><span class="muted">Switch off anything you don't log. It leaves Today, Home and Stats; what you already logged is kept and comes back if you switch it on again.</span></div></div>
+      <ul class="sws">${Object.entries(TRACK).map(([k, [name, hint]]) => `<li><span><b>${name}</b><small>${hint}</small></span>
+        <button class="tog${on(k) ? ' on' : ''}" role="switch" aria-checked="${on(k)}" aria-label="${name}" data-act="track" data-v="${k}"><i></i></button></li>`).join('')}</ul>
     </section>
     ${routinesCard()}
-    ${basicsCard()}
+    ${on('time') ? basicsCard() : ''}
     ${appCard()}
     <section class="card">
       <div class="card-head"><div><h2>Appearance</h2><span class="muted">Saved on this device</span></div></div>
@@ -1164,7 +1189,7 @@ ${y}`);
       <div class="card-head"><div><h2>Follow button</h2><span class="muted">Shown on your channel and on every day. It opens this link in a new tab.</span></div></div>
       <label class="field"><span>Your profile link</span><input type="url" inputmode="url" data-in="set" data-k="followUrl" value="${esc(s.followUrl)}" placeholder="instagram.com/yourname" maxlength="300" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
     </section>
-    <section class="card">
+    <section class="card"${on('diet') ? '' : ' hidden'}>
       <div class="card-head"><div><h2>Diet plan</h2><span class="muted">Shown as a hint on each day's diet card</span></div></div>
       ${Object.entries(MEALS).map(([k, v]) => `<label class="field"><span>${v}</span><textarea rows="1" data-in="plan" data-k="${k}">${esc(db.plan[k])}</textarea></label>`).join('')}
     </section>
@@ -1448,7 +1473,7 @@ ${y}`);
     <div class="tiles">
       <div class="tile"><b>${w.total ? Math.round(w.done / w.total * 100) + '%' : '–'}</b><span>${w.done} of ${w.total} tasks done</span></div>
       <div class="tile"><b>${hrs(w.mins)}</b><span>worked</span></div>
-      <div class="tile"><b>${avg(w.sleep) ? fmtHM(avg(w.sleep)) : '–'}</b><span>average sleep</span></div>
+      ${on('sleep') ? `<div class="tile"><b>${avg(w.sleep) ? fmtHM(avg(w.sleep)) : '–'}</b><span>average sleep</span></div>` : ''}
       <div class="tile"><b>${w.reviews}<small>/${isNow ? w.pastDays : 7}</small></b><span>nights reviewed</span></div>
     </div>
     <section class="card"><div class="card-head"><div><h2>Day by day</h2><span class="muted">Share of tasks done each day</span></div></div><div class="chart">${cols}</div></section>
@@ -1458,10 +1483,10 @@ ${y}`);
     </div>
     <section class="card">
       <div class="card-head"><div><h2>Body</h2></div></div>
-      <div class="facts">
-        <span><b>${w.cardio.done}</b> cardio done</span><span><b>${w.cardio.trainer}</b> trainer missed</span><span><b>${w.cardio.rest}</b> holidays</span><span><b>${w.cardio.skipped}</b> skipped</span>
-        <span><b>${avg(w.water) || '–'}</b> glasses of water a day</span>
-      </div>
+      ${on('cardio') || on('water') ? `<div class="facts">
+        ${on('cardio') ? `<span><b>${w.cardio.done}</b> cardio done</span><span><b>${w.cardio.trainer}</b> trainer missed</span><span><b>${w.cardio.rest}</b> holidays</span><span><b>${w.cardio.skipped}</b> skipped</span>` : ''}
+        ${on('water') ? `<span><b>${avg(w.water) || '–'}</b> glasses of water a day</span>` : ''}
+      </div>` : ''}
     </section>
     <section class="card">
       <div class="card-head"><div><h2>Placements</h2></div><a class="link" href="#jobs">Companies</a></div>
@@ -1788,6 +1813,12 @@ ${y}`);
     calSel({ d }) { state.sel = d; render(); },
     delEvent({ id }) { db.events = db.events.filter(e => e.id !== id); commit(); },
 
+    track({ v }) {
+      if (!Object.hasOwn(TRACK, v)) return;
+      const off = db.settings.off; db.settings.off = (off.includes(v) ? off.filter(k => k !== v) : [...off, v]).sort();
+      if (state.chip === 'cardio' && !on('cardio')) state.chip = 'all';
+      state.focus = `.tog[data-v="${v}"]`; commit();
+    },
     spMove({ n }) { state.smonth = moveMonth(state.smonth, +n); state.sedit = null; state.sall = false; render(); },
     spEdit({ id }) { state.sedit = id; state.focus = 'form[data-form="editSpend"] input[name=item]'; render(); },
     spCancel() { state.sedit = null; render(); },
@@ -1865,6 +1896,15 @@ ${y}`);
       state.smonth = v.date.slice(0, 7); state.sdate = v.date === today() ? '' : v.date;
       state.focus = 'form[data-form="addSpend"] input[name=item]';
       commit(); toast(`Added ${v.item} · ${rs(v.amt)}`);
+    },
+    quickSpend(f, { d }) {
+      const item = f.item.value.trim().slice(0, 60), amt = Math.round(+f.amt.value * 100) / 100;
+      if (!item) return;
+      if (!(amt > 0 && amt <= 1e7)) return toast('Enter an amount above 0');
+      const k = item.toLowerCase(), hit = [...db.spend].sort((a, b) => b.date.localeCompare(a.date)).find(x => x.item.toLowerCase() === k);
+      const e = cleanSpend([{ id: uid(), item, amt, date: okDate(d) ? d : today(), cat: hit?.cat || 'other', sub: hit?.sub }])[0];
+      db.spend.push(e); state.focus = `form[data-form="quickSpend"] input[name=item]`;
+      commit(); toast(`Added ${e.item} · ${rs(e.amt)} under ${catLabel(e.cat)}`);
     },
     editSpend(f, { id }) {
       const e = db.spend.find(k => k.id === id), v = readSpend(f); if (!e || !v) return;

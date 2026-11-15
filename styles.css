@@ -1137,3 +1137,46 @@ main.v-money { max-width: 760px; }
 .plegend b { font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .plegend em { font-style: normal; color: var(--muted); font-size: 13px; text-align: right; font-variant-numeric: tabular-nums; }
 .plegend .ptotal { border-top: 1.5px solid var(--ink); font-weight: 600; } .plegend .ptotal i { background: none; } .plegend .ptotal b { font-size: 15.5px; }
+
+/* ---------- budget ---------- */
+.budget .card-head { align-items: flex-start; }
+.bset { display: inline-flex; align-items: center; gap: 4px; flex: none; color: var(--muted); font-weight: 600; }
+.bset input { width: 104px; text-align: right; font-variant-numeric: tabular-nums; }
+.bbar { position: relative; height: 12px; border-radius: 6px; background: var(--raised); overflow: visible; }
+.bbar i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 6px; background: var(--hi); transition: width .3s ease; }
+.bmark { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--muted); opacity: .5; border-radius: 1px; }
+.b-near .bbar i { background: var(--mid); } .b-over .bbar i { background: var(--lo); }
+.bmsg { margin: 0; font-size: 14.5px; }
+.b-near .bmsg { color: var(--mid); font-weight: 500; } .b-over .bmsg { color: var(--lo); font-weight: 600; }
+.b-near { border-color: color-mix(in srgb, var(--mid) 55%, var(--line)); } .b-over { border-color: var(--lo); }
+.bl-near { color: var(--mid); font-weight: 600; } .bl-over { color: var(--lo); font-weight: 600; }
+
+/* ---------- times on basics ---------- */
+.tl-pick { background: none; border: 0; padding: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; display: grid; min-width: 0; white-space: normal; }
+.tl-pick:hover { color: var(--ink); } .tl-pick:hover .tl-when { text-decoration: underline; }
+.tl-name .tl-when { display: block; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.tl-when.add { color: var(--accent); font-weight: 500; }
+.tlegend li.tl-edit { display: block; padding: 10px 12px; margin: 4px -12px; border-radius: 10px; background: var(--raised); }
+.tform { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: end; }
+.tform .tl-name { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; font-weight: 600; }
+.tform label:not(.checkline) { display: grid; gap: 4px; } .tform label > span { font-size: 12.5px; color: var(--muted); font-weight: 500; }
+.tform input[type=time] { background: var(--surface); }
+.tform .checkline { grid-column: 1 / -1; font-size: 14px; }
+.tf-btns { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.strip { display: grid; gap: 4px; margin-top: 4px; }
+.strip-bar { position: relative; height: 22px; border-radius: 6px; background: var(--raised); overflow: hidden; }
+.strip-bar i { position: absolute; top: 0; bottom: 0; background: var(--k); border-right: 1px solid var(--surface); }
+.strip-now { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--ink); }
+.strip-ticks { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.trep { grid-column: 1 / -1; border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 14px; }
+.trep legend { font-size: 12.5px; color: var(--muted); font-weight: 500; padding: 0; margin-bottom: 4px; width: 100%; }
+.trep label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.trep input { width: auto; accent-color: var(--ink); }
+.tlegend li.tl-one .x { width: 30px; height: 30px; font-size: 18px; }
+.blockadd { display: grid; grid-template-columns: minmax(0, 1fr) 120px 120px auto; gap: 8px; align-items: end; padding-top: 12px; border-top: 1px solid var(--line); }
+.blockadd .ba-h { grid-column: 1 / -1; font-size: 13px; font-weight: 600; color: var(--muted); }
+.blockadd label { display: grid; gap: 4px; } .blockadd label > span { font-size: 12px; color: var(--muted); }
+.blockadd .btn { height: 42px; }
+@media (max-width: 560px) { .blockadd { grid-template-columns: 1fr 1fr; } .blockadd input[name=name] { grid-column: 1 / -1; } .blockadd .btn { grid-column: 1 / -1; } }
+.tform .trep label { display: inline-flex; align-items: center; gap: 6px; }
+.tform .trep input { width: 16px; height: 16px; padding: 0; margin: 0; flex: none; }

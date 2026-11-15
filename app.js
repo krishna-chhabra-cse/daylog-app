@@ -72,11 +72,11 @@
     tasks: [], applied: [], water: 0, sleep: { bed: '', wake: '' },
     cardio: { status: '', mins: 60, makeup: false },
     meals: { b: '', l: '', s: '', d: '' }, dietOk: '',
-    note: '', mood: 0, life: {},
+    note: '', mood: 0, life: {}, at: {}, blocks: [],
     review: { done: false, well: '', fix: '', rating: 0 },
   });
   const blankDb = () => ({
-    settings: { name: '', waterGoal: 8, glassMl: 250, followUrl: '', restAllowance: 4, off: [] },
+    settings: { name: '', waterGoal: 8, glassMl: 250, followUrl: '', restAllowance: 4, off: [], budget: 6000 },
     priv: {}, basics: DEFAULT_BASICS.map(b => ({ ...b })),
     plan: { b: '', l: '', s: '', d: '' },
     days: {}, events: [], routines: [], apps: [], topics: DEFAULT_TOPICS.map(t => ({ ...t })), weeks: {}, spend: [],
@@ -114,7 +114,7 @@
   };
   const cleanSettings = v => {
     const b = blankDb().settings; v = obj(v);
-    return { name: str(v.name).slice(0, 40), waterGoal: num(v.waterGoal, 1, 20, b.waterGoal), glassMl: num(v.glassMl, 50, 1000, b.glassMl), followUrl: cleanUrl(v.followUrl), restAllowance: num(v.restAllowance, 0, 31, b.restAllowance),
+    return { name: str(v.name).slice(0, 40), waterGoal: num(v.waterGoal, 1, 20, b.waterGoal), glassMl: num(v.glassMl, 50, 1000, b.glassMl), followUrl: cleanUrl(v.followUrl), restAllowance: num(v.restAllowance, 0, 31, b.restAllowance), budget: num(v.budget, 0, 1e7, b.budget),
       off: [...new Set((Array.isArray(v.off) ? v.off : []).filter(k => pick(k, TRACK)))].sort() };
   };
   const cleanPlan = v => { v = obj(v); return { b: str(v.b), l: str(v.l), s: str(v.s), d: str(v.d) }; };
@@ -145,7 +145,13 @@
   // Private notes live apart from the day so they sync as their own rows, which family viewers can never read.
   const cleanPriv = v => { const out = {}; for (const [k, t] of Object.entries(obj(v))) if (okDate(k) && typeof t === 'string' && t.trim()) out[k] = t.slice(0, 20000); return out; };
   const cleanBasics = v => !Array.isArray(v) ? DEFAULT_BASICS.map(b => ({ ...b }))
-    : v.map((b, i) => (b && typeof b.name === 'string' && b.name.trim() ? { id: safeId(b.id, 'b' + i), name: b.name.slice(0, 40), mins: num(b.mins, 0, DAY_MIN, 60) } : null)).filter(Boolean).slice(0, MAX_BASICS);
+    : v.map((b, i) => (b && typeof b.name === 'string' && b.name.trim() ? { id: safeId(b.id, 'b' + i), name: b.name.slice(0, 40), mins: num(b.mins, 0, DAY_MIN, 60),
+      ...(okClock(b.from) && okClock(b.to) && b.from !== b.to ? { from: b.from, to: b.to } : {}), ...cleanWeek(b.week) } : null)).filter(Boolean).slice(0, MAX_BASICS);
+  // A basic's usual time on each weekday (0 = Sunday), for timetables that change through the week.
+  function cleanWeek(v) {
+    const out = {}; for (const [k, t] of Object.entries(obj(v))) { const t2 = obj(t); if (/^[0-6]$/.test(k) && okClock(t2.from) && okClock(t2.to) && t2.from !== t2.to) out[k] = { from: t2.from, to: t2.to }; }
+    return Object.keys(out).length ? { week: out } : {};
+  }
   // Expenses: one flat list here; synced as one private row per month, which family viewers can never read.
   const cleanSpend = v => (Array.isArray(v) ? v : []).map((e, i) => {
     if (!e || typeof e !== 'object' || !okDate(e.date) || typeof e.item !== 'string' || !e.item.trim()) return null;
@@ -221,6 +227,11 @@
       meals: { b: str(m.b), l: str(m.l), s: str(m.s), d: str(m.d) }, dietOk: pick(x.dietOk, DIET),
       note: str(x.note), mood: num(x.mood, 0, 5, 0), review,
       life: Object.fromEntries(Object.entries(obj(x.life)).map(([k, v]) => [safeId(k, ''), num(v, 0, DAY_MIN, 0)]).filter(([k]) => k)),
+      // from–to times for a basic on this day, e.g. classes 09:00 to 12:00
+      // things that happen on this day only, e.g. Gym 18:00 to 19:00
+      blocks: (Array.isArray(x.blocks) ? x.blocks : []).map((k, i) => (k && typeof k.name === 'string' && k.name.trim() && okClock(k.from) && okClock(k.to) && k.from !== k.to
+        ? { id: safeId(k.id, 'x' + i), name: k.name.trim().slice(0, 40), from: k.from, to: k.to } : null)).filter(Boolean).slice(0, 12),
+      at: Object.fromEntries(Object.entries(obj(x.at)).map(([k, v]) => [safeId(k, ''), obj(v)]).filter(([k, v]) => k && okClock(v.from) && okClock(v.to) && v.from !== v.to).map(([k, v]) => [k, { from: v.from, to: v.to }])),
       sleep: (sl => ({ bed: okClock(sl.bed) ? sl.bed : '', wake: okClock(sl.wake) ? sl.wake : '' }))(obj(x.sleep)),
     };
   };
@@ -235,7 +246,7 @@ ${y}`);
     const a = fill(mine), b = fill(theirs), theirTask = new Map(b.tasks.map(t => [t.id, t])), ids = new Set(a.tasks.map(t => t.id));
     return {
       ...a, title: a.title || b.title, desc: both(a.desc, b.desc), note: both(a.note, b.note),
-      life: { ...b.life, ...a.life },
+      life: { ...b.life, ...a.life }, at: { ...b.at, ...a.at }, blocks: [...a.blocks, ...b.blocks.filter(k => !a.blocks.some(j => j.id === k.id))].slice(0, 12),
       tasks: [...a.tasks.map(t => (theirTask.has(t.id) ? mergeTask(t, theirTask.get(t.id)) : t)), ...b.tasks.filter(t => !ids.has(t.id))],
       applied: [...new Set([...a.applied, ...b.applied])],
       water: Math.max(a.water, b.water), cardio: a.cardio.status ? a.cardio : b.cardio,
@@ -269,7 +280,7 @@ ${y}`);
 
   // ---------- state + routing ----------
   const VIEWS_LIST = ['home', 'day', 'today', 'review', 'calendar', 'jobs', 'dsa', 'stats', 'week', 'settings', 'family', 'join', 'board', 'money'];
-  const state = { edit: null, jedit: null, sedit: null, smonth: today().slice(0, 7), sdate: '', sall: false, pday: '', pscope: 'day', jfilter: 'active', view: 'home', date: today(), month: today().slice(0, 7), cmonth: today().slice(0, 7), sel: today(), focus: null, q: '', chip: 'all' };
+  const state = { edit: null, jedit: null, sedit: null, tedit: null, smonth: today().slice(0, 7), sdate: '', sall: false, pday: '', pscope: 'day', jfilter: 'active', view: 'home', date: today(), month: today().slice(0, 7), cmonth: today().slice(0, 7), sel: today(), focus: null, q: '', chip: 'all' };
   function parseHash() {
     const [v, d] = location.hash.slice(1).split('/');
     if (!VIEWS_LIST.includes(v)) return false;
@@ -520,7 +531,28 @@ ${y}`);
   }
   // ---------- where the 24 hours go ----------
   const fmtT = m => (m < 60 ? m + 'm' : fmtHM(m));
-  const lifeOf = (x, b) => x.life[b.id] ?? b.mins;
+  const span = (from, to) => { let n = toMin(to) - toMin(from); if (n <= 0) n += DAY_MIN; return n; };
+  // Where a basic's time comes from, most specific first: this day, this weekday, every day.
+  const usualAt = (b, d) => b.week?.[parse(d).getDay()] || (b.from ? { from: b.from, to: b.to } : null);
+  const atOf = (x, b, d) => x.at[b.id] || (x.life[b.id] == null ? usualAt(b, d) : null);
+  const lifeOf = (x, b, d) => { if (x.life[b.id] != null) return x.life[b.id]; const t = atOf(x, b, d); return t ? span(t.from, t.to) : b.mins; };
+  const timeSrc = (x, b, d) => (x.at[b.id] ? 'day' : x.life[b.id] != null ? '' : b.week?.[parse(d).getDay()] ? 'week' : b.from ? 'all' : '');
+  const toClock = m => `${pad(Math.floor(((m % DAY_MIN) + DAY_MIN) % DAY_MIN / 60))}:${pad(((m % 60) + 60) % 60)}`;
+  // A 24-hour strip, midnight to midnight, with sleep and every basic that has a time.
+  function dayStrip(d, x) {
+    const blocks = [], put = (from, to, cls, label) => { if (to > from) blocks.push({ from, to, cls, label }); };
+    if (on('sleep') && x.sleep.wake) put(0, toMin(x.sleep.wake), 'tp-sleep', `Sleep until ${fmtClock(x.sleep.wake)}`);
+    const nb = peek(add(d, 1)).sleep.bed; if (on('sleep') && nb && toMin(nb) >= 12 * 60) put(toMin(nb), DAY_MIN, 'tp-sleep', `Bed at ${fmtClock(nb)}`);
+    const timed = [...db.basics.map((b, i) => ({ name: b.name, t: atOf(x, b, d), cls: 'tp-b' + (i % 6 + 1) })),
+      ...x.blocks.map((k, j) => ({ name: k.name, t: k, cls: 'tp-b' + ((db.basics.length + j) % 6 + 1) }))];
+    for (const { name, t, cls } of timed) { if (!t) continue; const a = toMin(t.from), z = toMin(t.to), lbl = `${name} ${fmtClock(t.from)}–${fmtClock(t.to)}`;
+      if (z > a) put(a, z, cls, lbl); else { put(a, DAY_MIN, cls, lbl); put(0, z, cls, lbl); } }
+    if (!blocks.some(k => k.cls !== 'tp-sleep')) return '';
+    const now = d === today() ? (() => { const n = new Date(); return n.getHours() * 60 + n.getMinutes(); })() : null;
+    return `<div class="strip" role="img" aria-label="${esc(blocks.map(k => k.label).join(', '))}">
+      <div class="strip-bar">${blocks.map(k => `<i class="${k.cls}" style="left:${k.from / 14.4}%;width:${(k.to - k.from) / 14.4}%" title="${esc(k.label)}"></i>`).join('')}${now != null ? `<b class="strip-now" style="left:${now / 14.4}%" title="Now"></b>` : ''}</div>
+      <div class="strip-ticks"><span>12am</span><span>6am</span><span>12pm</span><span>6pm</span><span>12am</span></div></div>`;
+  }
   // Slices in a fixed order: sleep, task time by category, tasks still planned, then the daily basics.
   // Anything past 24 hours is trimmed, so the chart can never show more than a day.
   function timeParts(d, x) {
@@ -530,7 +562,8 @@ ${y}`);
     const live = counted(x);
     for (const c of Object.keys(CATS)) put('c-' + c, CATS[c], live.filter(t => t.cat === c).reduce((n, t) => n + worked(t), 0), 'tp-' + c);
     put('plan', 'Tasks still to do', d >= today() ? live.filter(t => !t.done && !t.moved).reduce((n, t) => n + Math.max(0, (t.mins || 0) - (t.spent || 0)), 0) : 0, 'tp-plan');
-    db.basics.forEach((b, i) => put('b-' + b.id, b.name, lifeOf(x, b), 'tp-b' + (i % 6 + 1), { basic: b.id }));
+    db.basics.forEach((b, i) => put('b-' + b.id, b.name, lifeOf(x, b, d), 'tp-b' + (i % 6 + 1), { basic: b.id }));
+    x.blocks.forEach((k, j) => put('x-' + k.id, k.name, span(k.from, k.to), 'tp-b' + ((db.basics.length + j) % 6 + 1), { block: k.id, from: k.from, to: k.to }));
     return { parts, free: left, over: Math.max(0, raw - DAY_MIN), raw };
   }
   function donut(parts, big, small) {
@@ -547,16 +580,43 @@ ${y}`);
   const pctOfDay = m => (m && m < 14.4 ? '<1' : Math.round(m / 14.4)) + '%';
   function timeCard(d, x, edit) {
     const { parts, free, over } = timeParts(d, x), used = DAY_MIN - free;
-    const row = p => `<li class="${p.cls}${p.m ? '' : ' zero'}"><i class="sw"></i><span class="tl-name">${esc(p.label)}</span>
+    const row = p => {
+      if (p.block) return `<li class="${p.cls} tl-one"><i class="sw"></i><span class="tl-name">${esc(p.label)}<span class="tl-when">${fmtClock(p.from)} – ${fmtClock(p.to)} · this day only</span></span>
+        ${edit ? `<span class="tl-step"><button class="x" data-act="blockDel" data-d="${d}" data-id="${p.block}" aria-label="Remove ${esc(p.label)}" title="Remove">×</button></span>` : ''}
+        <b>${fmtT(p.m)}</b><em>${pctOfDay(p.m)}</em></li>`;
+      const b = p.basic && db.basics.find(k => k.id === p.basic), t = b && atOf(x, b, d);
+      if (edit && b && state.tedit === d + ':' + b.id) {
+        const v = t || { from: '09:00', to: toClock(540 + (lifeOf(x, b, d) || 60)) }, src = timeSrc(x, b, d) || 'day', wd = nice(d, { weekday: 'long' });
+        return `<li class="${p.cls} tl-edit"><form class="tform" data-form="basicTime" data-d="${d}" data-id="${b.id}">
+          <span class="tl-name"><i class="sw"></i>${esc(b.name)}</span>
+          <label><span>From</span><input type="time" name="from" value="${v.from}" required></label>
+          <label><span>To</span><input type="time" name="to" value="${v.to}" required></label>
+          <fieldset class="trep"><legend>Use this time</legend>${[['day', `Only on ${nice(d, { weekday: 'short', day: 'numeric', month: 'short' })}`], ['week', `Every ${wd}`], ['all', 'Every day']].map(([k, l]) =>
+            `<label><input type="radio" name="rep" value="${k}" ${k === src ? 'checked' : ''}> ${l}</label>`).join('')}</fieldset>
+          <span class="tf-btns">${t ? `<button type="button" class="btn ghost" data-act="timeClear" data-d="${d}" data-id="${b.id}">Clear time</button>` : ''}<button type="button" class="btn ghost" data-act="timeCancel">Cancel</button><button class="btn">Save</button></span>
+        </form></li>`;
+      }
+      const srcTxt = { day: '', week: ` · every ${nice(d, { weekday: 'short' })}`, all: ' · every day' }[b ? timeSrc(x, b, d) : ''] || '';
+      const when = b ? (t ? `<span class="tl-when">${fmtClock(t.from)} – ${fmtClock(t.to)}${edit ? srcTxt : ''}</span>` : edit ? '<span class="tl-when add">Add time</span>' : '') : '';
+      const name = edit && b ? `<button class="tl-name tl-pick" data-act="timeEdit" data-d="${d}" data-id="${b.id}" title="Set from and to">${esc(p.label)}${when}</button>` : `<span class="tl-name">${esc(p.label)}${when}</span>`;
+      return `<li class="${p.cls}${p.m ? '' : ' zero'}"><i class="sw"></i>${name}
       ${edit && p.basic ? `<span class="tl-step"><button class="icon" data-act="lifeAdj" data-d="${d}" data-id="${p.basic}" data-n="-1" aria-label="15 minutes less ${esc(p.label)}">−</button><button class="icon" data-act="lifeAdj" data-d="${d}" data-id="${p.basic}" data-n="1" aria-label="15 minutes more ${esc(p.label)}">+</button></span>` : ''}
       <b>${p.m ? fmtT(p.m) : '–'}</b><em>${p.m ? pctOfDay(p.m) : ''}</em></li>`;
-    const shown = parts.filter(p => p.m > 0 || (edit && p.basic));
+    };
+    const shown = parts.filter(p => p.m > 0 || (edit && (p.basic || p.block)));
     return `<section class="card timecard">
       <div class="card-head"><div><h2>Where the 24 hours go</h2><span class="muted">${fmtT(used)} accounted for · ${free ? fmtT(free) + ' free' : 'no free time left'}</span></div></div>
       <div class="timewrap">${donut(parts, free ? fmtT(free) : '0h', 'free')}
         <ul class="tlegend">${shown.map(row).join('')}<li class="tp-free"><i class="sw"></i><span class="tl-name">Free time</span><b>${free ? fmtT(free) : '–'}</b><em>${free ? pctOfDay(free) : ''}</em></li></ul></div>
+      ${dayStrip(d, x)}
+      ${edit && x.blocks.length < 12 ? `<form class="blockadd" data-form="addBlock" data-d="${d}">
+        <span class="ba-h">Add something for this day only</span>
+        <input name="name" maxlength="40" required autocomplete="off" placeholder="e.g. Gym, Lab, Movie" aria-label="What">
+        <label><span>From</span><input type="time" name="from" required></label>
+        <label><span>To</span><input type="time" name="to" required></label>
+        <button class="btn">Add</button></form>` : ''}
       ${over ? `<p class="warnline">That adds up to ${fmtT(DAY_MIN + over)}. A day only has 24 hours, so the chart trims the last ${fmtT(over)}.</p>` : ''}
-      ${edit ? `<p class="muted small">Sleep comes from your sleep log. Task time comes from each task's duration and the focus timer. Use − and + to change a basic for this day only; set your usual hours in <a class="link" href="#settings">Settings</a>.</p>` : ''}
+      ${edit ? `<p class="muted small">Sleep comes from your sleep log. Task time comes from each task's duration and the focus timer. Tap a basic to set when it happens: only today, every same weekday, or every day. Use − and + to change it for this day only; set your usual hours in <a class="link" href="#settings">Settings</a>.</p>` : ''}
     </section>`;
   }
   function avgTimeCard(days) {
@@ -687,6 +747,7 @@ ${y}`);
       now ? `<a class="nb soon" href="#calendar"><b>${now}</b> due today</a>` : '',
       soon ? `<a class="nb" href="#calendar"><b>${soon}</b> due tomorrow</a>` : '',
       ...steps.map(a => `<a class="nb ${a.nextDate < t ? 'late' : a.nextDate === t ? 'soon' : ''}" href="#jobs"><span class="dot e-job"></span>${esc(stepName(a))} · ${a.nextDate < t ? 'missed?' : a.nextDate === t ? 'today' : 'tomorrow'}</a>`),
+      (() => { const bg = budgetOf(t.slice(0, 7)), l = budgetLvl(bg.p); return bg.b && l !== 'ok' ? `<a class="nb ${l === 'over' ? 'late' : 'soon'}" href="#money">${l === 'over' ? `Over budget by <b>${rs(-bg.left)}</b>` : `<b>${Math.round(bg.p * 100)}%</b> of budget used`}</a>` : ''; })(),
       new Date().getDay() === 0 && !db.weeks[mondayOf(t)]?.change ? '<a class="nb soon" href="#week">Weekly review is due</a>' : '',
     ].filter(Boolean);
     return bits.length ? `<div class="nudge" role="note" aria-label="Needs attention">${bits.join('')}</div>` : '';
@@ -811,7 +872,7 @@ ${y}`);
         <button class="btn">Add</button>
       </form>
       <datalist id="qs-items">${knownItems().map(n => `<option value="${esc(n)}"></option>`).join('')}</datalist>
-      <p class="muted small">${rs(sumAmt(db.spend.filter(e => e.date === d)))} spent ${d === today() ? 'today' : 'on ' + nice(d)} · <a class="link" href="#money">All expenses</a></p>
+      <p class="muted small">${rs(sumAmt(db.spend.filter(e => e.date === d)))} spent ${d === today() ? 'today' : 'on ' + nice(d)}${(() => { const bg = budgetOf(d.slice(0, 7)); return bg.b ? ` · <span class="bl-${budgetLvl(bg.p)}">${bg.left >= 0 ? `${rs(bg.left)} of ${rs(bg.b)} left this month` : `${rs(-bg.left)} over budget`}</span>` : ''; })()} · <a class="link" href="#money">All expenses</a></p>
     </section>` : '');
 
   const cardioQuick = d => {
@@ -1346,6 +1407,30 @@ ${y}`);
   const sumAmt = list => Math.round(list.reduce((n, e) => n + e.amt, 0) * 100) / 100;
   const moveMonth = (m, n) => { const [y, k] = m.split('-').map(Number); return iso(new Date(y, k - 1 + n, 1)).slice(0, 7); };
   const monthName = (m, opt) => parse(m + '-01').toLocaleDateString('en-IN', opt || { month: 'long' });
+  // Monthly budget: 0 means no budget. Warns at 80% and when it is gone.
+  const budgetOf = m => { const b = db.settings.budget, used = sumAmt(spendIn(m)); return { b, used, left: Math.round((b - used) * 100) / 100, p: b ? used / b : 0 }; };
+  const budgetLvl = p => (p >= 1 ? 'over' : p >= 0.8 ? 'near' : 'ok');
+  function budgetNote(m, before) {
+    const { b, used, left, p } = budgetOf(m); if (!b) return '';
+    if (before < b && used >= b) return ` · Budget gone: ${rs(-left)} over ${rs(b)}`;
+    if (before < b * 0.8 && p >= 0.8) return ` · ${Math.round(p * 100)}% of budget used, ${rs(left)} left`;
+    return '';
+  }
+  function budgetCard(m) {
+    const { b, used, left, p } = budgetOf(m), cur = m === today().slice(0, 7), lvl = budgetLvl(p);
+    if (!b) return `<section class="card budget"><div class="card-head"><div><h2>Monthly budget</h2><span class="muted">No budget set. Add one to get a warning before you overspend.</span></div>
+      <label class="bset"><span>₹</span><input type="number" min="0" max="10000000" step="100" inputmode="numeric" data-in="set" data-k="budget" value="" placeholder="6000" aria-label="Monthly budget in rupees"></label></div></section>`;
+    const [y, mo] = m.split('-').map(Number), daysLeft = cur ? new Date(y, mo, 0).getDate() - parse(today()).getDate() + 1 : 0;
+    const msg = lvl === 'over' ? `Over budget by ${rs(-left)}.${cur ? ' Try to spend only on what you need till the month ends.' : ''}`
+      : lvl === 'near' ? `${Math.round(p * 100)}% used. Only ${rs(left)} left${cur ? ` for ${daysLeft} day${daysLeft === 1 ? '' : 's'}` : ''}.`
+      : cur ? `${rs(left)} left · about ${rs(Math.floor(left / daysLeft))} a day for the ${daysLeft} day${daysLeft === 1 ? '' : 's'} left` : `${rs(left)} under budget`;
+    return `<section class="card budget b-${lvl}">
+      <div class="card-head"><div><h2>Monthly budget</h2><span class="muted">${rs(used)} of ${rs(b)} spent in ${monthName(m)}</span></div>
+        <label class="bset"><span>₹</span><input type="number" min="0" max="10000000" step="100" inputmode="numeric" data-in="set" data-k="budget" value="${b}" aria-label="Monthly budget in rupees"></label></div>
+      <div class="bbar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.min(100, Math.round(p * 100))}" aria-label="Budget used"><i style="width:${Math.min(100, p * 100)}%"></i><span class="bmark" style="left:80%" title="80%"></span></div>
+      <p class="bmsg">${lvl !== 'ok' ? '<b>⚠</b> ' : ''}${msg}</p>
+    </section>`;
+  }
   const catLabel = c => (Object.hasOwn(SPEND, c) ? SPEND[c] : c);
   const OWN_COLS = Object.values(SPEND_COL).filter(v => v !== '--muted');
   const spendCol = c => `style="--sc:var(${Object.hasOwn(SPEND_COL, c) ? SPEND_COL[c] : OWN_COLS[[...c].reduce((n, ch) => (n * 31 + ch.charCodeAt(0)) % 997, 7) % OWN_COLS.length]})"`;
@@ -1454,6 +1539,7 @@ ${y}`);
       <div class="tile"><b>${rs(Math.round(total / span))}</b><span>a day on average</span></div>
       <div class="tile"><b>${rs(prev)}</b><span>spent in ${monthName(last)}</span></div>
     </div>
+    ${budgetCard(m)}
     ${pieCard(m, list)}
     ${list.length ? `<section class="card">
       <div class="card-head"><div><h2>Was it worth it?</h2><span class="muted">${rated.length ? `${rated.length} of ${plural(list.length)} rated` : 'Rate an expense in the list below to see which money was well spent.'}</span></div></div>
@@ -1858,11 +1944,25 @@ ${y}`);
     },
     dlBack({ d, id }) { const t = findTask(d, id); if (t?.done) { t.done = false; commit(); toast(`Back on the board: ${t.text}`); } },
     goHealth() { state.ttab = 'health'; go('today'); },
+    timeEdit({ d, id }) { state.tedit = d + ':' + id; state.focus = `form[data-form="basicTime"] input[name=from]`; render(); },
+    timeCancel() { state.tedit = null; render(); },
+    // Clears the time where it was set: this day, this weekday, or every day.
+    timeClear({ d, id }) {
+      const x = day(d), b = db.basics.find(k => k.id === id); if (!b) return;
+      const src = timeSrc(x, b, d), wd = parse(d).getDay();
+      if (src === 'day') { delete x.at[id]; delete x.life[id]; }
+      else if (src === 'week') { delete b.week[wd]; if (!Object.keys(b.week).length) delete b.week; }
+      else if (src === 'all') { delete b.from; delete b.to; }
+      state.tedit = null; commit();
+    },
+    blockDel({ d, id }) { const x = day(d), k = x.blocks.find(j => j.id === id); x.blocks = x.blocks.filter(j => j.id !== id); commit(); if (k) toast(`Removed ${k.name}`); },
     lifeAdj({ d, id, n }) {
       const b = db.basics.find(k => k.id === id); if (!b) return;
-      const x = day(d), cur = lifeOf(x, b), others = timeParts(d, x).raw - cur, room = Math.max(0, DAY_MIN - others);
+      const x = day(d), cur = lifeOf(x, b, d), others = timeParts(d, x).raw - cur, room = Math.max(0, DAY_MIN - others);
       const next = Math.max(0, Math.min(room, Math.round((cur + +n * 15) / 15) * 15));
       if (+n > 0 && next <= cur) return toast('The day is already full: 24 hours are used up');
+      const t = atOf(x, b, d);
+      if (t) { x.at[id] = { from: t.from, to: toClock(toMin(t.from) + next) }; if (!next) delete x.at[id]; }
       if (next === b.mins) delete x.life[id]; else x.life[id] = next;
       commit();
     },
@@ -1919,6 +2019,7 @@ ${y}`);
   const plainToggle = A.toggle;
   A.toggle = a => { const was = allDone(a.d); plainToggle.call(A, a); if (!was && allDone(a.d)) celebrate(); };
 
+  let budgetTimer;
   const readSpend = f => {
     const item = f.item.value.trim().slice(0, 60), amt = Math.round(+f.amt.value * 100) / 100;
     if (!item) return null;
@@ -1959,10 +2060,11 @@ ${y}`);
     },
     addSpend(f) {
       const v = readSpend(f); if (!v) return;
+      const before = sumAmt(spendIn(v.date.slice(0, 7)));
       db.spend.push(cleanSpend([{ id: uid(), ...v }])[0]);
       state.smonth = v.date.slice(0, 7); state.sdate = v.date === today() ? '' : v.date;
       state.focus = 'form[data-form="addSpend"] input[name=item]';
-      commit(); toast(`Added ${v.item} · ${rs(v.amt)}`);
+      commit(); toast(`Added ${v.item} · ${rs(v.amt)}${budgetNote(v.date.slice(0, 7), before)}`);
     },
     quickSpend(f, { d }) {
       const item = f.item.value.trim().slice(0, 60), amt = Math.round(+f.amt.value * 100) / 100;
@@ -1970,8 +2072,9 @@ ${y}`);
       if (!(amt > 0 && amt <= 1e7)) return toast('Enter an amount above 0');
       const k = item.toLowerCase(), hit = [...db.spend].sort((a, b) => b.date.localeCompare(a.date)).find(x => x.item.toLowerCase() === k);
       const e = cleanSpend([{ id: uid(), item, amt, date: okDate(d) ? d : today(), cat: hit?.cat || 'other', sub: hit?.sub }])[0];
+      const before = sumAmt(spendIn(e.date.slice(0, 7)));
       db.spend.push(e); state.focus = `form[data-form="quickSpend"] input[name=item]`;
-      commit(); toast(`Added ${e.item} · ${rs(e.amt)} under ${catLabel(e.cat)}`);
+      commit(); toast(`Added ${e.item} · ${rs(e.amt)} under ${catLabel(e.cat)}${budgetNote(e.date.slice(0, 7), before)}`);
     },
     editSpend(f, { id }) {
       const e = db.spend.find(k => k.id === id), v = readSpend(f); if (!e || !v) return;
@@ -2025,6 +2128,28 @@ ${y}`);
       day(today()).tasks.push({ id: uid(), text: text.slice(0, 140), cat: pick(f.cat.value, CATS) || 'college', done: false, due });
       commit(); toast(`Pinned for ${nice(due)}`);
     },
+    basicTime(f, { d, id }) {
+      const b = db.basics.find(k => k.id === id), from = f.from.value, to = f.to.value;
+      if (!b || !okClock(from) || !okClock(to)) return toast('Pick both times');
+      if (from === to) return toast('From and To are the same time');
+      const x = day(d), m = span(from, to), others = timeParts(d, x).raw - lifeOf(x, b, d), rep = f.rep.value, wd = parse(d).getDay();
+      if (others + m > DAY_MIN) return toast('That does not fit: the day would be over 24 hours');
+      if (rep === 'all') { b.from = from; b.to = to; b.mins = m; delete x.at[id]; delete x.life[id]; }
+      else if (rep === 'week') { b.week = { ...(b.week || {}), [wd]: { from, to } }; delete x.at[id]; delete x.life[id]; }
+      else { x.at[id] = { from, to }; x.life[id] = m; }
+      const where = { all: ', every day', week: `, every ${nice(d, { weekday: 'long' })}` }[rep] || ', this day only';
+      state.tedit = null; commit(); toast(`${b.name}: ${fmtClock(from)} – ${fmtClock(to)} · ${fmtT(m)}${where}`);
+    },
+    addBlock(f, { d }) {
+      const name = f.name.value.trim().slice(0, 40), from = f.from.value, to = f.to.value;
+      if (!name) return;
+      if (!okClock(from) || !okClock(to)) return toast('Pick both times');
+      if (from === to) return toast('From and To are the same time');
+      const x = day(d); if (x.blocks.length >= 12) return toast('That is 12 already for this day');
+      if (timeParts(d, x).raw + span(from, to) > DAY_MIN) return toast('That does not fit: the day would be over 24 hours');
+      x.blocks.push({ id: uid(), name, from, to }); state.focus = 'form[data-form="addBlock"] input[name=name]';
+      commit(); toast(`${name}: ${fmtClock(from)} – ${fmtClock(to)}, this day only`);
+    },
     addBasic(f) {
       const name = f.name.value.trim(); if (!name || db.basics.length >= MAX_BASICS) return;
       db.basics.push({ id: 'b' + uid(), name: name.slice(0, 40), mins: num(f.mins.value, 0, DAY_MIN, 60) }); commit();
@@ -2048,12 +2173,13 @@ ${y}`);
     fix: (el, { d }) => { day(d).review.fix = el.value; },
     plan: (el, { k }) => { db.plan[k] = el.value; },
     basicName: (el, { k }) => { const b = db.basics.find(x => x.id === k); if (b && el.value.trim()) b.name = el.value.trim().slice(0, 40); },
-    basicMins: (el, { k }) => { const b = db.basics.find(x => x.id === k); if (b) { b.mins = num(el.value, 0, DAY_MIN, b.mins); setTimeout(render); } },
+    basicMins: (el, { k }) => { const b = db.basics.find(x => x.id === k); if (b) { b.mins = num(el.value, 0, DAY_MIN, b.mins); if (b.from) { if (b.mins) b.to = toClock(toMin(b.from) + b.mins); else { delete b.from; delete b.to; } } setTimeout(render); } },
     set: (el, { k }) => {
       if (k === 'name') { db.settings.name = el.value.trim(); document.getElementById('sync').textContent = (db.settings.name[0] || 'D').toUpperCase(); }
       else if (k === 'followUrl') db.settings.followUrl = cleanUrl(el.value);
       else if (k === 'restAllowance') db.settings.restAllowance = num(el.value === '' ? 4 : el.value, 0, 31, 4);
       else if (k === 'waterGoal') db.settings.waterGoal = Math.max(1, Math.min(20, Math.round(+el.value) || 8));
+      else if (k === 'budget') { db.settings.budget = num(el.value === '' ? 0 : el.value, 0, 1e7, 0); clearTimeout(budgetTimer); budgetTimer = setTimeout(render, 700); }
       else if (k === 'glassMl') db.settings.glassMl = Math.max(50, Math.min(1000, Math.round(+el.value) || 250));
     },
   };
@@ -2120,7 +2246,7 @@ ${y}`);
     }).catch(() => toast('Could not read that file'));
   });
   document.addEventListener('keydown', e => { if (e.key === 'Escape') closeMore(); });
-  document.addEventListener('keydown', e => { if (e.key === 'Escape' && (state.edit || state.jedit || state.sedit)) { state.edit = state.jedit = state.sedit = null; render(); } });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && (state.edit || state.jedit || state.sedit || state.tedit)) { state.edit = state.jedit = state.sedit = state.tedit = null; render(); } });
   document.addEventListener('toggle', e => { if (e.target.matches?.('details.addjob')) state.jopen = e.target.open; }, true);
   window.addEventListener('hashchange', () => { if (parseHash()) { state.edit = null; state.jedit = null; state.sedit = null; render(); app.classList.add('enter'); window.scrollTo(0, 0); } });
 

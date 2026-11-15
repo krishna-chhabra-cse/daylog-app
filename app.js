@@ -28,7 +28,7 @@
   const TRACK = { sleep: ['Sleep', 'Bed and wake-up times'], water: ['Water', 'Glasses a day'], cardio: ['Cardio', 'Sessions, trainer and holidays'], diet: ['Diet', 'Meals and whether you stayed on plan'],
     mood: ['Mood', 'How the day felt'], photos: ['Photos', 'Pictures in the diary'], time: ['Time chart', 'Where the 24 hours went'], spend: ['Quick expense box', 'Add an expense from Home and Today'] };
   const WORTH = { yes: 'Worth it', ok: 'Okay', no: 'Not worth it' };
-  const SPEND_COL = { food: '--mid', travel: '--water', shop: '--c-personal', bills: '--c-college', study: '--c-study', health: '--hi', fun: '--c-placement', other: '--muted' };
+  const SPEND_COL = { food: '--mid', travel: '--water', shop: '--c-personal', bills: '--lo', study: '--c-study', health: '--hi', fun: '--c-placement', other: '--muted' };
   const ICON = {
     home: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
     today: '<rect x="3" y="3" width="18" height="18" rx="5"/><path d="M12 8v8M8 12h8"/>',
@@ -269,7 +269,7 @@ ${y}`);
 
   // ---------- state + routing ----------
   const VIEWS_LIST = ['home', 'day', 'today', 'review', 'calendar', 'jobs', 'dsa', 'stats', 'week', 'settings', 'family', 'join', 'board', 'money'];
-  const state = { edit: null, jedit: null, sedit: null, smonth: today().slice(0, 7), sdate: '', sall: false, jfilter: 'active', view: 'home', date: today(), month: today().slice(0, 7), cmonth: today().slice(0, 7), sel: today(), focus: null, q: '', chip: 'all' };
+  const state = { edit: null, jedit: null, sedit: null, smonth: today().slice(0, 7), sdate: '', sall: false, pday: '', pscope: 'day', jfilter: 'active', view: 'home', date: today(), month: today().slice(0, 7), cmonth: today().slice(0, 7), sel: today(), focus: null, q: '', chip: 'all' };
   function parseHash() {
     const [v, d] = location.hash.slice(1).split('/');
     if (!VIEWS_LIST.includes(v)) return false;
@@ -621,15 +621,19 @@ ${y}`);
     const note = (i, k) => {
       const n = diff(i.date, t), u = n < 0 ? 'late' : n <= 3 ? 'soon' : n <= 7 ? 'week' : 'later';
       const body = `<i class="pin"></i><span class="dl-count">${left(n)}</span><span class="note-t"><span>${esc(i.title)}</span></span><span class="note-m">${esc(i.kind)} · ${nice(i.date)}</span>${i.task ? '<span class="stamp">Done</span>' : ''}`;
-      return `<li class="note dl ${i.cls} r${k % 4} u-${u}">${i.task && !ro
-        ? `<button class="note-b" data-act="pinToggle" data-d="${i.task.d}" data-id="${i.task.id}" aria-pressed="false" title="Tap when it is done">${body}</button>`
-        : `<a class="note-b" href="${ro ? '#family' : i.href || '#today/' + i.task.d}">${body}</a>`}</li>`;
+      return `<li class="note dl ${i.cls} r${k % 4} u-${u}"><a class="note-b" href="${ro ? '#family' : i.href || '#today/' + i.task.d}" title="Open">${body}</a>${i.task && !ro
+        ? `<button class="dl-done" data-act="dlDone" data-d="${i.task.d}" data-id="${i.task.id}" aria-label="Mark ${esc(i.title)} done" title="Mark done">${TICK_ICO}<span>Done</span></button>` : ''}</li>`;
     };
+    // Deadlines ticked off whose date is at most two weeks old, so a wrong tap can always be put back.
+    const gone = ro ? [] : Object.keys(db.days).flatMap(d => peek(d).tasks.filter(k => k.due && k.done && !k.moved && k.due >= add(t, -14)).map(k => ({ d, k })))
+      .sort((a, b) => b.k.due.localeCompare(a.k.due)).slice(0, 8);
     return `<section class="board deadlines" aria-label="Deadline board">
       <header class="board-h"><div><h2>Deadline board</h2>
         <span>${items.length ? `${items.length} ahead${week ? ` · ${week} within a week` : ' · nothing due this week'}` : 'Nothing due. Breathe.'}</span></div>
         ${ro ? '' : '<a class="link" href="#calendar">Calendar</a>'}</header>
       ${items.length ? `<ul class="notes">${items.map(note).join('')}</ul>` : `<p class="board-empty">${ro ? 'No deadlines ahead.' : 'No deadlines ahead. Pin one below, or give any task a due date.'}</p>`}
+      ${gone.length ? `<details class="dl-gone"><summary>Done lately <span class="cnt">${gone.length}</span></summary><ul>${gone.map(({ d, k }) => `<li><span><s>${esc(k.text)}</s><small>due ${nice(k.due)}</small></span>
+        <button class="mini ghost" data-act="dlBack" data-d="${d}" data-id="${k.id}">Put back</button></li>`).join('')}</ul></details>` : ''}
       ${ro ? '' : `<form class="pinform due" data-form="pinDue"><input name="text" placeholder="Pin a deadline: assignment, form, exam…" maxlength="140" required autocomplete="off" aria-label="Deadline">
         <input type="date" name="due" min="${t}" required aria-label="Due date"><select name="cat" aria-label="Category">${catOptions('college')}</select><button class="btn">Pin it</button></form>`}
       <div class="tray" aria-hidden="true"><i class="tp-b5"></i><i class="tp-b2"></i><span></span></div>
@@ -810,11 +814,18 @@ ${y}`);
       <p class="muted small">${rs(sumAmt(db.spend.filter(e => e.date === d)))} spent ${d === today() ? 'today' : 'on ' + nice(d)} · <a class="link" href="#money">All expenses</a></p>
     </section>` : '');
 
+  const cardioQuick = d => {
+    if (!on('cardio')) return '';
+    const c = peek(d).cardio;
+    return c.status ? `<p class="cq-done muted">Cardio today: <b>${CARDIO[c.status]}</b>${c.status === 'done' ? ` · ${c.mins} min` : ''} · <button class="link" data-act="goHealth">Change</button></p>`
+      : `<section class="card cq"><div class="card-head"><div><h2>Cardio today</h2><span class="muted">Tap one. More options in Today → Health.</span></div></div>${seg('cardio', d, CARDIO, '')}</section>`;
+  };
   function viewHome() {
     return `
     ${hero()}
     ${boardHtml(today())}
     ${quickSpend(today())}
+    ${cardioQuick(today())}
     ${nudge()}
     <div class="chips" role="tablist">${Object.entries(CHIPS).filter(([k]) => k !== 'cardio' || on('cardio')).map(([k, v]) => `<button class="${state.chip === k ? 'on' : ''}" data-act="chip" data-v="${k}" role="tab" aria-selected="${state.chip === k}">${v}</button>`).join('')}</div>
     <div class="grid-feed" id="grid">${gridHtml()}</div>`;
@@ -1369,6 +1380,42 @@ ${y}`);
     }
     return [...m.values()].sort((a, b) => b.sum - a.sum || a.name.localeCompare(b.name));
   }
+  // A pie of where the money went, for one day or the whole month, with the total in the middle.
+  function spendPie(list, label) {
+    const total = sumAmt(list);
+    const parts = [...new Set(list.map(e => e.cat))].map(c => ({ c, sum: sumAmt(list.filter(e => e.cat === c)), n: list.filter(e => e.cat === c).length })).sort((a, b) => b.sum - a.sum);
+    const pc = v => (!total ? '0%' : v / total < 0.005 ? '<1%' : Math.round(v / total * 100) + '%');
+    let cum = 0;
+    const segs = parts.map(p => {
+      const len = p.sum / total * 100, show = parts.length > 1 ? Math.max(0.4, len - 0.6) : 100, off = ((25 - cum) % 100 + 100) % 100; cum += len;
+      return `<circle class="pseg" ${spendCol(p.c)} cx="21" cy="21" r="15.915" stroke-dasharray="${show.toFixed(3)} ${(100 - show).toFixed(3)}" stroke-dashoffset="${off.toFixed(3)}"><title>${esc(catLabel(p.c))}: ${rs(p.sum)} (${pc(p.sum)})</title></circle>`;
+    }).join('');
+    const big = rs(total), fs = big.length > 9 ? 3.6 : big.length > 7 ? 4.4 : 5.4;
+    const aria = parts.length ? parts.map(p => `${catLabel(p.c)} ${rs(p.sum)}, ${pc(p.sum)}`).join('; ') : 'Nothing spent';
+    return `<div class="pie-wrap">
+      <svg class="donut pie" viewBox="0 0 42 42" role="img" aria-label="${esc(`${label}: ${big} in total. ${aria}`)}">
+        <circle class="seg-bg" cx="21" cy="21" r="15.915"/>${segs}
+        <text x="21" y="21.4" text-anchor="middle" class="d-big" style="font-size:${fs}px">${esc(big)}</text><text x="21" y="26" text-anchor="middle" class="d-small">${parts.length ? 'total' : 'nothing spent'}</text></svg>
+      ${parts.length ? `<ul class="plegend">${parts.map(p => `<li ${spendCol(p.c)}><i></i><span>${esc(catLabel(p.c))}<small>${p.n} item${p.n === 1 ? '' : 's'}</small></span><b>${rs(p.sum)}</b><em>${pc(p.sum)}</em></li>`).join('')}
+        <li class="ptotal"><i></i><span>Total</span><b>${big}</b><em>100%</em></li></ul>` : `<p class="empty">Nothing logged ${label.startsWith('on ') ? label : 'for ' + label}.</p>`}
+    </div>`;
+  }
+  function pieCard(m, list) {
+    const cur = today().slice(0, 7), first = m + '-01', [y, mo] = m.split('-').map(Number), lastDay = `${m}-${pad(new Date(y, mo, 0).getDate())}`;
+    const end = m === cur ? today() : lastDay;
+    // the day shown: the one you picked, else today in this month, else the latest day with an expense
+    let d = state.pday && state.pday.startsWith(m + '-') && state.pday <= end ? state.pday : m === cur ? today() : list.map(e => e.date).sort().pop() || end;
+    const month = state.pscope === 'month';
+    const dayLabel = d === today() ? 'Today' : d === add(today(), -1) ? 'Yesterday' : nice(d);
+    return `<section class="card pie-card">
+      <div class="card-head"><div><h2>Where it went</h2><span class="muted">${month ? `All of ${monthName(m)}` : `${dayLabel} · ${nice(d, { weekday: 'long', day: 'numeric', month: 'long' })}`}</span></div>
+        ${seg('pscope', '', { day: 'Day', month: 'Month' }, month ? 'month' : 'day')}</div>
+      ${month ? '' : `<div class="pie-nav"><button class="icon" data-act="pday" data-d="${d}" data-n="-1" aria-label="Previous day" ${d <= first ? 'disabled' : ''}>‹</button>
+        <input type="date" data-pday value="${d}" min="${first}" max="${end}" aria-label="Pick a day">
+        <button class="icon" data-act="pday" data-d="${d}" data-n="1" aria-label="Next day" ${d >= end ? 'disabled' : ''}>›</button></div>`}
+      ${spendPie(month ? list : list.filter(e => e.date === d), month ? monthName(m) : 'on ' + nice(d))}
+    </section>`;
+  }
   function viewMoney() {
     const m = state.smonth, cur = today().slice(0, 7), list = spendIn(m), total = sumAmt(list);
     const [y, mo] = m.split('-').map(Number), span = m === cur ? parse(today()).getDate() : new Date(y, mo, 0).getDate();
@@ -1407,6 +1454,7 @@ ${y}`);
       <div class="tile"><b>${rs(Math.round(total / span))}</b><span>a day on average</span></div>
       <div class="tile"><b>${rs(prev)}</b><span>spent in ${monthName(last)}</span></div>
     </div>
+    ${pieCard(m, list)}
     ${list.length ? `<section class="card">
       <div class="card-head"><div><h2>Was it worth it?</h2><span class="muted">${rated.length ? `${rated.length} of ${plural(list.length)} rated` : 'Rate an expense in the list below to see which money was well spent.'}</span></div></div>
       ${rated.length ? `<div class="sp-wbar" aria-hidden="true">${Object.keys(WORTH).map(k => (wsum(k) ? `<i class="w-${k}" style="flex:${wsum(k) / ratedSum}"></i>` : '')).join('')}</div>
@@ -1417,7 +1465,7 @@ ${y}`);
       </div>` : ''}
     </section>
     <section class="card">
-      <div class="card-head"><div><h2>Where it went</h2><span class="muted">${monthName(m)} by category</span></div></div>
+      <div class="card-head"><div><h2>By category</h2><span class="muted">${monthName(m)}, with sub-categories</span></div></div>
       <ul class="topics">${cats.map(c => `<li class="trow sp-row" ${spendCol(c.k)}>
         <div class="tname"><b>${esc(catLabel(c.k))}</b><span class="muted">${plural(c.n)} · ${pctOf(c.sum)}%</span></div>
         <span class="tbar"><i style="width:${c.sum / catMax * 100}%"></i></span><b class="thrs">${rs(c.sum)}</b></li>${c.subs.map(x => `<li class="trow sp-row sp-subrow" ${spendCol(c.k)}>
@@ -1630,11 +1678,17 @@ ${y}`);
   const grow = el => { el.style.height = 'auto'; el.style.height = el.scrollHeight + 2 + 'px'; };
   const commit = () => { save(); render(); };
 
+  // A toast can carry an Undo button. It then stays a little longer and can be tapped.
   let toastTimer;
-  function toast(msg) {
+  function toast(msg, undo) {
     const el = document.getElementById('toast');
-    el.textContent = msg; el.classList.add('show');
-    clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+    el.textContent = msg; el.classList.add('show'); el.classList.toggle('act', !!undo);
+    if (undo) {
+      const b = document.createElement('button'); b.textContent = 'Undo'; b.className = 'toast-undo';
+      b.onclick = () => { el.classList.remove('show', 'act'); undo(); };
+      el.append(b);
+    }
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show', 'act'), undo ? 6000 : 2600);
   }
 
   async function makeThumb(file) {
@@ -1789,10 +1843,21 @@ ${y}`);
     // A note on the board: the line is drawn through first, then the task is saved as done.
     pinToggle({ d, id }, el) {
       const note = el.closest('.note'); if (!note || note.classList.contains('busy')) return;
-      if (note.classList.contains('done') || matchMedia('(prefers-reduced-motion: reduce)').matches) return A.toggle({ d, id });
+      const undo = () => { const t = findTask(d, id); if (t?.done) A.toggle({ d, id }); };
+      const name = findTask(d, id)?.text || 'Task';
+      if (note.classList.contains('done')) return A.toggle({ d, id });
+      if (matchMedia('(prefers-reduced-motion: reduce)').matches) { A.toggle({ d, id }); return toast(`Done: ${name}`, undo); }
       note.classList.add('busy', 'done', 'just'); el.setAttribute('aria-pressed', 'true');
-      setTimeout(() => A.toggle({ d, id }), 620);
+      setTimeout(() => { A.toggle({ d, id }); toast(`Done: ${name}`, undo); }, 620);
     },
+    dlDone({ d, id }, el) {
+      const t = findTask(d, id); if (!t || t.done) return;
+      const note = el.closest('.note'), finish = () => { A.toggle({ d, id }); toast(`Done: ${t.text}`, () => A.dlBack({ d, id })); };
+      if (!note || matchMedia('(prefers-reduced-motion: reduce)').matches) return finish();
+      note.classList.add('busy', 'done', 'just'); setTimeout(finish, 620);
+    },
+    dlBack({ d, id }) { const t = findTask(d, id); if (t?.done) { t.done = false; commit(); toast(`Back on the board: ${t.text}`); } },
+    goHealth() { state.ttab = 'health'; go('today'); },
     lifeAdj({ d, id, n }) {
       const b = db.basics.find(k => k.id === id); if (!b) return;
       const x = day(d), cur = lifeOf(x, b), others = timeParts(d, x).raw - cur, room = Math.max(0, DAY_MIN - others);
@@ -1819,6 +1884,8 @@ ${y}`);
       if (state.chip === 'cardio' && !on('cardio')) state.chip = 'all';
       state.focus = `.tog[data-v="${v}"]`; commit();
     },
+    pscope({ v }) { state.pscope = v === 'month' ? 'month' : 'day'; render(); },
+    pday({ d, n }) { state.pday = add(d, +n); render(); },
     spMove({ n }) { state.smonth = moveMonth(state.smonth, +n); state.sedit = null; state.sall = false; render(); },
     spEdit({ id }) { state.sedit = id; state.focus = 'form[data-form="editSpend"] input[name=item]'; render(); },
     spCancel() { state.sedit = null; render(); },
@@ -2020,6 +2087,7 @@ ${y}`);
       return;
     }
     if (el.name === 'cat' && el.form?.matches('.spform')) { el.form.toggleAttribute('data-new', el.value === '__new'); if (el.value === '__new') el.form.newcat.focus(); return; }
+    if (el.matches('[data-pday]')) { if (okDate(el.value)) { state.pday = el.value; render(); } return; }
     if (el.matches('[data-jstatus]')) {
       const a = db.apps.find(k => k.id === el.dataset.id); if (!a || !(el.value in JOB)) return;
       a.status = el.value; a.updated = today(); if (a.status !== 'todo' && !a.applied) a.applied = today();

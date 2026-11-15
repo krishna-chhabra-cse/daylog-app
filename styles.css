@@ -1105,3 +1105,35 @@ main.v-money { max-width: 760px; }
 .card.qs { gap: 8px; padding: 12px; }
 .qsform { display: flex; gap: 8px; } .qsform input[name=item] { flex: 1; } .qsform input[name=amt] { flex: 0 0 92px; width: 92px; } .qsform .btn { height: auto; min-height: 42px; }
 .card.qs .muted.small { margin: 0 2px; }
+
+/* ---------- deadline done button, undo toast, cardio on Home ---------- */
+.note.dl { position: relative; }
+.dl-done { position: absolute; right: 6px; bottom: 6px; display: inline-flex; align-items: center; gap: 4px; height: 30px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font-size: 12.5px; font-weight: 600; cursor: pointer; z-index: 2; }
+.dl-done:hover { border-color: var(--hi); color: var(--hi); }
+.note.dl.done .dl-done { display: none; }
+.dl .note-b { padding-bottom: 44px; }
+.dl-gone { margin: 4px 2px 0; font-size: 14px; }
+.dl-gone summary { cursor: pointer; color: var(--muted); font-weight: 500; padding: 6px 0; }
+.dl-gone ul { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 4px; }
+.dl-gone li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; border-top: 1px solid var(--line); }
+.dl-gone li > span { display: grid; min-width: 0; } .dl-gone s { overflow-wrap: anywhere; color: var(--muted); } .dl-gone small { color: var(--muted); font-size: 12px; }
+#toast.act { pointer-events: auto; display: flex; align-items: center; gap: 14px; }
+.toast-undo { background: none; border: 0; color: var(--accent); font: inherit; font-weight: 700; cursor: pointer; padding: 4px 2px; }
+.card.cq { gap: 10px; }
+.cq-done { margin: 0 2px; font-size: 14px; } .cq-done .link { font-size: inherit; padding: 0; }
+
+/* ---------- expenses pie ---------- */
+.pie-card .card-head { flex-wrap: wrap; } .pie-card .seg { flex: none; }
+.pie-nav { display: flex; align-items: center; justify-content: center; gap: 10px; }
+.pie-nav input { width: auto; } .pie-nav .icon:disabled { opacity: .35; }
+.pie-wrap { display: grid; grid-template-columns: minmax(0, 220px) minmax(0, 1fr); gap: 24px; align-items: center; }
+@media (max-width: 560px) { .pie-wrap { grid-template-columns: 1fr; gap: 16px; } .pie { max-width: 220px; margin: 0 auto; } }
+.pie .pseg { stroke: var(--sc); fill: none; stroke-width: 5.6; }
+.plegend { list-style: none; margin: 0; padding: 0; display: grid; }
+.plegend li { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto 44px; align-items: center; gap: 10px; padding: 7px 0; border-top: 1px solid var(--line); font-size: 14.5px; }
+.plegend li:first-child { border-top: 0; }
+.plegend i { width: 12px; height: 12px; border-radius: 3px; background: var(--sc); }
+.plegend span { display: grid; min-width: 0; overflow-wrap: anywhere; } .plegend small { color: var(--muted); font-size: 12px; }
+.plegend b { font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.plegend em { font-style: normal; color: var(--muted); font-size: 13px; text-align: right; font-variant-numeric: tabular-nums; }
+.plegend .ptotal { border-top: 1.5px solid var(--ink); font-weight: 600; } .plegend .ptotal i { background: none; } .plegend .ptotal b { font-size: 15.5px; }

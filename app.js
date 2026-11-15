@@ -23,6 +23,9 @@
     ['bsearch', 'Binary search'], ['trees', 'Trees & BST'], ['graphs', 'Graphs'], ['dp', 'Dynamic programming'], ['greedy', 'Greedy'], ['heap', 'Heap'], ['hashing', 'Hashing'], ['bits', 'Bit manipulation'], ['math', 'Math']]
     .map(([id, name]) => ({ id, name }));
   const TOPIC_CATS = new Set(['placement', 'study']);
+  const SPEND = { food: 'Food', travel: 'Travel', shop: 'Shopping', bills: 'Bills & recharge', study: 'Study', health: 'Health', fun: 'Fun', other: 'Other' };
+  const WORTH = { yes: 'Worth it', ok: 'Okay', no: 'Not worth it' };
+  const SPEND_COL = { food: '--mid', travel: '--water', shop: '--c-personal', bills: '--c-college', study: '--c-study', health: '--hi', fun: '--c-placement', other: '--muted' };
   const ICON = {
     home: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
     today: '<rect x="3" y="3" width="18" height="18" rx="5"/><path d="M12 8v8M8 12h8"/>',
@@ -33,6 +36,7 @@
     stats: '<path d="M5 20V10M12 20V4M19 20v-7"/>',
     board: '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8.5 21l1.5-4M15.5 21 14 17M7.5 9h5M7.5 12.5h8.5"/>',
     dsa: '<path d="m8 8-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14"/>',
+    money: '<circle cx="12" cy="12" r="9"/><path d="M8.5 7.5h7M8.5 10.5h7M9 7.5c4 0 4 6 0 6h-.5l4.5 4"/>',
     more: '<circle cx="5.5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18.5" cy="12" r="1.6"/>',
     family: '<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17.5" cy="9.5" r="2.5"/><path d="M16 14.3c.5-.2 1-.3 1.5-.3 2.5 0 4.5 2 4.5 4.6V20"/>',
     settings: '<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>',
@@ -72,7 +76,7 @@
     settings: { name: '', waterGoal: 8, glassMl: 250, followUrl: '', restAllowance: 4 },
     priv: {}, basics: DEFAULT_BASICS.map(b => ({ ...b })),
     plan: { b: '', l: '', s: '', d: '' },
-    days: {}, events: [], routines: [], apps: [], topics: DEFAULT_TOPICS.map(t => ({ ...t })), weeks: {},
+    days: {}, events: [], routines: [], apps: [], topics: DEFAULT_TOPICS.map(t => ({ ...t })), weeks: {}, spend: [],
   });
 
   // Everything read from storage, a backup file or the server goes through these, so a damaged or
@@ -138,10 +142,21 @@
   const cleanPriv = v => { const out = {}; for (const [k, t] of Object.entries(obj(v))) if (okDate(k) && typeof t === 'string' && t.trim()) out[k] = t.slice(0, 20000); return out; };
   const cleanBasics = v => !Array.isArray(v) ? DEFAULT_BASICS.map(b => ({ ...b }))
     : v.map((b, i) => (b && typeof b.name === 'string' && b.name.trim() ? { id: safeId(b.id, 'b' + i), name: b.name.slice(0, 40), mins: num(b.mins, 0, DAY_MIN, 60) } : null)).filter(Boolean).slice(0, MAX_BASICS);
+  // Expenses: one flat list here; synced as one private row per month, which family viewers can never read.
+  const cleanSpend = v => (Array.isArray(v) ? v : []).map((e, i) => {
+    if (!e || typeof e !== 'object' || !okDate(e.date) || typeof e.item !== 'string' || !e.item.trim()) return null;
+    const amt = Math.round(Number(e.amt) * 100) / 100;
+    if (!Number.isFinite(amt) || amt <= 0 || amt > 1e7) return null;
+    // cat is one of the built-in keys or a name you typed yourself; sub (a finer label) and worth (was it money well spent) are optional
+    const out = { id: safeId(e.id, 's' + i), date: e.date, item: e.item.trim().slice(0, 60), amt, cat: str(e.cat).trim().slice(0, 30) || 'other' };
+    const sub = str(e.sub).trim().slice(0, 30); if (sub) out.sub = sub;
+    if (pick(e.worth, WORTH)) out.worth = e.worth;
+    return out;
+  }).filter(Boolean);
   const cleanDb = raw => {
     raw = obj(raw); const days = {};
     for (const [d, x] of Object.entries(obj(raw.days))) if (okDate(d) && x && typeof x === 'object') days[d] = x;
-    return { settings: cleanSettings(raw.settings), plan: cleanPlan(raw.plan), days, events: cleanEvents(raw.events), routines: cleanRoutines(raw.routines), apps: cleanApps(raw.apps), topics: cleanTopics(raw.topics), weeks: cleanWeeks(raw.weeks), priv: cleanPriv(raw.priv), basics: cleanBasics(raw.basics) };
+    return { settings: cleanSettings(raw.settings), plan: cleanPlan(raw.plan), days, events: cleanEvents(raw.events), routines: cleanRoutines(raw.routines), apps: cleanApps(raw.apps), topics: cleanTopics(raw.topics), weeks: cleanWeeks(raw.weeks), priv: cleanPriv(raw.priv), basics: cleanBasics(raw.basics), spend: cleanSpend(raw.spend) };
   };
 
   function load() {
@@ -248,8 +263,8 @@ ${y}`);
   const upcoming = () => db.events.filter(e => (e.end || e.date) >= today()).sort((a, b) => a.date.localeCompare(b.date));
 
   // ---------- state + routing ----------
-  const VIEWS_LIST = ['home', 'day', 'today', 'review', 'calendar', 'jobs', 'dsa', 'stats', 'week', 'settings', 'family', 'join', 'board'];
-  const state = { edit: null, jedit: null, jfilter: 'active', view: 'home', date: today(), month: today().slice(0, 7), cmonth: today().slice(0, 7), sel: today(), focus: null, q: '', chip: 'all' };
+  const VIEWS_LIST = ['home', 'day', 'today', 'review', 'calendar', 'jobs', 'dsa', 'stats', 'week', 'settings', 'family', 'join', 'board', 'money'];
+  const state = { edit: null, jedit: null, sedit: null, smonth: today().slice(0, 7), sdate: '', sall: false, jfilter: 'active', view: 'home', date: today(), month: today().slice(0, 7), cmonth: today().slice(0, 7), sel: today(), focus: null, q: '', chip: 'all' };
   function parseHash() {
     const [v, d] = location.hash.slice(1).split('/');
     if (!VIEWS_LIST.includes(v)) return false;
@@ -1289,6 +1304,115 @@ ${y}`);
     </section>`;
   }
 
+  // ---------- expenses ----------
+  const rs = n => '₹' + (Math.round(n * 100) / 100).toLocaleString('en-IN', { minimumFractionDigits: Math.round(n * 100) % 100 ? 2 : 0, maximumFractionDigits: 2 });
+  const spendIn = m => db.spend.filter(e => e.date.startsWith(m + '-'));
+  const sumAmt = list => Math.round(list.reduce((n, e) => n + e.amt, 0) * 100) / 100;
+  const moveMonth = (m, n) => { const [y, k] = m.split('-').map(Number); return iso(new Date(y, k - 1 + n, 1)).slice(0, 7); };
+  const monthName = (m, opt) => parse(m + '-01').toLocaleDateString('en-IN', opt || { month: 'long' });
+  const catLabel = c => (Object.hasOwn(SPEND, c) ? SPEND[c] : c);
+  const OWN_COLS = Object.values(SPEND_COL).filter(v => v !== '--muted');
+  const spendCol = c => `style="--sc:var(${Object.hasOwn(SPEND_COL, c) ? SPEND_COL[c] : OWN_COLS[[...c].reduce((n, ch) => (n * 31 + ch.charCodeAt(0)) % 997, 7) % OWN_COLS.length]})"`;
+  // Built-in categories plus every one you have typed yourself. A category of your own lasts as long as an expense uses it.
+  const ownCats = () => [...new Set(db.spend.map(e => e.cat).filter(c => !Object.hasOwn(SPEND, c)))].sort((x, y) => x.localeCompare(y));
+  const allCats = () => [...Object.keys(SPEND).filter(k => k !== 'other'), ...ownCats(), 'other'];
+  // What you typed, matched to a category that already exists so "food" and "Food" stay one.
+  const normCat = t => { t = t.trim().slice(0, 30); const k = t.toLowerCase(); return allCats().find(c => c.toLowerCase() === k || catLabel(c).toLowerCase() === k) || t; };
+  const worthBtn = e => `<button class="sp-w ${e.worth ? 'w-' + e.worth : ''}" data-act="spWorth" data-id="${e.id}" title="Was it worth the money? Tap to change" aria-label="${esc(e.item)}: ${e.worth ? WORTH[e.worth] : 'not rated'}. Tap to change">${e.worth ? WORTH[e.worth] : 'Rate'}</button>`;
+  function spendForm(e) {
+    const edit = !!e, cur = today().slice(0, 7);
+    e = e || { item: '', amt: '', cat: 'food', date: state.sdate.startsWith(state.smonth) ? state.sdate : state.smonth === cur ? today() : state.smonth + '-01' };
+    const subs = [...new Set(db.spend.map(x => x.sub).filter(Boolean))].slice(-200);
+    return `<form class="spform" data-form="${edit ? 'editSpend' : 'addSpend'}" data-id="${e.id || ''}">
+      <label class="field sp-item"><span>Item</span><input name="item" list="sp-items" value="${esc(e.item)}" maxlength="60" required autocomplete="off" placeholder="e.g. Paneer sandwich, Auto, Recharge"></label>
+      <label class="field sp-amt"><span>Amount (₹)</span><input type="number" name="amt" value="${e.amt}" min="0.01" max="10000000" step="0.01" inputmode="decimal" required placeholder="0"></label>
+      <label class="field sp-cat"><span>Category</span><select name="cat">${allCats().map(k => `<option value="${esc(k)}"${k === e.cat ? ' selected' : ''}>${esc(catLabel(k))}</option>`).join('')}<option value="__new">+ Write my own…</option></select></label>
+      <label class="field sp-sub"><span>Sub-category</span><input name="sub" list="sp-subs${edit ? '-e' : ''}" value="${esc(e.sub || '')}" maxlength="30" autocomplete="off" placeholder="Optional, e.g. Snacks"></label>
+      <label class="field sp-date"><span>Date</span><input type="date" name="date" value="${e.date}" required></label>
+      <label class="field sp-new"><span>New category name</span><input name="newcat" maxlength="30" autocomplete="off" placeholder="e.g. Hostel, Gifts, Gym"></label>
+      <label class="field sp-worth"><span>Was it worth it?</span><select name="worth"><option value="">Rate later</option>${Object.entries(WORTH).map(([k, v]) => `<option value="${k}"${k === e.worth ? ' selected' : ''}>${v}</option>`).join('')}</select></label>
+      <div class="sp-btns">${edit ? '<button type="button" class="btn ghost" data-act="spCancel">Cancel</button>' : ''}<button class="btn">${edit ? 'Save' : 'Add'}</button></div>
+      <datalist id="sp-subs${edit ? '-e' : ''}">${subs.map(n => `<option value="${esc(n)}"></option>`).join('')}</datalist>
+    </form>`;
+  }
+  // Expenses grouped by item name: how often, how much, and the latest rating.
+  function groupItems(list) {
+    const m = new Map();
+    for (const e of [...list].sort((a, b) => a.date.localeCompare(b.date))) {
+      const k = e.item.toLowerCase(), it = m.get(k) || { n: 0, sum: 0 };
+      m.set(k, { name: e.item, cat: e.cat, worth: e.worth || it.worth, n: it.n + 1, sum: it.sum + e.amt });
+    }
+    return [...m.values()].sort((a, b) => b.sum - a.sum || a.name.localeCompare(b.name));
+  }
+  function viewMoney() {
+    const m = state.smonth, cur = today().slice(0, 7), list = spendIn(m), total = sumAmt(list);
+    const [y, mo] = m.split('-').map(Number), span = m === cur ? parse(today()).getDate() : new Date(y, mo, 0).getDate();
+    const last = moveMonth(m, -1), prev = sumAmt(spendIn(last)), now = sumAmt(list.filter(e => e.date === today()));
+    const pctOf = v => (total ? Math.round(v / total * 100) : 0);
+    const plural = n => `${n} expense${n === 1 ? '' : 's'}`;
+
+    const cats = [...new Set(list.map(e => e.cat))].map(k => {
+      const l = list.filter(e => e.cat === k), subs = new Map();
+      for (const e of l) if (e.sub) { const sk = e.sub.toLowerCase(), x = subs.get(sk) || { name: e.sub, n: 0, sum: 0 }; x.n++; x.sum += e.amt; subs.set(sk, x); }
+      return { k, n: l.length, sum: sumAmt(l), subs: [...subs.values()].sort((a, b) => b.sum - a.sum) };
+    }).sort((a, b) => b.sum - a.sum);
+    const catMax = Math.max(1, ...cats.map(c => c.sum));
+    const items = groupItems(list), itemMax = Math.max(1, ...items.map(i => i.sum));
+    const shown = state.sall ? items : items.slice(0, 10);
+    const dates = [...new Set(list.map(e => e.date))].sort().reverse();
+    const known = [...new Map([...db.spend].sort((a, b) => a.date.localeCompare(b.date)).map(e => [e.item.toLowerCase(), e.item])).values()].slice(-300);
+
+    // was the money well spent
+    const rated = list.filter(e => e.worth), wsum = k => sumAmt(list.filter(e => (e.worth || '') === k)), ratedSum = sumAmt(rated);
+    const wlist = (k, empty) => { const g = groupItems(list.filter(e => e.worth === k)).slice(0, 6); return g.length
+      ? `<ul class="sp-wl">${g.map(i => `<li><span>${esc(i.name)}${i.n > 1 ? ` <span class="muted">× ${i.n}</span>` : ''}</span><b>${rs(i.sum)}</b></li>`).join('')}</ul>` : `<p class="empty">${empty}</p>`; };
+
+    const entry = e => (state.sedit === e.id ? `<li class="sp-e editing">${spendForm(e)}</li>` : `<li class="sp-e" ${spendCol(e.cat)}>
+        <span class="sp-name">${esc(e.item)}</span><span class="chip sp-chip">${esc(catLabel(e.cat))}${e.sub ? ` · ${esc(e.sub)}` : ''}</span>${worthBtn(e)}<b class="sp-val">${rs(e.amt)}</b>
+        <span class="t-act"><button class="x" data-act="spEdit" data-id="${e.id}" aria-label="Edit ${esc(e.item)}" title="Edit">${PEN_ICO}</button><button class="x" data-act="spDel" data-id="${e.id}" aria-label="Remove ${esc(e.item)}" title="Remove">×</button></span></li>`);
+    return `
+    ${datebar(monthName(m, { month: 'long', year: 'numeric' }), list.length ? `${plural(list.length)}${m === cur ? ` · ${rs(now)} today` : ''}` : 'Expenses', 'spMove')}
+    <section class="card">
+      <div class="card-head"><div><h2>Add an expense</h2><span class="muted">Use the same item name each time and it adds up below.</span></div></div>
+      ${state.sedit ? '' : spendForm()}
+      <datalist id="sp-items">${known.map(n => `<option value="${esc(n)}"></option>`).join('')}</datalist>
+    </section>
+    <div class="tiles three">
+      <div class="tile"><b>${rs(total)}</b><span>spent in ${monthName(m)}</span></div>
+      <div class="tile"><b>${rs(Math.round(total / span))}</b><span>a day on average</span></div>
+      <div class="tile"><b>${rs(prev)}</b><span>spent in ${monthName(last)}</span></div>
+    </div>
+    ${list.length ? `<section class="card">
+      <div class="card-head"><div><h2>Was it worth it?</h2><span class="muted">${rated.length ? `${rated.length} of ${plural(list.length)} rated` : 'Rate an expense in the list below to see which money was well spent.'}</span></div></div>
+      ${rated.length ? `<div class="sp-wbar" aria-hidden="true">${Object.keys(WORTH).map(k => (wsum(k) ? `<i class="w-${k}" style="flex:${wsum(k) / ratedSum}"></i>` : '')).join('')}</div>
+      <div class="sp-wtiles">${Object.entries(WORTH).map(([k, v]) => `<div class="w-${k}"><b>${rs(wsum(k))}</b><span>${v}</span></div>`).join('')}</div>
+      <div class="sp-wcols">
+        <div><h3>Money well spent</h3>${wlist('yes', 'Nothing rated worth it yet.')}</div>
+        <div><h3>Spend less on</h3>${wlist('no', 'Nothing rated not worth it. Good.')}</div>
+      </div>` : ''}
+    </section>
+    <section class="card">
+      <div class="card-head"><div><h2>Where it went</h2><span class="muted">${monthName(m)} by category</span></div></div>
+      <ul class="topics">${cats.map(c => `<li class="trow sp-row" ${spendCol(c.k)}>
+        <div class="tname"><b>${esc(catLabel(c.k))}</b><span class="muted">${plural(c.n)} · ${pctOf(c.sum)}%</span></div>
+        <span class="tbar"><i style="width:${c.sum / catMax * 100}%"></i></span><b class="thrs">${rs(c.sum)}</b></li>${c.subs.map(x => `<li class="trow sp-row sp-subrow" ${spendCol(c.k)}>
+        <div class="tname"><span>${esc(x.name)}</span><span class="muted">${plural(x.n)}</span></div>
+        <span class="tbar"><i style="width:${x.sum / catMax * 100}%"></i></span><span class="thrs">${rs(x.sum)}</span></li>`).join('')}`).join('')}</ul>
+    </section>
+    <section class="card">
+      <div class="card-head"><div><h2>Item by item</h2><span class="muted">What you bought in ${monthName(m)}, biggest first</span></div></div>
+      <ul class="topics">${shown.map(i => `<li class="trow sp-row" ${spendCol(i.cat)}>
+        <div class="tname"><b>${esc(i.name)}${i.worth ? ` <span class="sp-w w-${i.worth} flat">${WORTH[i.worth]}</span>` : ''}</b><span class="muted">${esc(catLabel(i.cat))} · ${i.n === 1 ? 'once' : `${i.n} times · ${rs(i.sum / i.n)} each`} · ${pctOf(i.sum)}%</span></div>
+        <span class="tbar"><i style="width:${i.sum / itemMax * 100}%"></i></span><b class="thrs">${rs(i.sum)}</b></li>`).join('')}</ul>
+      ${items.length > 10 ? `<button class="link" data-act="spAll">${state.sall ? 'Show the top 10' : `Show all ${items.length} items`}</button>` : ''}
+    </section>
+    <section class="card">
+      <div class="card-head"><div><h2>Day by day</h2><span class="muted">Every expense, newest first. Tap Rate to say if it was worth the money.</span></div></div>
+      ${dates.map(d => `<div class="sp-day"><h3>${nice(d)}${d === today() ? ' <span class="tag">Today</span>' : ''}</h3><b>${rs(sumAmt(list.filter(e => e.date === d)))}</b></div>
+      <ul class="sp-list">${list.filter(e => e.date === d).map(entry).join('')}</ul>`).join('')}
+    </section>` : `<p class="empty wide">Nothing logged for ${monthName(m)} yet.</p>`}`;
+  }
+
   // ---------- weekly review ----------
   function mondayOf(d) { return add(d, -((parse(d).getDay() + 6) % 7)); }
   function weekData(start) {
@@ -1406,8 +1530,8 @@ ${y}`);
   }
 
   // ---------- render ----------
-  const VIEWS = { home: viewHome, day: viewDay, today: viewToday, review: viewReview, calendar: viewCalendar, jobs: viewJobs, dsa: viewDsa, stats: viewStats, week: viewWeek, settings: viewSettings, family: viewFamily, join: viewJoin, board: viewBoard };
-  const NAV = [['home', 'Home'], ['today', 'Today'], ['board', 'Board'], ['review', 'Review'], ['calendar', 'Calendar'], ['jobs', 'Placements'], ['stats', 'Stats'], ['settings', 'Settings']];
+  const VIEWS = { home: viewHome, day: viewDay, today: viewToday, review: viewReview, calendar: viewCalendar, jobs: viewJobs, dsa: viewDsa, stats: viewStats, week: viewWeek, settings: viewSettings, family: viewFamily, join: viewJoin, board: viewBoard, money: viewMoney };
+  const NAV = [['home', 'Home'], ['today', 'Today'], ['board', 'Board'], ['review', 'Review'], ['calendar', 'Calendar'], ['jobs', 'Placements'], ['money', 'Expenses'], ['stats', 'Stats'], ['settings', 'Settings']];
   // On a phone the bar keeps these four; everything else sits in the More sheet.
   const PHONE = new Set(['home', 'today', 'board', 'calendar']);
   const app = document.getElementById('app'), nav = document.getElementById('nav');
@@ -1426,7 +1550,7 @@ ${y}`);
   function openMore() {
     closeMore();
     const el = document.createElement('div'); el.className = 'sheet-wrap'; el.id = 'more';
-    const sub = { review: 'Close the day and plan tomorrow', jobs: 'Companies and DSA topics', stats: 'Trends and week by week', settings: 'Name, basics, family, sync', family: 'Days shared with you' };
+    const sub = { review: 'Close the day and plan tomorrow', jobs: 'Companies and DSA topics', money: 'What you spent and on what', stats: 'Trends and week by week', settings: 'Name, basics, family, sync', family: 'Days shared with you' };
     el.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-label="More sections"><span class="sheet-grip" aria-hidden="true"></span>
       ${sheetItems.map(([v, label]) => `<a href="#${v}" class="sheet-i${v === state.view || ({ dsa: 'jobs', week: 'stats' }[state.view] === v) ? ' on' : ''}">${ico(v)}<span><b>${esc(label)}</b><small>${sub[v] || ''}</small></span></a>`).join('')}</div>`;
     el.addEventListener('click', e => { if (e.target === el || e.target.closest('a')) closeMore(); });
@@ -1664,6 +1788,21 @@ ${y}`);
     calSel({ d }) { state.sel = d; render(); },
     delEvent({ id }) { db.events = db.events.filter(e => e.id !== id); commit(); },
 
+    spMove({ n }) { state.smonth = moveMonth(state.smonth, +n); state.sedit = null; state.sall = false; render(); },
+    spEdit({ id }) { state.sedit = id; state.focus = 'form[data-form="editSpend"] input[name=item]'; render(); },
+    spCancel() { state.sedit = null; render(); },
+    spAll() { state.sall = !state.sall; render(); },
+    spWorth({ id }) {
+      const e = db.spend.find(k => k.id === id); if (!e) return;
+      const order = ['', ...Object.keys(WORTH)], next = order[(order.indexOf(e.worth || '') + 1) % order.length];
+      if (next) e.worth = next; else delete e.worth;
+      commit();
+    },
+    spDel({ id }) {
+      const e = db.spend.find(k => k.id === id); if (!e) return;
+      db.spend = db.spend.filter(k => k !== e); commit(); toast(`Removed ${e.item} · ${rs(e.amt)}`);
+    },
+
     export() {
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob([JSON.stringify({ ...db, thumbs, photos }, null, 2)], { type: 'application/json' }));
@@ -1682,6 +1821,17 @@ ${y}`);
   const plainToggle = A.toggle;
   A.toggle = a => { const was = allDone(a.d); plainToggle.call(A, a); if (!was && allDone(a.d)) celebrate(); };
 
+  const readSpend = f => {
+    const item = f.item.value.trim().slice(0, 60), amt = Math.round(+f.amt.value * 100) / 100;
+    if (!item) return null;
+    if (!(amt > 0 && amt <= 1e7)) { toast('Enter an amount above 0'); return null; }
+    if (!okDate(f.date.value)) { toast('Pick a date'); return null; }
+    let cat = f.cat.value;
+    if (cat === '__new') { cat = normCat(f.newcat.value); if (!cat) { toast('Write a name for the new category'); f.newcat.focus(); return null; } }
+    else if (!allCats().includes(cat)) cat = 'other';
+    const sub = f.sub.value.trim().slice(0, 30), worth = pick(f.worth.value, WORTH);
+    return { item, amt, cat, date: f.date.value, sub: sub || undefined, worth: worth || undefined };
+  };
   const F = {
     addTask(f, { d }) {
       const text = f.text.value.trim(); if (!text) return;
@@ -1708,6 +1858,17 @@ ${y}`);
       // keep the copy that was carried to tomorrow in step with the original
       if (t.moved) day(add(d, 1)).tasks.filter(k => k.src === id).forEach(k => { k.text = t.text; k.cat = t.cat; if (t.due) k.due = t.due; else delete k.due; if (t.mins) k.mins = t.mins; else delete k.mins; });
       state.edit = null; commit();
+    },
+    addSpend(f) {
+      const v = readSpend(f); if (!v) return;
+      db.spend.push(cleanSpend([{ id: uid(), ...v }])[0]);
+      state.smonth = v.date.slice(0, 7); state.sdate = v.date === today() ? '' : v.date;
+      state.focus = 'form[data-form="addSpend"] input[name=item]';
+      commit(); toast(`Added ${v.item} · ${rs(v.amt)}`);
+    },
+    editSpend(f, { id }) {
+      const e = db.spend.find(k => k.id === id), v = readSpend(f); if (!e || !v) return;
+      Object.assign(e, v); if (!e.sub) delete e.sub; if (!e.worth) delete e.worth; state.sedit = null; state.smonth = v.date.slice(0, 7); commit();
     },
     addTopic(f) {
       const name = f.name.value.trim().slice(0, 40); if (!name) return;
@@ -1812,6 +1973,13 @@ ${y}`);
   document.addEventListener('change', e => {
     const el = e.target;
     if (el.name === 'cat' && el.form?.matches('.addrow, .editrow')) el.form.toggleAttribute('data-topic', TOPIC_CATS.has(el.value));
+    // A known item brings its usual category with it.
+    if (el.name === 'item' && el.form?.dataset.form === 'addSpend') {
+      const k = el.value.trim().toLowerCase(), hit = k && [...db.spend].sort((a, b) => b.date.localeCompare(a.date)).find(x => x.item.toLowerCase() === k);
+      if (hit) { el.form.cat.value = hit.cat; el.form.sub.value = hit.sub || ''; el.form.removeAttribute('data-new'); }
+      return;
+    }
+    if (el.name === 'cat' && el.form?.matches('.spform')) { el.form.toggleAttribute('data-new', el.value === '__new'); if (el.value === '__new') el.form.newcat.focus(); return; }
     if (el.matches('[data-jstatus]')) {
       const a = db.apps.find(k => k.id === el.dataset.id); if (!a || !(el.value in JOB)) return;
       a.status = el.value; a.updated = today(); if (a.status !== 'todo' && !a.applied) a.applied = today();
@@ -1844,9 +2012,9 @@ ${y}`);
     }).catch(() => toast('Could not read that file'));
   });
   document.addEventListener('keydown', e => { if (e.key === 'Escape') closeMore(); });
-  document.addEventListener('keydown', e => { if (e.key === 'Escape' && (state.edit || state.jedit)) { state.edit = state.jedit = null; render(); } });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && (state.edit || state.jedit || state.sedit)) { state.edit = state.jedit = state.sedit = null; render(); } });
   document.addEventListener('toggle', e => { if (e.target.matches?.('details.addjob')) state.jopen = e.target.open; }, true);
-  window.addEventListener('hashchange', () => { if (parseHash()) { state.edit = null; state.jedit = null; render(); app.classList.add('enter'); window.scrollTo(0, 0); } });
+  window.addEventListener('hashchange', () => { if (parseHash()) { state.edit = null; state.jedit = null; state.sedit = null; render(); app.classList.add('enter'); window.scrollTo(0, 0); } });
 
   // ---------- sync (Supabase) ----------
   // Every day ("day:DATE"), every thumbnail ("thumb:DATE") and one "meta" doc (settings, diet plan, dates) is a row.
@@ -1872,22 +2040,30 @@ ${y}`);
   const metaDoc = x => ({ settings: x.settings, plan: x.plan, events: x.events, routines: x.routines, apps: x.apps, topics: x.topics, weeks: x.weeks, basics: x.basics });
   const BLANK_META = hash(metaDoc(blankDb()));
   // Rows: meta, day:DATE, thumb:DATE, photo:DATE:ID, private:DATE (private rows are never readable by family).
-  const isThumb = k => k.startsWith('thumb:'), isPhoto = k => k.startsWith('photo:'), isPriv = k => k.startsWith('private:');
+  const isThumb = k => k.startsWith('thumb:'), isPhoto = k => k.startsWith('photo:'), isSpend = k => k.startsWith('private:spend:'), isPriv = k => k.startsWith('private:') && !isSpend(k);
+  // Expenses: one row per month ("private:spend:2026-11"). A month that has synced once keeps its row even when emptied,
+  // so a row missing from the server never means "deleted" and is simply uploaded again.
+  const okMonth = m => /^\d{4}-(0[1-9]|1[0-2])$/.test(m);
+  const spendDoc = m => ({ items: spendIn(m).sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id)) });
+  const spendKeys = () => [...new Set([...db.spend.map(e => 'private:spend:' + e.date.slice(0, 7)), ...Object.keys(meta.shadow).filter(isSpend)])];
+  const setSpend = (m, items) => { if (okMonth(m)) db.spend = [...db.spend.filter(e => !e.date.startsWith(m + '-')), ...cleanSpend(items).filter(e => e.date.startsWith(m + '-'))]; };
   const syncable = k => (!isThumb(k) && !isPhoto(k)) || !!idb.db;          // without IndexedDB we never touch images on the server
   const docKeys = () => ['meta', ...Object.keys(db.days).map(d => 'day:' + d), ...Object.keys(thumbs).map(d => 'thumb:' + d),
-    ...Object.keys(photos).map(k => 'photo:' + k), ...Object.keys(db.priv).map(d => 'private:' + d)].filter(syncable);
+    ...Object.keys(photos).map(k => 'photo:' + k), ...Object.keys(db.priv).map(d => 'private:' + d), ...spendKeys()].filter(syncable);
   const getDoc = k => (k === 'meta' ? metaDoc(db) : isThumb(k) ? (thumbs[k.slice(6)] ? { img: thumbs[k.slice(6)] } : undefined)
     : isPhoto(k) ? (photos[k.slice(6)] ? { img: photos[k.slice(6)] } : undefined)
+    : isSpend(k) ? (spendIn(k.slice(14)).length || meta.shadow[k] != null ? spendDoc(k.slice(14)) : undefined)
     : isPriv(k) ? (db.priv[k.slice(8)] ? { text: db.priv[k.slice(8)] } : undefined) : db.days[k.slice(4)]);
   const setDoc = (k, v) => {
     if (isThumb(k)) return setThumb(k.slice(6), v?.img);
     if (isPhoto(k)) return setPhoto(k.slice(6), v?.img);
+    if (isSpend(k)) return setSpend(k.slice(14), v?.items);
     if (isPriv(k)) { const d = k.slice(8), t = v?.text; if (okDate(d)) { if (typeof t === 'string' && t.trim()) db.priv[d] = t.slice(0, 20000); else delete db.priv[d]; } return; }
     if (k !== 'meta') { if (okDate(k.slice(4)) && v && typeof v === 'object') db.days[k.slice(4)] = v; return; }
     v = obj(v); db.settings = cleanSettings(v.settings); db.plan = cleanPlan(v.plan); db.events = cleanEvents(v.events);
     db.routines = cleanRoutines(v.routines); db.apps = cleanApps(v.apps); db.topics = cleanTopics(v.topics); db.weeks = cleanWeeks(v.weeks); db.basics = cleanBasics(v.basics);
   };
-  const delDoc = k => { if (isThumb(k)) setThumb(k.slice(6), null); else if (isPhoto(k)) setPhoto(k.slice(6), null); else if (isPriv(k)) delete db.priv[k.slice(8)]; else if (k !== 'meta') delete db.days[k.slice(4)]; };
+  const delDoc = k => { if (isThumb(k)) setThumb(k.slice(6), null); else if (isPhoto(k)) setPhoto(k.slice(6), null); else if (isSpend(k)) setSpend(k.slice(14), []); else if (isPriv(k)) delete db.priv[k.slice(8)]; else if (k !== 'meta') delete db.days[k.slice(4)]; };
 
   const STATUS = { off: 'Sync is off', out: 'Not signed in', syncing: 'Syncing…', ok: 'Synced', error: 'Sync failed', offline: 'Offline — changes will sync when you are back online' };
   const statusText = () => STATUS[sync.status] + (sync.status === 'error' && sync.msg ? `: ${sync.msg}` : '');
@@ -1949,12 +2125,16 @@ ${y}`);
           else if (k.startsWith('day:') && remote.has(k) && sh[k] !== rh && loc !== undefined) {   // the same day changed here and on another device: keep both
             db.days[k.slice(4)] = fill(mergeDay(loc, r)); sh[k] = rh; changed = true;
           }
+          else if (isSpend(k) && remote.has(k) && sh[k] !== rh && loc !== undefined) {   // same month edited on two devices: keep every expense
+            const ids = new Set(loc.items.map(e => e.id));
+            setSpend(k.slice(14), [...loc.items, ...cleanSpend(r?.items).filter(e => !ids.has(e.id))]); sh[k] = rh; changed = true;
+          }
           else if (isPriv(k) && remote.has(k) && sh[k] !== rh && loc !== undefined) {
             const t = both(loc.text, r?.text); if (t) db.priv[k.slice(8)] = t.slice(0, 20000); sh[k] = rh; changed = true;
           }
           seen[k] = at.get(k);
         } else if (sh[k] != null) {                                   // was synced before, now gone from the server
-          if (!dirty) { delDoc(k); changed = true; }
+          if (!dirty && !isSpend(k)) { delDoc(k); changed = true; }
           delete sh[k]; delete seen[k];
         }
       }

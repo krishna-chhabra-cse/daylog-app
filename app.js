@@ -5,7 +5,9 @@
   const CATS = { placement: 'Placement', study: 'Study', college: 'College', health: 'Health', personal: 'Personal' };
   const EVT = { deadline: 'Deadline', eval: 'Eval / Exam', holiday: 'Holiday', home: 'Home trip', other: 'Other' };
   const CARDIO = { done: 'Done', trainer: 'Trainer missed', skipped: 'I skipped', rest: 'Holiday' };
-  const MEALS = { b: 'Breakfast', l: 'Lunch', s: 'Snacks', d: 'Dinner' };
+  const MEALS = { b: 'Breakfast', l: 'Lunch', s: 'Snacks', d: 'Dinner', n: 'Night' };
+  const MAX_MEAL_PHOTOS = 3;
+  const mealsOf = v => Object.fromEntries(Object.keys(MEALS).map(k => [k, str(obj(v)[k])]));
   const DIET = { yes: 'On plan', partly: 'Partly', no: 'Off plan' };
   const CHIPS = { all: 'All', month: 'This month', reviewed: 'Reviewed', great: '80%+ days', cardio: 'Cardio done' };
   const MOOD = { 1: 'Rough', 2: 'Low', 3: 'Okay', 4: 'Good', 5: 'Great' };
@@ -71,14 +73,14 @@
     title: '', desc: '',
     tasks: [], applied: [], water: 0, sleep: { bed: '', wake: '' },
     cardio: { status: '', mins: 60, makeup: false },
-    meals: { b: '', l: '', s: '', d: '' }, dietOk: '',
+    meals: mealsOf({}), dietOk: '',
     note: '', mood: 0, life: {}, at: {}, blocks: [],
     review: { done: false, well: '', fix: '', rating: 0 },
   });
   const blankDb = () => ({
     settings: { name: '', waterGoal: 8, glassMl: 250, followUrl: '', restAllowance: 4, off: [], budget: 6000 },
     priv: {}, basics: DEFAULT_BASICS.map(b => ({ ...b })),
-    plan: { b: '', l: '', s: '', d: '' },
+    plan: mealsOf({}),
     days: {}, events: [], routines: [], apps: [], topics: DEFAULT_TOPICS.map(t => ({ ...t })), weeks: {}, spend: [],
   });
 
@@ -117,7 +119,7 @@
     return { name: str(v.name).slice(0, 40), waterGoal: num(v.waterGoal, 1, 20, b.waterGoal), glassMl: num(v.glassMl, 50, 1000, b.glassMl), followUrl: cleanUrl(v.followUrl), restAllowance: num(v.restAllowance, 0, 31, b.restAllowance), budget: num(v.budget, 0, 1e7, b.budget),
       off: [...new Set((Array.isArray(v.off) ? v.off : []).filter(k => pick(k, TRACK)))].sort() };
   };
-  const cleanPlan = v => { v = obj(v); return { b: str(v.b), l: str(v.l), s: str(v.s), d: str(v.d) }; };
+  const cleanPlan = v => mealsOf(v);
   const cleanEvents = v => (Array.isArray(v) ? v : []).map((e, i) => {
     if (!e || typeof e !== 'object' || !okDate(e.date) || typeof e.title !== 'string') return null;
     const out = { id: safeId(e.id, 'e' + i), date: e.date, title: e.title, type: pick(e.type, EVT) || 'other' };
@@ -213,6 +215,8 @@
   const okPhotoKey = k => /^\d{4}-\d{2}-\d{2}:[\w-]{1,24}$/.test(k) && okDate(k.slice(0, 10));
   const setPhoto = (k, url) => { if (!okPhotoKey(k)) return; if (okImg(url)) { photos[k] = url; idb.put(k, url, 'photos'); } else { delete photos[k]; idb.del(k, 'photos'); } };
   const photosOf = d => Object.keys(photos).filter(k => k.startsWith(d + ':')).sort().map(k => ({ k, img: photos[k] }));
+  const diaryPhotos = d => photosOf(d).filter(p => !p.k.startsWith(d + ':m-'));
+  const mealPhotos = (d, k) => photosOf(d).filter(p => p.k.startsWith(`${d}:m-${k}-`));
 
   const fill = x => {
     x = obj(x); const c = obj(x.cardio), m = obj(x.meals), r = obj(x.review);
@@ -224,7 +228,7 @@
       applied: Array.isArray(x.applied) ? [...new Set(x.applied.map(v => safeId(v, '')).filter(Boolean))] : [],
       water: num(x.water, 0, 40, 0),
       cardio: { status: pick(c.status, CARDIO), mins: num(c.mins ?? 60, 0, 300, 60), makeup: !!c.makeup },
-      meals: { b: str(m.b), l: str(m.l), s: str(m.s), d: str(m.d) }, dietOk: pick(x.dietOk, DIET),
+      meals: mealsOf(m), dietOk: pick(x.dietOk, DIET),
       note: str(x.note), mood: num(x.mood, 0, 5, 0), review,
       life: Object.fromEntries(Object.entries(obj(x.life)).map(([k, v]) => [safeId(k, ''), num(v, 0, DAY_MIN, 0)]).filter(([k]) => k)),
       // from–to times for a basic on this day, e.g. classes 09:00 to 12:00
@@ -250,7 +254,7 @@ ${y}`);
       tasks: [...a.tasks.map(t => (theirTask.has(t.id) ? mergeTask(t, theirTask.get(t.id)) : t)), ...b.tasks.filter(t => !ids.has(t.id))],
       applied: [...new Set([...a.applied, ...b.applied])],
       water: Math.max(a.water, b.water), cardio: a.cardio.status ? a.cardio : b.cardio,
-      meals: { b: a.meals.b || b.meals.b, l: a.meals.l || b.meals.l, s: a.meals.s || b.meals.s, d: a.meals.d || b.meals.d },
+      meals: Object.fromEntries(Object.keys(MEALS).map(k => [k, a.meals[k] || b.meals[k]])),
       dietOk: a.dietOk || b.dietOk, sleep: a.sleep.wake ? a.sleep : b.sleep, mood: a.mood || b.mood,
       review: a.review.done ? a.review : b.review.done ? b.review
         : { done: false, well: a.review.well || b.review.well, fix: a.review.fix || b.review.fix, rating: a.review.rating || b.review.rating },
@@ -357,6 +361,7 @@ ${y}`);
 
   const CAL_ICO = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>';
   const LOCK_ICO = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/></svg>';
+  const CAM_ICO = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h2l1.5-2h6l1.5 2h2A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z"/><circle cx="12" cy="13" r="3.5"/></svg>';
   const PEN_ICO = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></svg>';
   const short = s => nice(s, { day: 'numeric', month: 'short' });
   // "due Sat 18 Nov", "due tomorrow", "2 days overdue". Red when late or within two days.
@@ -898,7 +903,7 @@ ${y}`);
     const posts = postDates(), fl = flairs(x);
     const older = posts.find(k => k < d), newer = [...posts].reverse().find(k => k > d);
     const others = posts.filter(k => k !== d).sort((a, b) => Math.abs(diff(a, d)) - Math.abs(diff(b, d))).slice(0, 8);
-    const meals = Object.entries(MEALS).filter(([k]) => x.meals[k]);
+    const meals = Object.entries(MEALS).filter(([k]) => x.meals[k] || mealPhotos(d, k).length);
     const mark = t => (t.done ? '✓' : t.dropped ? '×' : t.moved ? '→' : '○');
     const empty = !hasContent(x, d);
     return `
@@ -925,7 +930,7 @@ ${y}`);
 
         ${x.note || x.mood ? `<section class="block diary-read"><h2>Diary${x.mood ? ` <span class="muted">· felt ${MOOD[x.mood].toLowerCase()}</span>` : ''}</h2>
           ${x.note ? `<p class="prose diary-text">${esc(x.note)}</p>` : ''}</section>` : ''}
-        ${(() => { const ph = photosOf(d); return ph.length ? `<section class="block"><h2>Photos <span class="muted">${ph.length}</span></h2>
+        ${(() => { const ph = diaryPhotos(d); return ph.length ? `<section class="block"><h2>Photos <span class="muted">${ph.length}</span></h2>
           <div class="photos">${ph.map(p => `<button class="ph" data-act="photoOpen" aria-label="Open photo"><img src="${esc(p.img)}" alt="" loading="lazy"></button>`).join('')}</div></section>` : viewing && !viewing.photoDays.has(d) ? '<p class="muted small">Loading photos…</p>' : ''; })()}
 
         ${x.tasks.length ? `<section class="block"><h2>Tasks <span class="muted">${c.filter(t => t.done).length} of ${c.length} done</span></h2>
@@ -939,7 +944,8 @@ ${y}`);
 
         ${empty || !on('time') ? '' : timeCard(d, x, false)}
 
-        ${meals.length ? `<section class="block"><h2>What I ate</h2><dl class="meals-read">${meals.map(([k, v]) => `<div><dt>${v}</dt><dd>${esc(x.meals[k])}</dd></div>`).join('')}</dl></section>` : ''}
+        ${meals.length && on('diet') ? `<section class="block"><h2>What I ate</h2><dl class="meals-read">${meals.map(([k, v]) => { const mp = mealPhotos(d, k); return `<div><dt>${v}</dt>${x.meals[k] ? `<dd>${esc(x.meals[k])}</dd>` : ''}
+          ${mp.length ? `<dd class="mread">${mp.map(p => `<button class="ph" data-act="photoOpen" aria-label="Open ${v} photo"><img src="${esc(p.img)}" alt="" loading="lazy"></button>`).join('')}</dd>` : ''}</div>`; }).join('')}</dl></section>` : ''}
         ${x.review.well || x.review.fix ? `<section class="block"><h2>Reflection</h2>
           ${x.review.well ? `<p class="quote"><span>Went well</span>${esc(x.review.well)}</p>` : ''}
           ${x.review.fix ? `<p class="quote"><span>To fix</span>${esc(x.review.fix)}</p>` : ''}</section>` : ''}
@@ -963,7 +969,7 @@ ${y}`);
     const tabs = Object.entries(TTABS).filter(([k]) => (k === 'health' ? health.length : k === 'time' ? on('time') : true));
     const tab = tabs.some(([k]) => k === state.ttab) ? state.ttab : 'tasks', hid = (k, tr) => (k === tab && (!tr || on(tr)) ? '' : ' hidden');
     const logged = health.filter(([, v]) => v).length;
-    const tt = timeParts(d, x), ph = photosOf(d).length;
+    const tt = timeParts(d, x), ph = diaryPhotos(d).length;
     const sub = { tasks: c.length ? `${c.filter(t => t.done).length} of ${c.length} done` : 'none yet', health: `${logged} of ${health.length} logged`,
       diary: x.mood && on('mood') ? MOOD[x.mood] + (ph ? ` · ${ph} photo${ph > 1 ? 's' : ''}` : '') : x.note ? 'written' : 'not written', time: tt.free ? fmtT(tt.free) + ' free' : 'day is full' };
     return `
@@ -1022,8 +1028,12 @@ ${y}`);
 
     <section class="card"${hid('health', 'diet')}>
       <div class="card-head"><div><h2>Diet</h2><span class="muted">What you actually ate</span></div></div>
-      <div class="meals">${Object.entries(MEALS).map(([k, v]) => `<label><span>${v}</span>
-        <textarea rows="1" data-in="meal" data-d="${d}" data-k="${k}" placeholder="${esc(db.plan[k] ? 'Plan: ' + db.plan[k] : '—')}">${esc(x.meals[k])}</textarea></label>`).join('')}</div>
+      <div class="meals">${Object.entries(MEALS).map(([k, v]) => { const mp = mealPhotos(d, k); return `<div class="meal">
+        <label><span>${v}</span>
+        <textarea rows="1" data-in="meal" data-d="${d}" data-k="${k}" placeholder="${esc(db.plan[k] ? 'Plan: ' + db.plan[k] : k === 'n' ? 'Night mess, maggi, milk…' : 'What did you eat?')}">${esc(x.meals[k])}</textarea></label>
+        <div class="mphotos">${mp.map(p => `<span class="ph"><button class="ph-open" data-act="photoOpen" aria-label="Open ${v} photo"><img src="${esc(p.img)}" alt=""></button><button class="ph-x" data-act="photoDel" data-k="${p.k}" aria-label="Remove ${v} photo">×</button></span>`).join('')}
+          ${mp.length < MAX_MEAL_PHOTOS ? `<label class="ph add" title="Add a photo of your ${v.toLowerCase()}"><input type="file" accept="image/*" multiple data-mphoto data-d="${d}" data-k="${k}" hidden>${CAM_ICO}<span>${mp.length ? 'More' : 'Photo'}</span></label>` : ''}</div>
+      </div>`; }).join('')}</div>
       ${seg('dietOk', d, DIET, x.dietOk)}
     </section>
 
@@ -1032,7 +1042,7 @@ ${y}`);
       <div class="moods" role="group" aria-label="How did you feel today?"${on('mood') ? '' : ' hidden'}>${Object.entries(MOOD).map(([k, v]) =>
         `<button type="button" class="mood-b m-${k} ${x.mood === +k ? 'on' : ''}" data-act="mood" data-d="${d}" data-v="${k}" aria-pressed="${x.mood === +k}"><i></i>${v}</button>`).join('')}</div>
       <textarea class="diary-in" rows="6" data-in="note" data-d="${d}" placeholder="What happened, who you met, how you felt, what you decided…">${esc(x.note)}</textarea>
-      ${!on('photos') ? '' : (() => { const ph = photosOf(d); return `<div class="photos edit">${ph.map(p => `<span class="ph"><button class="ph-open" data-act="photoOpen" aria-label="Open photo"><img src="${esc(p.img)}" alt=""></button><button class="ph-x" data-act="photoDel" data-k="${p.k}" aria-label="Remove photo">×</button></span>`).join('')}
+      ${!on('photos') ? '' : (() => { const ph = diaryPhotos(d); return `<div class="photos edit">${ph.map(p => `<span class="ph"><button class="ph-open" data-act="photoOpen" aria-label="Open photo"><img src="${esc(p.img)}" alt=""></button><button class="ph-x" data-act="photoDel" data-k="${p.k}" aria-label="Remove photo">×</button></span>`).join('')}
         ${ph.length < MAX_PHOTOS ? `<label class="ph add"><input type="file" accept="image/*" multiple data-photo data-d="${d}" hidden><span class="plus">+</span><span>Add photo${ph.length ? '' : 's'}</span></label>` : ''}</div>
         <p class="muted small">${ph.length} of ${MAX_PHOTOS} photos</p>`; })()}
     </section>
@@ -2225,9 +2235,18 @@ ${y}`);
       makeThumb(el.files[0]).then(url => { day(d); setThumb(d, url); commit(); }).catch(() => toast('Could not read that image'));
       return;
     }
+    if (el.matches('[data-mphoto]') && el.files.length) {
+      if (!idb.db) return toast('This browser cannot store images');
+      const { d, k } = el.dataset; if (!Object.hasOwn(MEALS, k)) return;
+      const room = MAX_MEAL_PHOTOS - mealPhotos(d, k).length, files = [...el.files].slice(0, Math.max(0, room));
+      if (el.files.length > room) toast(`Up to ${MAX_MEAL_PHOTOS} photos per meal — added ${files.length}`);
+      Promise.all(files.map(f => makePhoto(f).then(url => setPhoto(`${d}:m-${k}-${Date.now().toString(36).slice(-6)}${uid().slice(0, 3)}`, url)).catch(() => toast('Could not read one of the images'))))
+        .then(() => { day(d); commit(); });
+      return;
+    }
     if (el.matches('[data-photo]') && el.files.length) {
       if (!idb.db) return toast('This browser cannot store images');
-      const d = el.dataset.d, room = MAX_PHOTOS - photosOf(d).length, files = [...el.files].slice(0, Math.max(0, room));
+      const d = el.dataset.d, room = MAX_PHOTOS - diaryPhotos(d).length, files = [...el.files].slice(0, Math.max(0, room));
       if (el.files.length > room) toast(`Only ${MAX_PHOTOS} photos a day — added the first ${files.length}`);
       Promise.all(files.map(f => makePhoto(f).then(url => setPhoto(`${d}:${Date.now().toString(36)}${uid().slice(0, 4)}`, url)).catch(() => toast('Could not read one of the images'))))
         .then(() => { day(d); commit(); });

@@ -886,8 +886,13 @@ ${y}`);
     return c.status ? `<p class="cq-done muted">Cardio today: <b>${CARDIO[c.status]}</b>${c.status === 'done' ? ` · ${c.mins} min` : ''} · <button class="link" data-act="goHealth">Change</button></p>`
       : `<section class="card cq"><div class="card-head"><div><h2>Cardio today</h2><span class="muted">Tap one. More options in Today → Health.</span></div></div>${seg('cardio', d, CARDIO, '')}</section>`;
   };
+  // Signed out with nothing in this browser: say so, instead of an empty Home that looks like nobody's days.
+  const signedOutCard = () => (sync.on && sync.client && !sync.user && !postDates().length ? `<section class="card signin-card">
+      <div class="card-head"><div><h2>Sign in</h2><span class="muted">To see your days on this device, or the days someone shared with you, sign in with the same email you used before.</span></div></div>
+      ${authForm()}</section>` : '');
   function viewHome() {
     return `
+    ${signedOutCard()}
     ${hero()}
     ${boardHtml(today())}
     ${quickSpend(today())}
@@ -1245,6 +1250,15 @@ ${y}`);
 
   function viewSettings() {
     const s = db.settings;
+    // Someone who only reads gets just what matters to them.
+    if (viewerMode()) return `
+    <div class="datebar"><div class="datebar-mid"><h1>Settings</h1></div></div>
+    <section class="card">
+      <div class="card-head"><div><h2>Appearance</h2><span class="muted">Saved on this device</span></div></div>
+      ${seg('theme', '', { system: 'Match device', light: 'Light', dark: 'Dark' }, getTheme())}
+    </section>
+    ${syncCard()}
+    <div class="row end"><a class="btn big" href="#family">Back to the days</a></div>`;
     return `
     <div class="datebar"><div class="datebar-mid"><h1>Settings</h1></div></div>
     <section class="card">
@@ -1702,7 +1716,11 @@ ${y}`);
   const VIEWS = { home: viewHome, day: viewDay, today: viewToday, review: viewReview, calendar: viewCalendar, jobs: viewJobs, dsa: viewDsa, stats: viewStats, week: viewWeek, settings: viewSettings, family: viewFamily, join: viewJoin, board: viewBoard, money: viewMoney };
   const NAV = [['home', 'Home'], ['today', 'Today'], ['board', 'Board'], ['review', 'Review'], ['calendar', 'Calendar'], ['jobs', 'Placements'], ['money', 'Expenses'], ['stats', 'Stats'], ['settings', 'Settings']];
   // On a phone the bar keeps these four; everything else sits in the More sheet.
-  const PHONE = new Set(['home', 'today', 'board', 'calendar']);
+  // When someone has shared their days with you, their tab takes Board's place so it is never hidden in More.
+  // Mom's view: signed in, follows someone, and has never logged a day herself. Then the app is only their days.
+  const viewerMode = () => !!(sync.user && fam.owners.length && !postDates().length && !viewing);
+  const phoneSet = () => new Set(fam.owners.length ? ['home', 'family', 'today', 'calendar'] : ['home', 'today', 'board', 'calendar']);
+  let PHONE = new Set(['home', 'today', 'board', 'calendar']);
   const app = document.getElementById('app'), nav = document.getElementById('nav');
   // A family item appears once someone has shared their days with you, labelled with their name.
   let navSig = '';
@@ -1710,7 +1728,7 @@ ${y}`);
     const o = fam.owners[0], extra = o ? [['family', fam.owners.length > 1 ? 'Family' : (o.db.settings.name.split(' ')[0] || 'Family')]] : [];
     const items = [...NAV.slice(0, 1), ...extra, ...NAV.slice(1)], sig = JSON.stringify(items);
     if (sig === navSig) return;
-    navSig = sig; nav.classList.toggle('has-fam', !!o);
+    navSig = sig; nav.classList.toggle('has-fam', !!o); PHONE = phoneSet();
     nav.innerHTML = items.map(([v, label]) => `<a href="#${v}" data-v="${v}"${PHONE.has(v) ? ' data-phone' : ''}>${ico(v)}<span>${esc(label)}</span></a>`).join('')
       + `<button class="more-b" data-act="more" aria-haspopup="dialog" aria-label="More sections">${ico('more')}<span>More</span></button>`;
     sheetItems = items.filter(([v]) => !PHONE.has(v));
@@ -1719,7 +1737,7 @@ ${y}`);
   function openMore() {
     closeMore();
     const el = document.createElement('div'); el.className = 'sheet-wrap'; el.id = 'more';
-    const sub = { review: 'Close the day and plan tomorrow', jobs: 'Companies and DSA topics', money: 'What you spent and on what', stats: 'Trends and week by week', settings: 'Name, basics, family, sync', family: 'Days shared with you' };
+    const sub = { board: "Today's board and every deadline", review: 'Close the day and plan tomorrow', jobs: 'Companies and DSA topics', money: 'What you spent and on what', stats: 'Trends and week by week', settings: 'Name, basics, family, sync', family: 'Days shared with you' };
     el.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-label="More sections"><span class="sheet-grip" aria-hidden="true"></span>
       ${sheetItems.map(([v, label]) => `<a href="#${v}" class="sheet-i${v === state.view || ({ dsa: 'jobs', week: 'stats' }[state.view] === v) ? ' on' : ''}">${ico(v)}<span><b>${esc(label)}</b><small>${sub[v] || ''}</small></span></a>`).join('')}</div>`;
     el.addEventListener('click', e => { if (e.target === el || e.target.closest('a')) closeMore(); });
@@ -1746,8 +1764,10 @@ ${y}`);
     if (state.view === 'review') want.push(state.date, add(state.date, 1));
     if ([...new Set(want)].map(applyRoutines).some(Boolean)) save();
     paintNav();
-    app.className = 'v-' + state.view;
-    app.innerHTML = VIEWS[state.view]();
+    const vm = viewerMode(), shown = vm && !['settings', 'family', 'join'].includes(state.view) ? 'family' : state.view;
+    document.body.classList.toggle('viewer', vm);
+    app.className = 'v-' + shown;
+    app.innerHTML = VIEWS[shown]();
     if (strip) { const c = app.querySelector('.chips'); if (c) c.scrollLeft = strip; }
     // Board, DSA and Week have their own menu items on a wide screen; on a phone their parent tab lights up instead.
     const active = { day: 'home', join: 'family', dsa: 'jobs', week: 'stats' }[state.view] || state.view;
@@ -2582,6 +2602,33 @@ ${y}`);
     const cardio = mdays.filter(x => x.cardio.status === 'done').length;
     const apps = db.apps.filter(openApp), offers = db.apps.filter(a => a.status === 'offer');
     const pick = fam.owners.length > 1 ? `<div class="chips">${fam.owners.map(x => `<button class="${x === o ? 'on' : ''}" data-act="famPick" data-id="${x.id}">${esc(x.db.settings.name || 'Someone')}</button>`).join('')}</div>` : '';
+    const first = (s.name || '').split(' ')[0] || 'Their';
+    const tday = peek(today()), tc = counted(tday), tdone = tc.filter(t => t.done).length;
+    const todayLine = !hasContent(tday, today()) ? `${esc(first)} hasn't logged anything today yet.`
+      : [tc.length ? `${tdone} of ${tc.length} tasks done` : '', tday.mood ? `feeling ${MOOD[tday.mood].toLowerCase()}` : '', tday.review.done ? 'day reviewed' : ''].filter(Boolean).join(' · ') || 'Logged something today.';
+    if (document.body.classList.contains('viewer') || viewerMode()) return `${pick}
+    <section class="channel vchannel">
+      <span class="avatar lg" aria-hidden="true">${initial()}</span>
+      <div class="channel-info"><h1>${s.name ? esc(s.name) : 'Their days'}</h1>
+        <p class="muted">${last ? `Last update ${rel(last).toLowerCase()}` : 'No days yet'}</p></div>
+      <button class="btn ghost sm" data-act="famRefresh">Refresh</button>
+    </section>
+    <a class="card vtoday" href="#family/${today()}"><span class="vt-h">Today</span><b>${todayLine}</b><span class="vt-go" aria-hidden="true">›</span></a>
+    <h2 class="feed-h">All days</h2>
+    <div class="grid-feed">${posts.length ? posts.map(vcard).join('') : '<p class="empty wide">No days logged yet.</p>'}</div>
+    <details class="card vmore"><summary>More about ${esc(first === 'Their' ? 'them' : first)}: month, mood, placements</summary>
+    <div class="tiles">
+      <div class="tile"><b>${tasks.length ? Math.round(done / tasks.length * 100) + '%' : '–'}</b><span>tasks done this month</span></div>
+      <div class="tile"><b>${avgMood}</b><span>usual mood this month</span></div>
+      <div class="tile"><b>${cardio}</b><span>cardio sessions this month</span></div>
+      <div class="tile"><b>${apps.length}</b><span>placements in progress</span></div>
+    </div>
+    ${moodCard(Array.from({ length: 14 }, (_, i) => add(today(), i - 13)))}
+    ${deadlineBoard()}
+    ${apps.length || offers.length ? `<section class="card"><div class="card-head"><div><h2>Placements</h2></div></div>
+      <ul class="famjobs">${[...offers, ...apps].map(a => `<li><b>${esc(a.company)}</b><span class="muted">${esc(a.role)}</span><span class="jstat j-${a.status}">${JOB[a.status]}</span></li>`).join('')}</ul></section>` : ''}
+    </details>
+    <p class="muted small vfoot">You can only read ${esc(first === 'Their' ? 'these' : first + '’s')} days, never change them. <a class="link" href="#settings">Settings</a></p>`;
     return `${pick}
     <section class="channel">
       <span class="avatar lg" aria-hidden="true">${initial()}</span>
@@ -2633,7 +2680,7 @@ ${y}`);
       if (Date.now() - sync.last > 30000) runSync();
       const o = famOwner(); if (o && state.view === 'family' && Date.now() - o.at > 60000) loadOwner(o.id, true);
     });
-    if (state.view === 'join') render();
+    if (state.view === 'join' || state.view === 'home') render();   // Home shows a sign-in card once sign-in is ready
     window.addEventListener('online', runSync);
   }
   function startSync() {

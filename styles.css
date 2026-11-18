@@ -1210,3 +1210,7 @@ body.viewer .grid-feed { grid-template-columns: 1fr; }
 .vmore { padding: 0; } .vmore > summary { padding: 16px 18px; cursor: pointer; font-weight: 600; }
 .vmore[open] { padding: 0 16px 16px; gap: 14px; } .vmore[open] > summary { margin: 0 -16px; }
 .vfoot { text-align: center; margin: 8px 0 0; }
+
+/* Signed out on a device that has entries: a clear warning, not just a dot. */
+.signin-card.warn { border: 1.5px solid var(--danger); background: color-mix(in srgb, var(--danger) 6%, var(--surface)); }
+.signin-card.warn h2 { color: var(--danger); }

@@ -887,9 +887,17 @@ ${y}`);
       : `<section class="card cq"><div class="card-head"><div><h2>Cardio today</h2><span class="muted">Tap one. More options in Today → Health.</span></div></div>${seg('cardio', d, CARDIO, '')}</section>`;
   };
   // Signed out with nothing in this browser: say so, instead of an empty Home that looks like nobody's days.
-  const signedOutCard = () => (sync.on && sync.client && !sync.user && !postDates().length ? `<section class="card signin-card">
-      <div class="card-head"><div><h2>Sign in</h2><span class="muted">To see your days on this device, or the days someone shared with you, sign in with the same email you used before.</span></div></div>
-      ${authForm()}</section>` : '');
+  // Signed out: always say so on Home. A device with entries is the risky case: what you add here stays here until
+  // you sign in again (then it is uploaded and merged, nothing is lost).
+  const signedOutCard = () => {
+    if (!sync.on || !sync.client || sync.user) return '';
+    const has = postDates().length > 0;
+    return `<section class="card signin-card${has ? ' warn' : ''}">
+      <div class="card-head"><div><h2>${has ? 'Not syncing — sign in' : 'Sign in'}</h2><span class="muted">${has
+        ? 'This device is signed out, so what you add here is not reaching your other devices. Sign in with the same email and it will all upload.'
+        : 'To see your days on this device, or the days someone shared with you, sign in with the same email you used before.'}</span></div></div>
+      ${authForm()}</section>`;
+  };
   function viewHome() {
     return `
     ${signedOutCard()}
@@ -2042,7 +2050,9 @@ ${y}`);
       if (confirm(`Erase every day, task, thumbnail and date?${where} This cannot be undone.`)) { db = blankDb(); thumbs = {}; photos = {}; idb.clear(); idb.clear('photos'); commit(); toast('Everything erased'); }
     },
     syncNow() { runSync(); },
-    signOut() { sync.client?.auth.signOut(); },
+    // Only this device. The library's default ("global") ends the session on every device, which silently
+    // stopped the laptop syncing when the phone signed out.
+    signOut() { sync.signingOut = true; sync.client?.auth.signOut({ scope: 'local' }); },
   };
 
   // Finishing the last task of a day gets a small celebration.
@@ -2339,7 +2349,8 @@ ${y}`);
   const delDoc = k => { if (isThumb(k)) setThumb(k.slice(6), null); else if (isPhoto(k)) setPhoto(k.slice(6), null); else if (isSpend(k)) setSpend(k.slice(14), []); else if (isPriv(k)) delete db.priv[k.slice(8)]; else if (k !== 'meta') delete db.days[k.slice(4)]; };
 
   const STATUS = { off: 'Sync is off', out: 'Not signed in', syncing: 'Syncing…', ok: 'Synced', error: 'Sync failed', offline: 'Offline — changes will sync when you are back online' };
-  const statusText = () => STATUS[sync.status] + (sync.status === 'error' && sync.msg ? `: ${sync.msg}` : '');
+  const statusText = () => STATUS[sync.status] + (sync.status === 'error' && sync.msg ? `: ${sync.msg}` : '')
+    + (sync.status === 'ok' && sync.last ? ` at ${new Date(sync.last).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : '');
   function setStatus(s, msg = '') {
     sync.status = s; sync.msg = msg;
     const dot = document.getElementById('sync');
@@ -2356,7 +2367,7 @@ ${y}`);
   async function runSync() {
     if (!sync.client || !sync.user) return;
     if (sync.busy) { sync.again = true; return; }
-    sync.busy = true; clearTimeout(sync.timer); setStatus('syncing');
+    sync.busy = true; clearTimeout(sync.timer); sync.timer = 0; setStatus('syncing');
     const uid = sync.user.id, tbl = () => sync.client.from(TABLE);
     try {
       // 1. list what the account has, then download only the rows that changed since we last looked
@@ -2672,14 +2683,28 @@ ${y}`);
         if (meta.uid !== u.id) { meta = { uid: u.id, shadow: {}, at: {} }; saveMeta(); }   // different account: merge, never wipe
         runSync();
         claimInvite().then(loadFamily);
-      } else { setStatus('out'); resetFamily(); }
-      if (state.view === 'settings' || state.view === 'family' || state.view === 'join') render();
+      } else {
+        setStatus('out'); resetFamily();
+        // Signed out without tapping Sign out (the login expired or was ended elsewhere): say so loudly.
+        if (was && !sync.signingOut) toast('Signed out — this device stopped syncing. Sign in on Home to send your changes.');
+        sync.signingOut = false;
+      }
+      if (state.view === 'settings' || state.view === 'family' || state.view === 'join' || state.view === 'home') render();
     }, 0));
+    // Leaving the app (switching apps, locking the phone, closing the tab): upload now instead of waiting for the
+    // 1.5 s debounce, which a phone often never gets once the app is in the background.
+    const flush = () => { if (sync.user && sync.timer) { clearTimeout(sync.timer); sync.timer = 0; runSync(); } };
+    // Coming back: fetch what other devices changed. A laptop window that stays on screen never fires
+    // visibilitychange, so window focus counts too, and an open, visible window also checks every minute.
+    const pull = (minGap) => { if (sync.user && !document.hidden && Date.now() - sync.last > minGap) runSync(); };
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden) return;
-      if (Date.now() - sync.last > 30000) runSync();
+      if (document.hidden) return flush();
+      pull(5000);
       const o = famOwner(); if (o && state.view === 'family' && Date.now() - o.at > 60000) loadOwner(o.id, true);
     });
+    window.addEventListener('pagehide', flush);
+    window.addEventListener('focus', () => pull(5000));
+    setInterval(() => pull(55000), 60000);
     if (state.view === 'join' || state.view === 'home') render();   // Home shows a sign-in card once sign-in is ready
     window.addEventListener('online', runSync);
   }

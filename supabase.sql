@@ -92,8 +92,12 @@ revoke execute on function public.daylog_invite_name(text) from public;
 grant execute on function public.daylog_invite_name(text) to anon, authenticated;
 
 -- Instant sync: devices listen for changes to their own rows (Realtime respects the RLS policies above), then
--- download the changed rows with a normal select. Run once; it errors harmlessly if the table is already added.
-alter publication supabase_realtime add table public.daylog_docs;
+-- download the changed rows with a normal select. Safe to run again: skips if the table is already added.
+do $$ begin
+  if not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'daylog_docs') then
+    alter publication supabase_realtime add table public.daylog_docs;
+  end if;
+end $$;
 
 -- AI capture: a per-user, per-day counter so the AI function can cap how many reads a day it makes.
 create table if not exists public.daylog_ai_usage (
@@ -117,3 +121,44 @@ returns integer language sql security invoker set search_path = '' as $$
 $$;
 revoke execute on function public.daylog_ai_take() from public, anon;
 grant execute on function public.daylog_ai_take() to authenticated;
+
+-- Meal reminders: each phone's push address (one row per device), and a log so each reminder goes out once a day.
+create table if not exists public.daylog_push (
+  endpoint   text primary key,
+  user_id    uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  p256dh     text not null,
+  auth       text not null,
+  tz         text not null default 'Asia/Kolkata',
+  created_at timestamptz not null default now()
+);
+create index if not exists daylog_push_user on public.daylog_push (user_id);
+alter table public.daylog_push enable row level security;
+drop policy if exists "push own rows" on public.daylog_push;
+create policy "push own rows" on public.daylog_push for all to authenticated
+  using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
+grant select, insert, update, delete on public.daylog_push to authenticated;
+
+-- Only the reminder function (server key) touches this one.
+create table if not exists public.daylog_push_sent (
+  user_id uuid not null references auth.users (id) on delete cascade,
+  day     date not null,
+  slot    text not null,
+  sent_at timestamptz not null default now(),
+  primary key (user_id, day, slot)
+);
+alter table public.daylog_push_sent enable row level security;
+revoke all on public.daylog_push_sent from anon, authenticated;
+
+-- Every 5 minutes, ask the reminder function (supabase/functions/daylog-push) to send whatever is due.
+-- The function is safe to call by anyone: it only sends reminders that are due, each once a day.
+create extension if not exists pg_cron;
+create extension if not exists pg_net;
+select cron.schedule(
+  'daylog-meal-reminders',
+  '*/5 * * * *',
+  $$ select net.http_post(
+       url := 'https://kurjdqvchzvlhqwmalme.supabase.co/functions/v1/daylog-push',
+       body := '{"action":"tick"}'::jsonb,
+       headers := '{"Content-Type":"application/json"}'::jsonb
+     ) $$
+);

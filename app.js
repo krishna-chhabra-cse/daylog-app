@@ -30,6 +30,11 @@
   const TRACK = { sleep: ['Sleep', 'Bed and wake-up times'], water: ['Water', 'Glasses a day'], cardio: ['Cardio', 'Sessions, trainer and holidays'], diet: ['Diet', 'Meals and whether you stayed on plan'],
     mood: ['Mood', 'How the day felt'], photos: ['Photos', 'Pictures in the diary'], time: ['Time chart', 'Where the 24 hours went'], spend: ['Quick expense box', 'Add an expense from Home and Today'] };
   const WORTH = { yes: 'Worth it', ok: 'Okay', no: 'Not worth it' };
+  // Diet plan: what to eat on each weekday (0 = Sunday), the meal times reminders follow, and one rule repeated with
+  // every reminder. "nosugar" on a day is the evening check: yes = stayed off sugar.
+  const SUGAR = { yes: 'Yes', no: 'No' };
+  const WEEKDAY = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const blankDiet = () => ({ week: {}, times: { b: { from: '08:00', to: '09:00' }, l: { from: '13:00', to: '14:00' }, d: { from: '19:30', to: '20:30' } }, rule: 'No sugar', checkAt: '21:30' });
   const SPEND_COL = { food: '--mid', travel: '--water', shop: '--c-personal', bills: '--lo', study: '--c-study', health: '--hi', fun: '--c-placement', other: '--muted' };
   const ICON = {
     home: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
@@ -75,14 +80,14 @@
     tasks: [], applied: [], water: 0, sleep: { bed: '', wake: '' },
     cardio: { status: '', mins: 60, makeup: false },
     meals: mealsOf({}), dietOk: '',
-    note: '', mood: 0, life: {}, at: {}, blocks: [],
+    note: '', mood: 0, nosugar: '', life: {}, at: {}, blocks: [],
     review: { done: false, well: '', fix: '', rating: 0 },
   });
   const blankDb = () => ({
     settings: { name: '', waterGoal: 8, glassMl: 250, followUrl: '', restAllowance: 4, off: [], budget: 6000 },
     priv: {}, basics: DEFAULT_BASICS.map(b => ({ ...b })),
     plan: mealsOf({}),
-    days: {}, events: [], routines: [], apps: [], topics: DEFAULT_TOPICS.map(t => ({ ...t })), weeks: {}, spend: [],
+    days: {}, events: [], routines: [], apps: [], topics: DEFAULT_TOPICS.map(t => ({ ...t })), weeks: {}, spend: [], diet: blankDiet(),
   });
 
   // Everything read from storage, a backup file or the server goes through these, so a damaged or
@@ -166,10 +171,18 @@
     if (pick(e.worth, WORTH)) out.worth = e.worth;
     return out;
   }).filter(Boolean);
+  const cleanDiet = v => {
+    if (!v || typeof v !== 'object') return blankDiet();
+    const week = {};
+    for (const [k, m] of Object.entries(obj(v.week))) if (/^[0-6]$/.test(k)) { const ms = mealsOf(m); if (Object.values(ms).some(Boolean)) week[k] = Object.fromEntries(Object.entries(ms).map(([a, b]) => [a, b.slice(0, 400)])); }
+    const times = {};
+    for (const [k, t] of Object.entries(obj(v.times))) { const t2 = obj(t); if (Object.hasOwn(MEALS, k) && okClock(t2.from)) times[k] = { from: t2.from, ...(okClock(t2.to) && t2.to !== t2.from ? { to: t2.to } : {}) }; }
+    return { week, times, rule: typeof v.rule === 'string' ? v.rule.slice(0, 120) : 'No sugar', checkAt: okClock(v.checkAt) ? v.checkAt : '' };
+  };
   const cleanDb = raw => {
     raw = obj(raw); const days = {};
     for (const [d, x] of Object.entries(obj(raw.days))) if (okDate(d) && x && typeof x === 'object') days[d] = x;
-    return { settings: cleanSettings(raw.settings), plan: cleanPlan(raw.plan), days, events: cleanEvents(raw.events), routines: cleanRoutines(raw.routines), apps: cleanApps(raw.apps), topics: cleanTopics(raw.topics), weeks: cleanWeeks(raw.weeks), priv: cleanPriv(raw.priv), basics: cleanBasics(raw.basics), spend: cleanSpend(raw.spend) };
+    return { settings: cleanSettings(raw.settings), plan: cleanPlan(raw.plan), days, events: cleanEvents(raw.events), routines: cleanRoutines(raw.routines), apps: cleanApps(raw.apps), topics: cleanTopics(raw.topics), weeks: cleanWeeks(raw.weeks), priv: cleanPriv(raw.priv), basics: cleanBasics(raw.basics), spend: cleanSpend(raw.spend), diet: cleanDiet(raw.diet) };
   };
 
   function load() {
@@ -230,7 +243,7 @@
       water: num(x.water, 0, 40, 0),
       cardio: { status: pick(c.status, CARDIO), mins: num(c.mins ?? 60, 0, 300, 60), makeup: !!c.makeup },
       meals: mealsOf(m), dietOk: pick(x.dietOk, DIET),
-      note: str(x.note), mood: num(x.mood, 0, 5, 0), review,
+      note: str(x.note), mood: num(x.mood, 0, 5, 0), nosugar: pick(x.nosugar, SUGAR), review,
       life: Object.fromEntries(Object.entries(obj(x.life)).map(([k, v]) => [safeId(k, ''), num(v, 0, DAY_MIN, 0)]).filter(([k]) => k)),
       // from–to times for a basic on this day, e.g. classes 09:00 to 12:00
       // things that happen on this day only, e.g. Gym 18:00 to 19:00
@@ -256,7 +269,7 @@ ${y}`);
       applied: [...new Set([...a.applied, ...b.applied])],
       water: Math.max(a.water, b.water), cardio: a.cardio.status ? a.cardio : b.cardio,
       meals: Object.fromEntries(Object.keys(MEALS).map(k => [k, a.meals[k] || b.meals[k]])),
-      dietOk: a.dietOk || b.dietOk, sleep: a.sleep.wake ? a.sleep : b.sleep, mood: a.mood || b.mood,
+      dietOk: a.dietOk || b.dietOk, nosugar: a.nosugar || b.nosugar, sleep: a.sleep.wake ? a.sleep : b.sleep, mood: a.mood || b.mood,
       review: a.review.done ? a.review : b.review.done ? b.review
         : { done: false, well: a.review.well || b.review.well, fix: a.review.fix || b.review.fix, rating: a.review.rating || b.review.rating },
     };
@@ -904,6 +917,7 @@ ${y}`);
     ${signedOutCard()}
     ${hero()}
     ${boardHtml(today())}
+    ${mealsCard(today())}
     ${quickSpend(today())}
     ${cardioQuick(today())}
     ${nudge()}
@@ -1045,11 +1059,12 @@ ${y}`);
       <div class="card-head"><div><h2>Diet</h2><span class="muted">What you actually ate</span></div></div>
       <div class="meals">${Object.entries(MEALS).map(([k, v]) => { const mp = mealPhotos(d, k); return `<div class="meal">
         <label><span>${v}</span>
-        <textarea rows="1" data-in="meal" data-d="${d}" data-k="${k}" placeholder="${esc(db.plan[k] ? 'Plan: ' + db.plan[k] : k === 'n' ? 'Night mess, maggi, milk…' : 'What did you eat?')}">${esc(x.meals[k])}</textarea></label>
+        <textarea rows="1" data-in="meal" data-d="${d}" data-k="${k}" placeholder="${esc(planFor(d, k) ? 'Plan: ' + planFor(d, k) : k === 'n' ? 'Night mess, maggi, milk…' : 'What did you eat?')}">${esc(x.meals[k])}</textarea></label>
         <div class="mphotos">${mp.map(p => `<span class="ph"><button class="ph-open" data-act="photoOpen" aria-label="Open ${v} photo"><img src="${esc(p.img)}" alt=""></button><button class="ph-x" data-act="photoDel" data-k="${p.k}" aria-label="Remove ${v} photo">×</button></span>`).join('')}
           ${mp.length < MAX_MEAL_PHOTOS ? `<label class="ph add" title="Add a photo of your ${v.toLowerCase()}"><input type="file" accept="image/*" multiple data-mphoto data-d="${d}" data-k="${k}" hidden>${CAM_ICO}<span>${mp.length ? 'More' : 'Photo'}</span></label>` : ''}</div>
       </div>`; }).join('')}</div>
       ${seg('dietOk', d, DIET, x.dietOk)}
+      ${checkRule() ? `<div class="sugar-row"><span>${esc(checkRule())} today?</span>${seg('sugar', d, SUGAR, x.nosugar)}</div>` : ''}
     </section>
 
     <section class="card diary"${hid('diary')}>
@@ -1295,10 +1310,7 @@ ${y}`);
       <div class="card-head"><div><h2>Follow button</h2><span class="muted">Shown on your channel and on every day. It opens this link in a new tab.</span></div></div>
       <label class="field"><span>Your profile link</span><input type="url" inputmode="url" data-in="set" data-k="followUrl" value="${esc(s.followUrl)}" placeholder="instagram.com/yourname" maxlength="300" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
     </section>
-    <section class="card"${on('diet') ? '' : ' hidden'}>
-      <div class="card-head"><div><h2>Diet plan</h2><span class="muted">Shown as a hint on each day's diet card</span></div></div>
-      ${Object.entries(MEALS).map(([k, v]) => `<label class="field"><span>${v}</span><textarea rows="1" data-in="plan" data-k="${k}">${esc(db.plan[k])}</textarea></label>`).join('')}
-    </section>
+    ${dietSettings()}
     ${syncCard()}
     ${familyCard()}
     <section class="card">
@@ -1697,6 +1709,13 @@ ${y}`);
     const due = (key, at) => okClock(at) && !fired.keys.includes(key) && now >= toMin(at) && now < toMin(at) + 180;
     const mark = key => { fired.keys.push(key); try { localStorage.setItem(FIRED_KEY, JSON.stringify(fired)); } catch { /* may repeat */ } };
     if (due('morning', remind.morning)) { mark('morning'); notify('Plan your day', morningBody(), '#today', 'daylog-morning'); }
+    // Meal reminders from this device only when the reminder server isn't sending them here (same tag, so never twice).
+    if (!push.sub && on('diet')) for (const k of Object.keys(MEALS)) {
+      const tm = db.diet.times[k], food = planFor(t, k);
+      if (tm && food && !fired.keys.includes('meal-' + k) && now >= toMin(tm.from) && now < toMin(tm.from) + 45) {
+        mark('meal-' + k); notify(`${MEALS[k]} · ${mealTime(k)}`, food + (db.diet.rule.trim() ? ' · ' + db.diet.rule.trim() : ''), '#home', `daylog-meal-${k}-${t}`);
+      }
+    }
     if (due('night', remind.night)) { mark('night'); if (!peek(t).review.done) notify('Night review', `${counted(peek(t)).filter(k => k.done).length} of ${counted(peek(t)).length} tasks done. Two minutes to close the day.`, '#review', 'daylog-night'); }
   }
   function appCard() {
@@ -1723,6 +1742,68 @@ ${y}`);
   }
 
   // ---------- render ----------
+  // ---------- diet plan, today's meals, no-sugar check and meal reminders ----------
+  const wdOf = d => parse(d).getDay();
+  const planFor = (d, k) => str(db.diet.week[wdOf(d)]?.[k]) || db.plan[k] || '';
+  const clock12 = c => { const [h, m] = c.split(':').map(Number); return `${h % 12 || 12}${m ? ':' + pad(m) : ''} ${h < 12 ? 'AM' : 'PM'}`; };
+  const mealTime = k => { const t = db.diet.times[k]; return t ? clock12(t.from) + (t.to ? '–' + clock12(t.to) : '') : ''; };
+  // The evening check asks about the first rule only ("No sugar"), even when more rules ride along with the meals.
+  const checkRule = () => db.diet.rule.split('·')[0].trim();
+  const sugarStreak = () => { let n = 0, s = peek(today()).nosugar === 'yes' ? today() : add(today(), -1); while (peek(s).nosugar === 'yes') { n++; s = add(s, -1); } return n; };
+
+  function mealsCard(d) {
+    if (viewing || !on('diet')) return '';
+    const ks = Object.keys(MEALS).filter(k => planFor(d, k)), x = peek(d), rule = db.diet.rule.trim(), st = sugarStreak();
+    if (!ks.length && !rule) return '';
+    const now = new Date(), mins = now.getHours() * 60 + now.getMinutes();
+    const end = k => { const t = db.diet.times[k]; return toMin(t.to || t.from) + (t.to ? 0 : 60); };
+    const next = d === today() ? ks.filter(k => db.diet.times[k]).sort((a, b) => toMin(db.diet.times[a].from) - toMin(db.diet.times[b].from)).find(k => mins < end(k)) : null;
+    return `<section class="card meals-today">
+      <div class="card-head"><div><h2>${d === today() ? "Today's meals" : 'Meals'}</h2><span class="muted">${WEEKDAY[wdOf(d)]}${rule ? ' · ' + esc(rule) : ''}</span></div><a class="link" href="#settings">Edit plan</a></div>
+      ${ks.length ? `<ul class="mt-list">${ks.map(k => `<li class="${k === next ? 'next' : ''}"><span class="mt-when"><b>${MEALS[k]}</b>${mealTime(k) ? `<small>${mealTime(k)}</small>` : ''}${k === next ? '<em>Next</em>' : ''}</span><span class="mt-food">${esc(planFor(d, k))}</span></li>`).join('')}</ul>`
+        : '<p class="empty">No plan for today yet. Add one in Settings, or read your diet chart with <a href="#capture">AI capture</a>.</p>'}
+      ${rule ? `<div class="sugar-row"><span>${esc(checkRule())} today?</span>${seg('sugar', d, SUGAR, x.nosugar)}${st ? `<span class="streak-chip">${st} day${st === 1 ? '' : 's'} in a row</span>` : ''}</div>` : ''}
+    </section>`;
+  }
+
+  function dietSettings() {
+    if (!on('diet')) return '';
+    const w = Number.isInteger(state.dw) ? state.dw : wdOf(today()), wk = db.diet.week[w] || {};
+    return `<section class="card diet-set">
+      <div class="card-head"><div><h2>Diet plan</h2><span class="muted">What to eat each day and when. Have a diet chart? Read it with <a href="#capture">AI capture</a>.</span></div></div>
+      <div class="seg wk" role="group" aria-label="Day of the week">${WEEKDAY.map((n, i) => `<button type="button" class="${i === w ? 'on' : ''}" data-act="dietDay" data-v="${i}" aria-pressed="${i === w}">${n.slice(0, 3)}</button>`).join('')}</div>
+      ${Object.entries(MEALS).map(([k, v]) => { const t = db.diet.times[k] || {}; return `<div class="dmeal">
+        <div class="dmeal-h"><b>${v}</b><span class="dtime"><input type="time" data-in="dietTime" data-k="${k}" data-f="from" value="${t.from || ''}" aria-label="${v} starts"><span>to</span><input type="time" data-in="dietTime" data-k="${k}" data-f="to" value="${t.to || ''}" aria-label="${v} ends"></span></div>
+        <textarea rows="1" data-in="dietMeal" data-w="${w}" data-k="${k}" aria-label="${v} on ${WEEKDAY[w]}" placeholder="${esc(db.plan[k] ? 'Every day: ' + db.plan[k] : 'What to eat on ' + WEEKDAY[w])}">${esc(wk[k] || '')}</textarea></div>`; }).join('')}
+      <div class="two">
+        <label class="field"><span>Rule repeated with every meal</span><input type="text" data-in="dietRule" value="${esc(db.diet.rule)}" maxlength="120" placeholder="No sugar"></label>
+        <label class="field"><span>Evening check ("${esc(checkRule() || 'No sugar')} today?") at</span><input type="time" data-in="dietCheck" value="${db.diet.checkAt}"></label>
+      </div>
+      ${pushBlock()}
+      <details class="dplan-old"><summary>Same meal every day (used when a day above is empty)</summary>
+        ${Object.entries(MEALS).map(([k, v]) => `<label class="field"><span>${v}</span><textarea rows="1" data-in="plan" data-k="${k}">${esc(db.plan[k])}</textarea></label>`).join('')}</details>
+    </section>`;
+  }
+
+  // Push: the reminder server (Supabase function "daylog-push") sends meal reminders to every device that turned them on.
+  const pushFn = () => cfg.supabaseUrl + '/functions/v1/daylog-push';
+  const push = { sub: undefined, busy: false, msg: '' };
+  const canPush = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  const b64uBytes = v => { const b = atob((v + '='.repeat((4 - v.length % 4) % 4)).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(b, c => c.charCodeAt(0)); };
+  async function pushRefresh() { try { const reg = await navigator.serviceWorker?.getRegistration(); push.sub = reg ? await reg.pushManager.getSubscription() : null; } catch { push.sub = null; } }
+  function pushBlock() {
+    if (!sync.on) return '';
+    if (push.sub === undefined && canPush()) { push.sub = null; pushRefresh().then(() => { if (state.view === 'settings') render(); }); }
+    const msg = push.msg ? `<p class="muted small" role="status">${esc(push.msg)}</p>` : '';
+    const head = '<span>Meal reminders on this device</span>';
+    if (!canPush()) return `<div class="field">${head}<p class="muted">This browser can't receive reminders.${isIOS() && !standalone() ? ' Add Daylog to your Home Screen first, then open it from there.' : ''}</p></div>`;
+    if (!sync.user) return `<div class="field">${head}<p class="muted">Sign in to get meal reminders on this device.</p></div>`;
+    if (Notification.permission === 'denied') return `<div class="field">${head}<p class="muted">Notifications are blocked for this site. Allow them in your browser's site settings, then come back.</p></div>`;
+    return `<div class="field">${head}${push.sub
+      ? `<div class="row"><span class="okline">On: at each meal time, even when Daylog is closed.</span><button class="btn ghost" data-act="pushTest" ${push.busy ? 'disabled' : ''}>Send a test</button><button class="btn ghost" data-act="pushOff" ${push.busy ? 'disabled' : ''}>Turn off</button></div>`
+      : `<div class="row"><button class="btn" data-act="pushOn" ${push.busy ? 'disabled' : ''}>${push.busy ? 'Turning on…' : 'Turn on meal reminders'}</button></div>`}${msg}</div>`;
+  }
+
   // ---------- AI capture: notes or diary photos -> entries, reviewed before anything is added ----------
   // The reading happens in /api/capture (Vercel), which only answers signed-in accounts it allows. Nothing is
   // added until you tap Add; Add can be undone.
@@ -1741,12 +1822,27 @@ ${y}`);
     ['meals', 'Meals', x => x.text, x => `${MEALS[x.meal] || 'Meal'} · ${dOk(x.date)}`],
     ['health', 'Health', healthText, x => `Health · ${dOk(x.date)}`],
     ['expenses', 'Expenses', x => `${x.item} · ₹${x.amt}`, x => `Expenses · ${dOk(x.date)} · ${SPEND[spendKey(x.cat)] || spendKey(x.cat)}`],
+    ['dietDays', 'Diet plan', x => Object.entries(x.meals).map(([k, v]) => `${MEALS[k]}: ${v}`).join(' · '), x => `Diet plan · every ${WEEKDAY[x.w]}`],
+    ['dietTimes', 'Meal times', x => x.times.map(t => `${MEALS[t.meal]} ${clock12(t.from)}${okClock(t.to) ? '–' + clock12(t.to) : ''}`).join(' · '), () => 'Diet plan · reminder times'],
+    ['dietRules', 'Diet rule', x => x.rule, () => 'Repeated with every meal reminder'],
     ['jobs', 'Placements', x => `${x.company}${x.role ? ' · ' + x.role : ''}`, x => `${JOB[x.status] || 'To apply'}${x.next ? ' · next: ' + x.next : ''}${okDate(x.nextDate) ? ' · ' + nice(x.nextDate) : ''}`],
   ];
   // Something a group item can be added from (a date that parses, a line that isn't empty).
-  const capUsable = (g, x) => !!x && (g === 'jobs' ? !!str(x.company).trim() : okDate(x.date)) && (g !== 'health' || !!healthText(x))
+  const capUsable = (g, x) => !!x && (g === 'jobs' ? !!str(x.company).trim() : g.startsWith('diet') ? true : okDate(x.date)) && (g !== 'health' || !!healthText(x))
     && (g !== 'expenses' || Number(x.amt) > 0);
 
+  // The AI returns a diet chart as flat rows; group them per weekday so each day is one line to keep or drop.
+  const WD_KEY = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
+  function capDiet(r) {
+    const p = obj(r.dietPlan), byW = {};
+    (Array.isArray(p.days) ? p.days : []).forEach(e => { const w = WD_KEY[e?.weekday]; if (w == null || !Object.hasOwn(MEALS, e.meal) || !str(e.text).trim()) return; (byW[w] ||= { w, meals: {} }).meals[e.meal] = str(e.text).trim().slice(0, 400); });
+    r.dietDays = Object.values(byW).sort((a, b) => (a.w + 6) % 7 - (b.w + 6) % 7);
+    const times = (Array.isArray(p.times) ? p.times : []).filter(t => t && Object.hasOwn(MEALS, t.meal) && okClock(t.from));
+    r.dietTimes = times.length ? [{ times }] : [];
+    const rules = (Array.isArray(p.rules) ? p.rules : []).map(v => str(v).trim()).filter(Boolean);
+    r.dietRules = rules.length ? [{ rule: rules.join(' · ').slice(0, 120) }] : [];
+    return r;
+  }
   const captureLink = () => (viewing || !sync.on ? '' : `<a class="card weeklink cap-link" href="#capture"><span class="wl-ico" aria-hidden="true">${ico('capture')}</span>
     <span><b>AI capture</b><span class="muted">Type notes or snap a diary page; it puts each thing in its place</span></span><span class="wl-go" aria-hidden="true">›</span></a>`);
 
@@ -1806,6 +1902,9 @@ ${y}`);
         n++;
       }
       else if (g === 'expenses') { const e = cleanSpend([{ id: uid(), date: x.date, item: x.item, amt: x.amt, cat: spendKey(x.cat), sub: x.sub }])[0]; if (e) { db.spend.push(e); n++; } }
+      else if (g === 'dietDays') { db.diet.week[x.w] = { ...mealsOf(db.diet.week[x.w]), ...x.meals }; n++; }
+      else if (g === 'dietTimes') { for (const t of x.times) db.diet.times[t.meal] = { from: t.from, ...(okClock(t.to) && t.to !== t.from ? { to: t.to } : {}) }; n++; }
+      else if (g === 'dietRules') { db.diet.rule = x.rule; n++; }
       else if (g === 'jobs') { const a = cleanApps([{ id: uid(), company: x.company, role: x.role, status: x.status, next: x.next, nextDate: x.nextDate, updated: today(), ...(x.status && x.status !== 'todo' ? { applied: today() } : {}) }])[0]; if (a) { db.apps.push(a); n++; } }
     });
     return n;
@@ -1959,7 +2058,7 @@ ${y}`);
         });
         const out = await res.json().catch(() => ({}));
         if (!res.ok || !out.result) throw new Error(out.error || (res.status === 404 ? 'AI capture is not set up on this site yet.' : 'Could not read that. Try again.'));
-        cap.result = out.result; cap.left = Number.isFinite(out.left) ? out.left : null;
+        cap.result = capDiet(out.result); cap.left = Number.isFinite(out.left) ? out.left : null;
         cap.keep = new Set(); cap.priv = new Set();
         for (const [g] of CAP_GROUPS) (Array.isArray(out.result[g]) ? out.result[g] : []).forEach((x, i) => {
           if (capUsable(g, x)) cap.keep.add(g + ':' + i);
@@ -1974,10 +2073,10 @@ ${y}`);
     capBack() { cap.result = null; render(); },
     capClear() { cap.text = ''; cap.imgs = []; cap.result = null; cap.err = ''; render(); },
     capAdd() {
-      const before = JSON.stringify(db), n = capApply();
+      const dietOnly = [...cap.keep].every(k => k.startsWith('diet')), before = JSON.stringify(db), n = capApply();
       if (!n) return toast('Nothing could be added');
       cap.text = ''; cap.imgs = []; cap.result = null; cap.keep = new Set(); cap.priv = new Set();
-      commit(); go('board');
+      commit(); go(dietOnly ? 'home' : 'board');
       toast(`Added ${n} item${n === 1 ? '' : 's'}`, () => { db = cleanDb(JSON.parse(before)); commit(); toast('Undone'); });
     },
     editTask({ d, id }) { state.edit = d + ':' + id; state.focus = `form[data-form="editTask"][data-id="${id}"] input[name=text]`; render(); },
@@ -2087,6 +2186,43 @@ ${y}`);
     thumbDel({ d }) { setThumb(d, null); commit(); },
     more() { openMore(); },
     ttab({ v }) { state.ttab = v; render(); },
+    sugar({ d, v }) {
+      const x = day(d); x.nosugar = x.nosugar === v ? '' : v; commit();
+      const st = sugarStreak(); if (x.nosugar === 'yes' && d === today() && st > 1) toast(`${st} days in a row. Keep going!`);
+    },
+    dietDay({ v }) { state.dw = +v; render(); },
+    async pushOn() {
+      push.busy = true; push.msg = ''; render();
+      try {
+        if (await Notification.requestPermission() !== 'granted') throw new Error('Notifications were not allowed.');
+        const res = await fetch(pushFn()), out = await res.json().catch(() => ({}));
+        if (!res.ok || !out.publicKey) throw new Error(out.error || 'Reminders are not set up on the server yet.');
+        const reg = await navigator.serviceWorker.ready;
+        const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uBytes(out.publicKey) });
+        const j = sub.toJSON();
+        const { error } = await sync.client.from('daylog_push').upsert({ endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth,
+          tz: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata' }, { onConflict: 'endpoint' });
+        if (error) throw new Error('Could not save this device: ' + error.message);
+        push.sub = sub; push.msg = 'Meal reminders are on for this device.'; touch();
+      } catch (err) { push.msg = err?.message || 'Could not turn on reminders.'; }
+      push.busy = false; render();
+    },
+    async pushOff() {
+      push.busy = true; render();
+      try { const v = push.sub; if (v) { await sync.client.from('daylog_push').delete().eq('endpoint', v.endpoint); await v.unsubscribe(); } push.sub = null; push.msg = 'Meal reminders are off for this device.'; }
+      catch (err) { push.msg = err?.message || 'Could not turn reminders off.'; }
+      push.busy = false; render();
+    },
+    async pushTest() {
+      push.busy = true; push.msg = ''; render();
+      try {
+        const token = (await sync.client.auth.getSession())?.data?.session?.access_token;
+        const res = await fetch(pushFn(), { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token, apikey: cfg.supabaseAnonKey }, body: JSON.stringify({ action: 'test' }) });
+        const out = await res.json().catch(() => ({}));
+        push.msg = res.ok ? 'Test sent. It should arrive in a few seconds.' : out.error || 'Could not send a test.';
+      } catch { push.msg = 'Could not reach the reminder server.'; }
+      push.busy = false; render();
+    },
     mood({ d, v }) { const x = day(d); x.mood = x.mood === +v ? 0 : +v; commit(); },
     photoDel({ k }) { setPhoto(k, null); commit(); },
     photoOpen(_, el) { const img = el.querySelector('img'); if (img) lightbox(img.src); },
@@ -2327,6 +2463,18 @@ ${y}`);
     title: (el, { d }) => { day(d).title = el.value.trim(); },
     desc: (el, { d }) => { day(d).desc = el.value; },
     note: (el, { d }) => { day(d).note = el.value; },
+    dietMeal: (el, { w, k }) => {
+      if (!/^[0-6]$/.test(w) || !Object.hasOwn(MEALS, k)) return 'local';
+      const m = { ...mealsOf(db.diet.week[w]), [k]: el.value.slice(0, 400) };
+      if (Object.values(m).some(v => v.trim())) db.diet.week[w] = m; else delete db.diet.week[w];
+    },
+    dietTime: (el, { k, f }) => {
+      if (!Object.hasOwn(MEALS, k) || (f !== 'from' && f !== 'to')) return 'local';
+      const t = { ...(db.diet.times[k] || {}) }; if (okClock(el.value)) t[f] = el.value; else delete t[f];
+      if (okClock(t.from)) db.diet.times[k] = okClock(t.to) && t.to !== t.from ? { from: t.from, to: t.to } : { from: t.from }; else delete db.diet.times[k];
+    },
+    dietRule: el => { db.diet.rule = el.value.slice(0, 120); },
+    dietCheck: el => { db.diet.checkAt = okClock(el.value) ? el.value : ''; },
     capText: el => { cap.text = el.value.slice(0, 20000); const b = app.querySelector('[data-act="capRead"]'); if (b && !cap.busy) b.disabled = !cap.text.trim() && !cap.imgs.length; return 'local'; },
     priv: (el, { d }) => { if (el.value.trim()) db.priv[d] = el.value.slice(0, 20000); else delete db.priv[d]; },
     wkwell: (el, { d }) => { db.weeks[d] = { well: el.value, change: db.weeks[d]?.change || '' }; },
@@ -2453,7 +2601,7 @@ ${y}`);
     b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
     return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
   };
-  const metaDoc = x => ({ settings: x.settings, plan: x.plan, events: x.events, routines: x.routines, apps: x.apps, topics: x.topics, weeks: x.weeks, basics: x.basics });
+  const metaDoc = x => ({ settings: x.settings, plan: x.plan, events: x.events, routines: x.routines, apps: x.apps, topics: x.topics, weeks: x.weeks, basics: x.basics, diet: x.diet });
   const BLANK_META = hash(metaDoc(blankDb()));
   // Rows: meta, day:DATE, thumb:DATE, photo:DATE:ID, private:DATE (private rows are never readable by family).
   const isThumb = k => k.startsWith('thumb:'), isPhoto = k => k.startsWith('photo:'), isSpend = k => k.startsWith('private:spend:'), isPriv = k => k.startsWith('private:') && !isSpend(k);
@@ -2477,7 +2625,7 @@ ${y}`);
     if (isPriv(k)) { const d = k.slice(8), t = v?.text; if (okDate(d)) { if (typeof t === 'string' && t.trim()) db.priv[d] = t.slice(0, 20000); else delete db.priv[d]; } return; }
     if (k !== 'meta') { if (okDate(k.slice(4)) && v && typeof v === 'object') db.days[k.slice(4)] = v; return; }
     v = obj(v); db.settings = cleanSettings(v.settings); db.plan = cleanPlan(v.plan); db.events = cleanEvents(v.events);
-    db.routines = cleanRoutines(v.routines); db.apps = cleanApps(v.apps); db.topics = cleanTopics(v.topics); db.weeks = cleanWeeks(v.weeks); db.basics = cleanBasics(v.basics);
+    db.routines = cleanRoutines(v.routines); db.apps = cleanApps(v.apps); db.topics = cleanTopics(v.topics); db.weeks = cleanWeeks(v.weeks); db.basics = cleanBasics(v.basics); db.diet = cleanDiet(v.diet);
   };
   const delDoc = k => { if (isThumb(k)) setThumb(k.slice(6), null); else if (isPhoto(k)) setPhoto(k.slice(6), null); else if (isSpend(k)) setSpend(k.slice(14), []); else if (isPriv(k)) delete db.priv[k.slice(8)]; else if (k !== 'meta') delete db.days[k.slice(4)]; };
 

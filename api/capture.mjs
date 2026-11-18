@@ -69,6 +69,19 @@ const Capture = z.object({
     next: z.string().nullable().describe('The next step, e.g. "OA" or "HR round".'),
     nextDate: day.nullable(),
   })),
+  dietPlan: z.object({
+    days: z.array(z.object({
+      weekday: z.enum(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']),
+      meal: z.enum(['b', 'l', 's', 'd', 'n']).describe('b breakfast, l lunch, s snacks, d dinner, n late-night.'),
+      text: z.string().describe('What to eat, as written (portions included), shortened only if very long.'),
+    })),
+    times: z.array(z.object({
+      meal: z.enum(['b', 'l', 's', 'd', 'n']),
+      from: z.string().describe('Start time as HH:MM, 24-hour.'),
+      to: z.string().nullable().describe('End time as HH:MM, 24-hour.'),
+    })),
+    rules: z.array(z.string()).describe('At most 2 very short rules to repeat with every meal reminder, e.g. "No sugar", "1 chapati or ½ cup rice per meal".'),
+  }).describe('Only for a weekly diet chart or meal plan. Leave every list empty otherwise.'),
   unclear: z.array(z.string()).describe('Anything you could not read or place, quoted briefly so the writer can add it by hand.'),
 });
 
@@ -81,6 +94,7 @@ Put each thing where it belongs:
 - meals, health: what they ate, water, mood, sleep and cardio, only when actually written.
 - expenses: money spent, in rupees, with the closest listed category.
 - jobs: job or internship applications and their next steps.
+- dietPlan: a weekly diet chart or meal plan (what to eat on each weekday, and at what times). It is a plan, not what was eaten, so it never goes in meals. If the writer says they want to cut sugar, include "No sugar" in its rules.
 Rules: never invent anything that is not written. If a word is unreadable, leave it out of the entry and add a short quote to "unclear". If the same thing fits two places, choose the one that is most useful (a task with a hard due date is a deadline). Leave lists empty when nothing fits. Hindi or Hinglish is fine; write entries in the language used.`;
 
 const json = (status, body) => ({ status, body });

@@ -1242,3 +1242,28 @@ body.viewer .grid-feed { grid-template-columns: 1fr; }
 .cap-priv.on { border-color: var(--ink); color: var(--ink); background: var(--raised); }
 .cap-unclear li { padding: 6px 0; color: var(--muted); border-top: 1px solid var(--line); }
 .cap-out .row.end { margin-top: 18px; }
+
+/* ---------- Diet plan: today's meals, no-sugar check, weekly plan ---------- */
+.mt-list { list-style: none; margin: 4px 0 0; padding: 0; }
+.mt-list li { display: grid; grid-template-columns: 112px 1fr; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+.mt-list li:first-child { border-top: 0; }
+.mt-when { display: flex; flex-direction: column; gap: 2px; }
+.mt-when small { color: var(--muted); font-size: 12px; }
+.mt-when em { font-style: normal; font-size: 11px; font-weight: 600; color: var(--accent); text-transform: uppercase; letter-spacing: .05em; }
+.mt-food { overflow-wrap: anywhere; }
+.mt-list li.next { background: color-mix(in srgb, var(--accent) 7%, transparent); margin: 0 -12px; padding: 10px 12px; border-radius: 10px; border-top-color: transparent; }
+.mt-list li.next + li { border-top-color: transparent; }
+.sugar-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.sugar-row > span:first-child { font-weight: 600; }
+.sugar-row .seg { margin: 0; }
+.streak-chip { font-size: 12px; font-weight: 600; color: var(--hi); background: color-mix(in srgb, var(--hi) 12%, transparent); border-radius: 999px; padding: 3px 10px; }
+.diet-set .seg.wk { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); margin-bottom: 8px; }
+.diet-set .seg.wk button { padding-left: 0; padding-right: 0; font-size: 13px; }
+.dmeal { padding: 10px 0; border-top: 1px solid var(--line); }
+.dmeal-h { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.dtime { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
+.dtime input { width: auto; min-width: 0; padding: 4px 6px; }
+.dmeal textarea { width: 100%; }
+.dplan-old { margin-top: 14px; }
+.dplan-old summary { cursor: pointer; color: var(--muted); font-size: 14px; }
+@media (max-width: 420px) { .mt-list li { grid-template-columns: 1fr; gap: 2px; } }

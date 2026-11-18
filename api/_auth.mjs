@@ -1,0 +1,57 @@
+// Shared checks for the AI functions (capture, chat). Files starting with "_" are not routes on Vercel.
+//
+// Who can use AI: only a signed-in Daylog account whose email is in AI_ALLOWED_EMAILS, at most AI_DAILY_LIMIT
+// AI requests a day across capture and chat (default 100). Everyone else is turned away before Claude is called.
+const SUPABASE_URL = process.env.SUPABASE_URL || 'https://kurjdqvchzvlhqwmalme.supabase.co';
+const SUPABASE_KEY = process.env.SUPABASE_ANON_KEY || 'sb_publishable_FRVTi_xRG5_X9lvOma3UUw_-buWAh_d';
+
+export const json = (status, body) => ({ status, body });
+
+// Signed-in Supabase user for this access token, or null.
+async function userFor(token) {
+  const r = await fetch(`${SUPABASE_URL}/auth/v1/user`, { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${token}` } });
+  return r.ok ? r.json() : null;
+}
+
+// Counts one AI request against today's limit, as the user (row-level security applies). Returns the new count.
+async function takeOne(token) {
+  const r = await fetch(`${SUPABASE_URL}/rest/v1/rpc/daylog_ai_take`, {
+    method: 'POST', headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: '{}',
+  });
+  if (!r.ok) throw new Error('usage counter unavailable');
+  return Number(await r.json());
+}
+
+// Returns { error } (a ready response) or { user, left } when the caller may use AI right now.
+export async function allowAI(req, what = 'AI') {
+  if (req.method !== 'POST') return { error: json(405, { error: 'Use POST' }) };
+  if (!process.env.ANTHROPIC_API_KEY) return { error: json(503, { error: 'AI is not set up yet: add ANTHROPIC_API_KEY in Vercel.' }) };
+  const token = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+  if (!token) return { error: json(401, { error: `Sign in to use ${what}.` }) };
+  const user = await userFor(token);
+  if (!user?.email) return { error: json(401, { error: `Sign in again to use ${what}.` }) };
+  const allowed = String(process.env.AI_ALLOWED_EMAILS || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
+  if (!allowed.includes(String(user.email).toLowerCase())) return { error: json(403, { error: `${what} is not turned on for this account.` }) };
+  const limit = Number(process.env.AI_DAILY_LIMIT) || 100;
+  const used = await takeOne(token);
+  if (used > limit) return { error: json(429, { error: `That's ${limit} AI requests today. Try again tomorrow.` }) };
+  return { user, left: Math.max(0, limit - used) };
+}
+
+// Turns a thrown error into a friendly response, logging the detail for Vercel's logs.
+export function failed(err, Anthropic, where) {
+  const status = err instanceof Anthropic.RateLimitError ? 429
+    : err instanceof Anthropic.AuthenticationError ? 503
+    : err instanceof Anthropic.APIError ? 502 : 500;
+  console.error(`${where} failed:`, err?.status ?? '', err?.message ?? err);
+  return json(status, {
+    error: status === 429 ? 'The AI is busy right now. Try again in a minute.'
+      : status === 503 ? 'The AI key in Vercel is not working. Check ANTHROPIC_API_KEY.'
+      : 'Something went wrong. Try again.',
+  });
+}
+
+export function send(res, out) {
+  res.setHeader('Cache-Control', 'no-store');
+  res.status(out.status).json(out.body);
+}

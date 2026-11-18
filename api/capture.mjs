@@ -2,17 +2,12 @@
 // (tasks, deadlines, diary, meals, health, expenses, calendar events, job applications). Nothing is saved here:
 // the app shows the result for review and only adds what the person keeps.
 //
-// Who can use it: only a signed-in Daylog account whose email is listed in AI_ALLOWED_EMAILS, at most
-// AI_DAILY_LIMIT reads a day (default 30). Everyone else is turned away before Claude is called, so it costs nothing.
-//
-// Vercel environment variables: ANTHROPIC_API_KEY (required), AI_ALLOWED_EMAILS (comma-separated, required),
-// AI_DAILY_LIMIT (optional). SUPABASE_URL / SUPABASE_ANON_KEY default to the public values in config.js.
+// Who can use it, and the daily limit: see _auth.mjs (shared with the chat assistant).
 import Anthropic from '@anthropic-ai/sdk';
+import { allowAI, failed, json, send } from './_auth.mjs';
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
 import { z } from 'zod';
 
-const SUPABASE_URL = process.env.SUPABASE_URL || 'https://kurjdqvchzvlhqwmalme.supabase.co';
-const SUPABASE_KEY = process.env.SUPABASE_ANON_KEY || 'sb_publishable_FRVTi_xRG5_X9lvOma3UUw_-buWAh_d';
 const MAX_IMAGES = 4, MAX_TEXT = 20000, MAX_IMAGE_B64 = 1_500_000;
 const IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 
@@ -100,43 +95,15 @@ Put each thing where it belongs:
 - dietPlan: a weekly diet chart or meal plan (what to eat on each weekday, and at what times). It is a plan, not what was eaten, so it never goes in meals. If the writer says they want to cut sugar, include "No sugar" in its rules.
 Rules: never invent anything that is not written. If a word is unreadable, leave it out of the entry and add a short quote to "unclear". If the same thing fits two places, choose the one that is most useful (a task with a hard due date is a deadline). Leave lists empty when nothing fits. Hindi or Hinglish is fine; write entries in the language used.`;
 
-const json = (status, body) => ({ status, body });
-
-// Signed-in Supabase user for this access token, or null.
-async function userFor(token) {
-  const r = await fetch(`${SUPABASE_URL}/auth/v1/user`, { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${token}` } });
-  return r.ok ? r.json() : null;
-}
-
-// Counts this read against today's limit, as the user (row-level security applies). Returns the new count.
-async function takeOne(token) {
-  const r = await fetch(`${SUPABASE_URL}/rest/v1/rpc/daylog_ai_take`, {
-    method: 'POST', headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: '{}',
-  });
-  if (!r.ok) throw new Error('usage counter unavailable');
-  return Number(await r.json());
-}
-
 async function run(req) {
-  if (req.method !== 'POST') return json(405, { error: 'Use POST' });
-  if (!process.env.ANTHROPIC_API_KEY) return json(503, { error: 'AI is not set up yet: add ANTHROPIC_API_KEY in Vercel.' });
-
-  const token = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
-  if (!token) return json(401, { error: 'Sign in to use AI capture.' });
-  const user = await userFor(token);
-  if (!user?.email) return json(401, { error: 'Sign in again to use AI capture.' });
-  const allowed = String(process.env.AI_ALLOWED_EMAILS || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
-  if (!allowed.includes(String(user.email).toLowerCase())) return json(403, { error: 'AI capture is not turned on for this account.' });
+  const ok = await allowAI(req, 'AI capture');
+  if (ok.error) return ok.error;
 
   const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body || {};
   const text = String(body.text || '').slice(0, MAX_TEXT).trim();
   const images = (Array.isArray(body.images) ? body.images : []).slice(0, MAX_IMAGES)
     .filter(i => i && IMAGE_TYPES.has(i.media_type) && typeof i.data === 'string' && i.data.length <= MAX_IMAGE_B64);
   if (!text && !images.length) return json(400, { error: 'Write some notes or add a photo first.' });
-
-  const limit = Number(process.env.AI_DAILY_LIMIT) || 30;
-  const used = await takeOne(token);
-  if (used > limit) return json(429, { error: `That's ${limit} AI reads today. Try again tomorrow.` });
 
   const today = /^\d{4}-\d\d-\d\d$/.test(body.today) ? body.today : new Date().toISOString().slice(0, 10);
   const spendCats = (Array.isArray(body.spendCats) ? body.spendCats : []).map(String).slice(0, 40);
@@ -178,24 +145,11 @@ Spending categories: ${spendCats.join(', ') || 'food, travel, shop, bills, study
     if (!parsed?.success) return json(502, { error: response.stop_reason === 'max_tokens' ? 'That was too much to read at once. Try fewer pages.' : 'Could not understand the AI\'s answer. Try again.' });
     result = parsed.data;
   }
-  return json(200, { result, left: Math.max(0, limit - used) });
+  return json(200, { result, left: ok.left });
 }
 
 export default async function handler(req, res) {
   let out;
-  try {
-    out = await run(req);
-  } catch (err) {
-    const status = err instanceof Anthropic.RateLimitError ? 429
-      : err instanceof Anthropic.AuthenticationError ? 503
-      : err instanceof Anthropic.APIError ? 502 : 500;
-    out = json(status, {
-      error: status === 429 ? 'The AI is busy right now. Try again in a minute.'
-        : status === 503 ? 'The AI key in Vercel is not working. Check ANTHROPIC_API_KEY.'
-        : 'Something went wrong reading that. Try again.',
-    });
-    console.error('capture failed:', err?.status ?? '', err?.message ?? err);
-  }
-  res.setHeader('Cache-Control', 'no-store');
-  res.status(out.status).json(out.body);
+  try { out = await run(req); } catch (err) { out = failed(err, Anthropic, 'capture'); }
+  send(res, out);
 }

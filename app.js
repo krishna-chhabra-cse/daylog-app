@@ -46,6 +46,7 @@
     stats: '<path d="M5 20V10M12 20V4M19 20v-7"/>',
     board: '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8.5 21l1.5-4M15.5 21 14 17M7.5 9h5M7.5 12.5h8.5"/>',
     dsa: '<path d="m8 8-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14"/>',
+    ask: '<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.5 4v-4h0A2.5 2.5 0 0 1 4 13.5z"/><path d="M8.5 8.5h7M8.5 11.5h4.5"/>',
     capture: '<path d="M5 4h9a2 2 0 0 1 2 2v14H7a2 2 0 0 1-2-2z"/><path d="M8 8.5h5M8 12h3"/><path d="M19 3.5l.7 1.6 1.6.7-1.6.7-.7 1.6-.7-1.6-1.6-.7 1.6-.7z"/>',
     money: '<circle cx="12" cy="12" r="9"/><path d="M8.5 7.5h7M8.5 10.5h7M9 7.5c4 0 4 6 0 6h-.5l4.5 4"/>',
     more: '<circle cx="5.5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18.5" cy="12" r="1.6"/>',
@@ -297,7 +298,7 @@ ${y}`);
   const upcoming = () => db.events.filter(e => (e.end || e.date) >= today()).sort((a, b) => a.date.localeCompare(b.date));
 
   // ---------- state + routing ----------
-  const VIEWS_LIST = ['home', 'day', 'today', 'review', 'calendar', 'jobs', 'dsa', 'stats', 'week', 'settings', 'family', 'join', 'board', 'money', 'capture'];
+  const VIEWS_LIST = ['home', 'day', 'today', 'review', 'calendar', 'jobs', 'dsa', 'stats', 'week', 'settings', 'family', 'join', 'board', 'money', 'capture', 'ask'];
   const state = { edit: null, jedit: null, sedit: null, tedit: null, smonth: today().slice(0, 7), sdate: '', sall: false, pday: '', pscope: 'day', jfilter: 'active', view: 'home', date: today(), month: today().slice(0, 7), cmonth: today().slice(0, 7), sel: today(), focus: null, q: '', chip: 'all' };
   function parseHash() {
     const [v, d] = location.hash.slice(1).split('/');
@@ -1257,6 +1258,7 @@ ${y}`);
     return `
     <div class="datebar"><div class="datebar-mid"><h1>Stats</h1><span class="muted">How the last two weeks went</span></div></div>
     ${statTabs('stats')}
+    ${heatmapCard()}
     <div class="tiles n${2 + on('cardio') + on('water')}">
       <div class="tile"><b>${logStreak()}</b><span>day streak</span></div>
       <div class="tile"><b>${avg}</b><span>tasks done, last 7 days</span></div>
@@ -1742,6 +1744,131 @@ ${y}`);
   }
 
   // ---------- render ----------
+  // ---------- streak heatmap (like LeetCode): a year of active days, current and longest streak ----------
+  // A day counts when you did something (didSomething). Darker squares mean more got done that day.
+  const activity = x => x.tasks.filter(t => t.done).length + (x.review.done ? 2 : 0) + (x.note ? 1 : 0) + (x.mood ? 1 : 0) + (x.water ? 1 : 0)
+    + (sleepMins(x) ? 1 : 0) + (x.cardio.status ? 1 : 0) + (x.nosugar === 'yes' ? 1 : 0);
+  const heatLevel = n => (n <= 0 ? 0 : n <= 2 ? 1 : n <= 4 ? 2 : n <= 7 ? 3 : 4);
+  function streakStats() {
+    const active = Object.keys(db.days).filter(d => didSomething(peek(d))).sort();
+    let best = 0, run = 0, prev = null;
+    for (const d of active) { run = prev && diff(d, prev) === 1 ? run + 1 : 1; best = Math.max(best, run); prev = d; }
+    const yearAgo = add(today(), -364);
+    return { current: logStreak(), best, year: active.filter(d => d >= yearAgo && d <= today()).length };
+  }
+  function heatmapCard() {
+    const t = today(), st = streakStats(), start = add(t, -(parse(t).getDay() + 7 * 52));   // a Sunday, 53 columns back
+    const cols = [], months = [];
+    for (let w = 0, d = start; d <= t; w++) {
+      const cells = [];
+      for (let i = 0; i < 7; i++, d = add(d, 1)) {
+        if (d > t) { cells.push('<i class="hm-x"></i>'); continue; }
+        const x = peek(d), on = didSomething(x), n = on ? Math.max(1, activity(x)) : 0;
+        if (parse(d).getDate() === 1) months.push([w, parse(d).toLocaleDateString('en-IN', { month: 'short' })]);
+        cells.push(`<a class="hm l${heatLevel(n)}" href="#day/${d}" title="${nice(d)}: ${on ? `${n} thing${n === 1 ? '' : 's'} done` : 'nothing logged'}" aria-label="${nice(d)}: ${on ? n + ' done' : 'nothing logged'}"></a>`);
+      }
+      cols.push(`<div class="hm-col">${cells.join('')}</div>`);
+    }
+    return `<section class="card heat">
+      <div class="card-head"><div><h2>Streak</h2><span class="muted">${st.year} active day${st.year === 1 ? '' : 's'} in the last year</span></div></div>
+      <div class="heat-stats"><div><b>${st.current}</b><span>current streak</span></div><div><b>${st.best}</b><span>longest streak</span></div></div>
+      <div class="hm-scroll" data-hm><div class="hm-months">${months.map(([w, m]) => `<span style="grid-column:${w + 1}">${m}</span>`).join('')}</div>
+        <div class="hm-grid">${cols.join('')}</div></div>
+      <div class="hm-key" aria-hidden="true"><span>Less</span><i class="hm l0"></i><i class="hm l1"></i><i class="hm l2"></i><i class="hm l3"></i><i class="hm l4"></i><span>More</span></div>
+    </section>`;
+  }
+
+  // ---------- Ask Daylog: chat about your own data (private notes are never sent) ----------
+  const CHAT_KEY = 'daylog.chat';
+  const chat = (() => { let m = []; try { m = JSON.parse(localStorage.getItem(CHAT_KEY) || '[]'); } catch { m = []; }
+    return { msgs: (Array.isArray(m) ? m : []).filter(x => x && (x.role === 'user' || x.role === 'assistant') && typeof x.content === 'string').slice(-40), busy: false, err: '', text: '', left: null }; })();
+  const saveChat = () => { try { localStorage.setItem(CHAT_KEY, JSON.stringify(chat.msgs.slice(-40))); } catch { /* this visit only */ } };
+  const CHAT_IDEAS = ['What is due this week?', 'How did I do on my tasks this week?', 'How many days did I stay off sugar this month?', 'What did I spend the most on this month?', 'What should I focus on tomorrow?', 'How is my sleep lately?'];
+
+  // A compact copy of your data for the assistant: everything except private notes (db.priv) and photos.
+  function chatData() {
+    const t = today(), from = add(t, -150), days = {};
+    for (const d of Object.keys(db.days).sort()) {
+      if (d < from || d > add(t, 60)) continue;
+      const x = peek(d), o = {};
+      if (x.title) o.title = x.title;
+      const tasks = x.tasks.filter(k => !k.dropped).map(k => ({ text: k.text, cat: k.cat, done: k.done, ...(k.due ? { due: k.due } : {}), ...(k.mins ? { mins: k.mins } : {}), ...(k.spent ? { spentMins: k.spent } : {}), ...(k.moved ? { moved: true } : {}) }));
+      if (tasks.length) o.tasks = tasks;
+      if (x.water) o.water = x.water;
+      if (x.sleep.bed || x.sleep.wake) o.sleep = x.sleep;
+      if (x.cardio.status) o.cardio = CARDIO[x.cardio.status];
+      const meals = Object.fromEntries(Object.entries(x.meals).filter(([, v]) => v).map(([k, v]) => [MEALS[k], v]));
+      if (Object.keys(meals).length) o.meals = meals;
+      if (x.dietOk) o.diet = DIET[x.dietOk];
+      if (x.nosugar) o.noSugar = x.nosugar === 'yes';
+      if (x.mood) o.mood = MOOD[x.mood];
+      if (x.note) o.diary = x.note;
+      if (x.review.done || x.review.well || x.review.fix) o.review = { done: x.review.done, wentWell: x.review.well, fixTomorrow: x.review.fix, rating: x.review.rating };
+      if (x.blocks.length) o.extraTimes = x.blocks.map(b => `${b.name} ${b.from}-${b.to}`);
+      if (Object.keys(o).length) days[d] = o;
+    }
+    const spend = db.spend.filter(e => e.date >= from).map(e => ({ date: e.date, item: e.item, amount: e.amt, category: SPEND[e.cat] || e.cat, ...(e.sub ? { sub: e.sub } : {}), ...(e.worth ? { worth: WORTH[e.worth] } : {}) }));
+    const st = streakStats();
+    return JSON.stringify({
+      name: db.settings.name || undefined, waterGoalGlasses: db.settings.waterGoal, monthlyBudget: db.settings.budget,
+      streaks: { currentDays: st.current, longestDays: st.best, noSugarDaysInARow: sugarStreak() },
+      days, events: db.events.map(e => ({ date: e.date, ...(e.end ? { end: e.end } : {}), title: e.title, type: EVT[e.type] })),
+      placements: db.apps.map(a => ({ company: a.company, role: a.role, status: JOB[a.status], next: a.next, nextDate: a.nextDate, applied: a.applied })),
+      dsaTopics: db.topics.map(x => x.name), routines: db.routines.map(r => ({ text: r.text, cat: r.cat, days: r.days.map(n => WEEKDAY[n]) })),
+      timetable: db.basics.map(b => ({ name: b.name, mins: b.mins, ...(b.from ? { usual: `${b.from}-${b.to}` } : {}) })),
+      dietPlan: { byWeekday: Object.fromEntries(Object.entries(db.diet.week).map(([w, m]) => [WEEKDAY[w], Object.fromEntries(Object.entries(m).filter(([, v]) => v).map(([k, v]) => [MEALS[k], v]))])),
+        times: Object.fromEntries(Object.entries(db.diet.times).map(([k, v]) => [MEALS[k], v.from + (v.to ? '-' + v.to : '')])), rule: db.diet.rule },
+      expenses: spend, weekNotes: db.weeks,
+    });
+  }
+
+  // Safe tiny markdown for replies: escape first, then **bold**, bullets and line breaks.
+  const md = text => esc(text).split(/\n{2,}/).map(par => {
+    const lines = par.split('\n'), bullets = lines.every(l => /^\s*([-*•]|\d+\.)\s+/.test(l));
+    const b = v => v.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+    return bullets ? `<ul>${lines.map(l => `<li>${b(l.replace(/^\s*([-*•]|\d+\.)\s+/, ''))}</li>`).join('')}</ul>` : `<p>${b(lines.join('<br>'))}</p>`;
+  }).join('');
+
+  function viewAsk() {
+    const head = `<div class="datebar"><div class="datebar-mid"><h1>Ask Daylog</h1><span class="muted">Questions about your days, answered from your data</span></div></div>`;
+    if (!sync.on) return head + '<section class="card"><p class="empty">Ask Daylog needs sync to be set up on this site.</p></section>';
+    if (!sync.user) return head + `<section class="card">${headless('Sign in to use Ask Daylog')}${authForm()}</section>`;
+    const log = chat.msgs.map(m => `<div class="msg ${m.role === 'user' ? 'me' : 'ai'}">${m.role === 'user' ? esc(m.content).replace(/\n/g, '<br>') : md(m.content)}</div>`).join('');
+    return head + `<section class="card ask">
+      ${chat.msgs.length ? `<div class="chat-log" aria-live="polite">${log}${chat.busy ? '<div class="msg ai typing"><span class="spin" aria-hidden="true"></span> Thinking…</div>' : ''}</div>`
+        : `<div class="ask-empty"><p class="muted">Ask anything about your tasks, deadlines, health, meals, money or placements. Your private notes are never shared with the assistant.</p>
+          <div class="ask-ideas">${CHAT_IDEAS.map(q => `<button type="button" class="chip-b" data-act="askIdea" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>
+          ${chat.busy ? '<p class="muted"><span class="spin" aria-hidden="true"></span> Thinking…</p>' : ''}</div>`}
+      ${chat.err ? `<p class="cap-err" role="alert">${esc(chat.err)}</p>` : ''}
+      <form class="ask-form" data-form="ask">
+        <textarea name="q" rows="2" data-in="askText" placeholder="e.g. What's due before Friday?" maxlength="2000" ${chat.busy ? 'disabled' : ''}>${esc(chat.text)}</textarea>
+        <div class="row end">${chat.msgs.length ? `<button type="button" class="btn ghost" data-act="askClear" ${chat.busy ? 'disabled' : ''}>New chat</button>` : ''}<button class="btn" ${chat.busy ? 'disabled' : ''}>Ask</button></div>
+      </form>
+      <p class="muted small">Answers come from Claude using your Daylog data (not your private notes). They can be wrong, so double-check anything important.${chat.left != null ? ` ${chat.left} AI requests left today.` : ''}</p>
+    </section>`;
+  }
+
+  async function askSend(q) {
+    q = String(q || '').trim(); if (!q || chat.busy) return;
+    const token = (await sync.client?.auth.getSession())?.data?.session?.access_token;
+    if (!token) { chat.err = 'Sign in again to use Ask Daylog.'; return render(); }
+    chat.msgs.push({ role: 'user', content: q.slice(0, 2000) }); chat.text = ''; chat.err = ''; chat.busy = true; saveChat(); render(); scrollChat();
+    try {
+      const res = await fetch('/api/chat', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+        body: JSON.stringify({ messages: chat.msgs.slice(-24), data: chatData(), today: today(), weekday: WEEKDAY[wdOf(today())] }),
+      });
+      const out = await res.json().catch(() => ({}));
+      if (!res.ok || !out.reply) throw new Error(out.error || (res.status === 404 ? 'Ask Daylog is not set up on this site yet.' : 'Could not get an answer. Try again.'));
+      chat.msgs.push({ role: 'assistant', content: out.reply }); chat.left = Number.isFinite(out.left) ? out.left : null; saveChat();
+    } catch (err) {
+      chat.err = navigator.onLine === false ? 'You are offline.' : err.message;
+      chat.text = chat.msgs.pop()?.content || q; saveChat();          // give the question back so it can be sent again
+    }
+    chat.busy = false; render(); scrollChat();
+  }
+  const scrollChat = () => requestAnimationFrame(() => { const l = app.querySelector('.chat-log'); if (l) l.scrollTop = l.scrollHeight; });
+
   // ---------- diet plan, today's meals, no-sugar check and meal reminders ----------
   const wdOf = d => parse(d).getDay();
   const planFor = (d, k) => str(db.diet.week[wdOf(d)]?.[k]) || db.plan[k] || '';
@@ -1910,8 +2037,8 @@ ${y}`);
     return n;
   }
 
-  const VIEWS = { home: viewHome, day: viewDay, today: viewToday, review: viewReview, calendar: viewCalendar, jobs: viewJobs, dsa: viewDsa, stats: viewStats, week: viewWeek, settings: viewSettings, family: viewFamily, join: viewJoin, board: viewBoard, money: viewMoney, capture: viewCapture };
-  const NAV = [['home', 'Home'], ['today', 'Today'], ['board', 'Board'], ['capture', 'AI capture'], ['review', 'Review'], ['calendar', 'Calendar'], ['jobs', 'Placements'], ['money', 'Expenses'], ['stats', 'Stats'], ['settings', 'Settings']];
+  const VIEWS = { home: viewHome, day: viewDay, today: viewToday, review: viewReview, calendar: viewCalendar, jobs: viewJobs, dsa: viewDsa, stats: viewStats, week: viewWeek, settings: viewSettings, family: viewFamily, join: viewJoin, board: viewBoard, money: viewMoney, capture: viewCapture, ask: viewAsk };
+  const NAV = [['home', 'Home'], ['today', 'Today'], ['board', 'Board'], ['capture', 'AI capture'], ['ask', 'Ask Daylog'], ['review', 'Review'], ['calendar', 'Calendar'], ['jobs', 'Placements'], ['money', 'Expenses'], ['stats', 'Stats'], ['settings', 'Settings']];
   // On a phone the bar keeps these four; everything else sits in the More sheet.
   // When someone has shared their days with you, their tab takes Board's place so it is never hidden in More.
   // Mom's view: signed in, follows someone, and has never logged a day herself. Then the app is only their days.
@@ -1934,7 +2061,7 @@ ${y}`);
   function openMore() {
     closeMore();
     const el = document.createElement('div'); el.className = 'sheet-wrap'; el.id = 'more';
-    const sub = { board: "Today's board and every deadline", review: 'Close the day and plan tomorrow', jobs: 'Companies and DSA topics', money: 'What you spent and on what', capture: 'Turn notes or a diary photo into entries', stats: 'Trends and week by week', settings: 'Name, basics, family, sync', family: 'Days shared with you' };
+    const sub = { board: "Today's board and every deadline", review: 'Close the day and plan tomorrow', jobs: 'Companies and DSA topics', money: 'What you spent and on what', capture: 'Turn notes or a diary photo into entries', ask: 'Ask questions about your days', stats: 'Trends and week by week', settings: 'Name, basics, family, sync', family: 'Days shared with you' };
     el.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-label="More sections"><span class="sheet-grip" aria-hidden="true"></span>
       ${sheetItems.map(([v, label]) => `<a href="#${v}" class="sheet-i${v === state.view || ({ dsa: 'jobs', week: 'stats' }[state.view] === v) ? ' on' : ''}">${ico(v)}<span><b>${esc(label)}</b><small>${sub[v] || ''}</small></span></a>`).join('')}</div>`;
     el.addEventListener('click', e => { if (e.target === el || e.target.closest('a')) closeMore(); });
@@ -1966,6 +2093,7 @@ ${y}`);
     app.className = 'v-' + shown;
     app.innerHTML = VIEWS[shown]();
     if (strip) { const c = app.querySelector('.chips'); if (c) c.scrollLeft = strip; }
+    app.querySelectorAll('[data-hm]').forEach(e => { e.scrollLeft = e.scrollWidth; });   // the heatmap opens on today
     // Board, DSA and Week have their own menu items on a wide screen; on a phone their parent tab lights up instead.
     const active = { day: 'home', join: 'family', dsa: 'jobs', week: 'stats' }[state.view] || state.view;
     const parent = PHONE.has(active) ? null : 'more';
@@ -2186,6 +2314,8 @@ ${y}`);
     thumbDel({ d }) { setThumb(d, null); commit(); },
     more() { openMore(); },
     ttab({ v }) { state.ttab = v; render(); },
+    askIdea({ q }) { askSend(q); },
+    askClear() { chat.msgs = []; chat.err = ''; chat.left = null; saveChat(); render(); },
     sugar({ d, v }) {
       const x = day(d); x.nosugar = x.nosugar === v ? '' : v; commit();
       const st = sugarStreak(); if (x.nosugar === 'yes' && d === today() && st > 1) toast(`${st} days in a row. Keep going!`);
@@ -2334,6 +2464,7 @@ ${y}`);
     return { item, amt, cat, date: f.date.value, sub: sub || undefined, worth: worth || undefined };
   };
   const F = {
+    ask(f) { askSend(f.q.value); },
     addTask(f, { d }) {
       const text = f.text.value.trim(); if (!text) return;
       const due = okDate(f.due.value) ? f.due.value : undefined;
@@ -2475,6 +2606,7 @@ ${y}`);
     },
     dietRule: el => { db.diet.rule = el.value.slice(0, 120); },
     dietCheck: el => { db.diet.checkAt = okClock(el.value) ? el.value : ''; },
+    askText: el => { chat.text = el.value; return 'local'; },
     capText: el => { cap.text = el.value.slice(0, 20000); const b = app.querySelector('[data-act="capRead"]'); if (b && !cap.busy) b.disabled = !cap.text.trim() && !cap.imgs.length; return 'local'; },
     priv: (el, { d }) => { if (el.value.trim()) db.priv[d] = el.value.slice(0, 20000); else delete db.priv[d]; },
     wkwell: (el, { d }) => { db.weeks[d] = { well: el.value, change: db.weeks[d]?.change || '' }; },

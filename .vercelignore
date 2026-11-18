@@ -6,3 +6,4 @@ serve.js
 supabase.sql
 .env*
 .gitignore
+README.md

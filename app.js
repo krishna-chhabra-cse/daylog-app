@@ -1240,39 +1240,85 @@ ${y}`);
       </div></section>`;
   }
 
+  // ---------- Stats: streak on top, one period for everything, four habit tiles, one trend chart, one insight ----------
+  const STAT_PERIOD = { week: ['Week', 7], month: ['Month', 30] };
+  const TREND = { tasks: 'Tasks', sleep: 'Sleep', mood: 'Mood', water: 'Water' };
+  const lastN = (n, endAt = today()) => Array.from({ length: n }, (_, i) => add(endAt, i - n + 1));
+  const avgOf = a => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
+
+  // One number per habit over a list of days (null = nothing logged), and how to show it and its change.
+  const HABITS = {
+    tasks: { label: 'Tasks done', ok: () => true, val: ds => { const v = avgOf(ds.map(d => pct(peek(d))).filter(p => p != null)); return v == null ? null : Math.round(v * 100); },
+      show: v => v + '%', delta: d => `${Math.abs(d)}%` },
+    sleep: { label: 'Sleep', ok: () => on('sleep'), val: ds => { const v = avgOf(ds.map(d => sleepMins(peek(d))).filter(Boolean)); return v == null ? null : Math.round(v); },
+      show: v => fmtHM(v), delta: d => (Math.abs(d) < 60 ? `${Math.round(Math.abs(d))}m` : fmtHM(Math.round(Math.abs(d)))) },
+    sugar: { label: 'No sugar', ok: () => !!checkRule(), val: ds => { const n = ds.filter(d => peek(d).nosugar === 'yes').length; return ds.some(d => peek(d).nosugar) ? n : null; },
+      show: (v, n) => `${v} of ${n}`, delta: d => `${Math.abs(d)} day${Math.abs(d) === 1 ? '' : 's'}` },
+    cardio: { label: 'Cardio', ok: () => on('cardio'), val: ds => { const n = ds.filter(d => peek(d).cardio.status === 'done').length; return ds.some(d => peek(d).cardio.status) ? n : null; },
+      show: v => `${v} session${v === 1 ? '' : 's'}`, delta: d => `${Math.abs(d)}` },
+    water: { label: 'Water', ok: () => on('water'), val: ds => { const v = avgOf(ds.map(d => peek(d).water).filter(Boolean)); return v == null ? null : Math.round(v * 10) / 10; },
+      show: v => `${v} glasses`, delta: d => `${Math.round(Math.abs(d) * 10) / 10}` },
+    mood: { label: 'Mood', ok: () => on('mood'), val: ds => { const v = avgOf(ds.map(d => peek(d).mood).filter(Boolean)); return v == null ? null : Math.round(v * 10) / 10; },
+      show: v => MOOD[Math.round(v)] || '–', delta: d => `${Math.round(Math.abs(d) * 10) / 10}` },
+  };
+
+  function habitTiles(n) {
+    const now = lastN(n), before = lastN(n, add(today(), -n));
+    const picks = ['tasks', 'sleep', 'sugar', 'cardio', 'water', 'mood'].filter(k => HABITS[k].ok()).slice(0, 4);
+    return `<div class="stiles">${picks.map(k => {
+      const h = HABITS[k], v = h.val(now), p = h.val(before), d = v != null && p != null ? Math.round((v - p) * 10) / 10 : null;
+      const ch = d == null ? '<span class="sd">no data before</span>' : d === 0 ? '<span class="sd">same</span>'
+        : `<span class="${d > 0 ? 'up' : 'dn'}">${d > 0 ? '↑' : '↓'} ${h.delta(d)}</span>`;
+      return `<div class="stile"><span class="sl">${h.label}</span><b>${v == null ? '–' : h.show(v, n)}</b>${v == null ? '<span class="sd">nothing logged</span>' : ch}</div>`;
+    }).join('')}</div>`;
+  }
+
+  function trendCard(n) {
+    const keys = Object.keys(TREND).filter(k => k === 'tasks' || on(k));
+    const m = keys.includes(state.tm) ? state.tm : 'tasks', days = lastN(n === 7 ? 14 : 30);
+    const val = d => { const x = peek(d); return m === 'tasks' ? (pct(x) == null ? null : pct(x) * 100) : m === 'sleep' ? (sleepMins(x) || null) : m === 'mood' ? (x.mood || null) : (x.water || null); };
+    const top = m === 'tasks' ? 100 : m === 'sleep' ? 600 : m === 'mood' ? 5 : Math.max(db.settings.waterGoal, ...days.map(d => peek(d).water || 0));
+    const label = (d, v) => v == null ? 'nothing logged' : m === 'tasks' ? Math.round(v) + '% done' : m === 'sleep' ? fmtHM(v) + ' sleep' : m === 'mood' ? MOOD[v] : v + ' glasses';
+    const vs = days.map(val), got = vs.filter(v => v != null);
+    const avg = avgOf(got), avgText = avg == null ? 'nothing logged yet' : 'average ' + (m === 'tasks' ? Math.round(avg) + '%' : m === 'sleep' ? fmtHM(Math.round(avg)) : m === 'mood' ? (MOOD[Math.round(avg)] || '') : Math.round(avg * 10) / 10 + ' glasses');
+    return `<section class="card trend">
+      <div class="card-head"><div><h2>Trend</h2><span class="muted">Last ${days.length} days · ${avgText}</span></div></div>
+      <div class="tchips" role="group" aria-label="What to show">${keys.map(k => `<button type="button" class="${k === m ? 'on' : ''}" data-act="trendPick" data-v="${k}" aria-pressed="${k === m}">${TREND[k]}</button>`).join('')}</div>
+      <div class="tbars${days.length > 14 ? ' many' : ''}">${days.map((d, i) => { const v = vs[i];
+        return `<a href="#day/${d}" title="${nice(d)}: ${label(d, v)}" aria-label="${nice(d)}: ${label(d, v)}"><i class="${v == null ? 'none' : ''}" style="height:${v == null ? 3 : Math.max(6, Math.min(100, v / top * 100))}%"></i><span class="${d === today() ? 'now' : ''}">${days.length > 14 && i % 5 !== 4 && d !== today() ? '' : parse(d).getDate()}</span></a>`; }).join('')}</div>
+    </section>`;
+  }
+
+  // One plain sentence from your own data (no AI): the strongest pattern found, or nothing until there is enough.
+  function insight() {
+    const ds = lastN(60).filter(d => db.days[d]).map(d => ({ d, x: peek(d), wd: wdOf(d) })), out = [];
+    const split = (yes, f) => { const a = ds.filter(o => yes(o)).map(f).filter(v => v != null && v !== 0), b = ds.filter(o => !yes(o)).map(f).filter(v => v != null && v !== 0); return a.length >= 3 && b.length >= 3 ? [avgOf(a), avgOf(b)] : null; };
+    if (on('sleep') && on('cardio')) { const r = split(o => o.x.cardio.status === 'done', o => sleepMins(o.x)); if (r && Math.abs(r[0] - r[1]) >= 20) out.push([Math.abs(r[0] - r[1]) / 60, `You sleep ${fmtHM(Math.round(Math.abs(r[0] - r[1])))} ${r[0] > r[1] ? 'more' : 'less'} on days you do cardio.`]); }
+    if (on('mood') && on('sleep')) { const r = split(o => sleepMins(o.x) >= 420, o => o.x.mood); if (r && Math.abs(r[0] - r[1]) >= 0.5) out.push([Math.abs(r[0] - r[1]), `Your mood is ${r[0] > r[1] ? 'better' : 'lower'} on days you sleep 7 hours or more.`]); }
+    if (checkRule()) { const r = split(o => o.wd === 0 || o.wd === 6, o => (o.x.nosugar ? (o.x.nosugar === 'yes' ? 1 : -1) : null)); if (r && Math.abs(r[0] - r[1]) >= 0.4) out.push([Math.abs(r[0] - r[1]), `You stay off sugar ${r[0] > r[1] ? 'more' : 'less'} on weekends than on weekdays.`]); }
+    const byWd = Array.from({ length: 7 }, (_, w) => ds.filter(o => o.wd === w).map(o => pct(o.x)).filter(p => p != null));
+    const ranked = byWd.map((a, w) => [w, a.length >= 2 ? avgOf(a) : null]).filter(([, v]) => v != null).sort((a, b) => b[1] - a[1]);
+    if (ranked.length >= 4 && ranked[0][1] - ranked[ranked.length - 1][1] >= 0.25) out.push([ranked[0][1] - ranked[ranked.length - 1][1], `${WEEKDAY[ranked[0][0]]} is your best day for tasks; ${WEEKDAY[ranked[ranked.length - 1][0]]} is the hardest.`]);
+    out.sort((a, b) => b[0] - a[0]);
+    const text = out[0]?.[1] || 'Keep logging. A pattern from your own days shows up here after a couple of weeks.';
+    return `<section class="card insight"><span class="ins-ico" aria-hidden="true">${ico('review')}</span><p>${esc(text)}${sync.on ? ' <a class="link" href="#ask">Ask Daylog</a>' : ''}</p></section>`;
+  }
+
   function viewStats() {
-    const t = today(), last = n => Array.from({ length: n }, (_, i) => add(t, i - n + 1));
-    const week = last(7).map(d => pct(peek(d))).filter(p => p != null);
-    const avg = week.length ? Math.round(week.reduce((a, b) => a + b, 0) / week.length * 100) + '%' : '–';
-    const ym = t.slice(0, 7);
-    const cardioDone = Object.entries(db.days).filter(([d, x]) => d.startsWith(ym) && x.cardio?.status === 'done').length;
-    const wDays = last(7).map(d => peek(d).water).filter(Boolean);
-    const wAvg = wDays.length ? (wDays.reduce((a, b) => a + b, 0) / wDays.length).toFixed(1).replace(/\.0$/, '') : '–';
-    const cs = cardioStats();
-    const chart = last(14).map(d => {
-      const p = pct(peek(d));
-      return `<a class="col" href="#day/${d}" title="${nice(d)}: ${p == null ? 'no tasks' : Math.round(p * 100) + '%'}">
-        <div class="col-track"><i class="${p == null ? 'none' : p >= .8 ? 'hi' : p >= .5 ? 'mid' : 'lo'}" style="height:${p == null ? 3 : Math.max(6, p * 100)}%"></i></div>
-        <span class="${d === t ? 'now' : ''}">${parse(d).getDate()}</span></a>`;
-    }).join('');
+    const per = STAT_PERIOD[state.sp] ? state.sp : 'week', n = STAT_PERIOD[per][1];
+    const more = [on('time') ? avgTimeCard(lastN(7)) : '', on('mood') ? moodCard(lastN(14)) : '', on('sleep') ? sleepCard(lastN(14)) : '', on('cardio') ? cardioCard() + cardioHistory() : ''].join('');
     return `
-    <div class="datebar"><div class="datebar-mid"><h1>Stats</h1><span class="muted">How the last two weeks went</span></div></div>
-    ${statTabs('stats')}
+    <div class="stats-top"><h1>Stats</h1>
+      <div class="seg pseg" role="group" aria-label="Period">${Object.entries(STAT_PERIOD).map(([k, [l]]) => `<button type="button" class="${k === per ? 'on' : ''}" data-act="statPeriod" data-v="${k}" aria-pressed="${k === per}">${l}</button>`).join('')}</div></div>
     ${heatmapCard()}
-    <div class="tiles n${2 + on('cardio') + on('water')}">
-      <div class="tile"><b>${logStreak()}</b><span>day streak</span></div>
-      <div class="tile"><b>${avg}</b><span>tasks done, last 7 days</span></div>
-      ${on('cardio') ? `<div class="tile"><b>${cardioDone}</b><span>cardio sessions this month</span></div>` : ''}
-      ${on('water') ? `<div class="tile"><b>${wAvg}</b><span>glasses a day, last 7 days</span></div>` : ''}
-    </div>
-    <section class="card">
-      <div class="card-head"><div><h2>Task completion</h2><span class="muted">Last 14 days</span></div></div>
-      <div class="chart">${chart}</div>
-    </section>
-    ${on('time') ? avgTimeCard(last(7)) : ''}
-    ${on('mood') ? moodCard(last(14)) : ''}
-    ${on('sleep') ? sleepCard(last(14)) : ''}
-    ${on('cardio') ? cardioCard() + cardioHistory() : ''}`;
+    <p class="stats-cap">Last ${n} days, compared with the ${n} before</p>
+    ${habitTiles(n)}
+    ${trendCard(n)}
+    ${insight()}
+    <details class="stats-more"${state.smore ? ' open' : ''}><summary>More: time chart, mood, sleep, cardio${on('cardio') ? ' history' : ''}</summary>
+      ${more || '<p class="empty">Nothing more to show yet.</p>'}
+      <a class="card weeklink" href="#week"><span class="wl-ico" aria-hidden="true">${ico('week')}</span><span><b>Week by week</b><span class="muted">Each week's numbers and notes</span></span><span class="wl-go" aria-hidden="true">›</span></a>
+    </details>`;
   }
 
   function viewSettings() {
@@ -1770,8 +1816,8 @@ ${y}`);
       cols.push(`<div class="hm-col">${cells.join('')}</div>`);
     }
     return `<section class="card heat">
-      <div class="card-head"><div><h2>Streak</h2><span class="muted">${st.year} active day${st.year === 1 ? '' : 's'} in the last year</span></div></div>
-      <div class="heat-stats"><div><b>${st.current}</b><span>current streak</span></div><div><b>${st.best}</b><span>longest streak</span></div></div>
+      <div class="heat-line"><span class="flame" aria-hidden="true">🔥</span><b>${st.current}</b><span>day streak</span></div>
+      <p class="heat-sub">Best ${st.best} · ${st.year} active day${st.year === 1 ? '' : 's'} this year</p>
       <div class="hm-scroll" data-hm><div class="hm-months">${months.map(([w, m]) => `<span style="grid-column:${w + 1}">${m}</span>`).join('')}</div>
         <div class="hm-grid">${cols.join('')}</div></div>
       <div class="hm-key" aria-hidden="true"><span>Less</span><i class="hm l0"></i><i class="hm l1"></i><i class="hm l2"></i><i class="hm l3"></i><i class="hm l4"></i><span>More</span></div>
@@ -2314,6 +2360,8 @@ ${y}`);
     thumbDel({ d }) { setThumb(d, null); commit(); },
     more() { openMore(); },
     ttab({ v }) { state.ttab = v; render(); },
+    statPeriod({ v }) { state.sp = v; render(); },
+    trendPick({ v }) { state.tm = v; render(); },
     askIdea({ q }) { askSend(q); },
     askClear() { chat.msgs = []; chat.err = ''; chat.left = null; saveChat(); render(); },
     sugar({ d, v }) {
@@ -2709,7 +2757,7 @@ ${y}`);
   });
   document.addEventListener('keydown', e => { if (e.key === 'Escape') closeMore(); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && (state.edit || state.jedit || state.sedit || state.tedit)) { state.edit = state.jedit = state.sedit = state.tedit = null; render(); } });
-  document.addEventListener('toggle', e => { if (e.target.matches?.('details.addjob')) state.jopen = e.target.open; }, true);
+  document.addEventListener('toggle', e => { if (e.target.matches?.('details.addjob')) state.jopen = e.target.open; if (e.target.matches?.('details.stats-more')) state.smore = e.target.open; }, true);
   window.addEventListener('hashchange', () => { if (parseHash()) { state.edit = null; state.jedit = null; state.sedit = null; render(); app.classList.add('enter'); window.scrollTo(0, 0); } });
 
   // ---------- sync (Supabase) ----------

@@ -16,15 +16,18 @@ const SUPABASE_KEY = process.env.SUPABASE_ANON_KEY || 'sb_publishable_FRVTi_xRG5
 const MAX_IMAGES = 4, MAX_TEXT = 20000, MAX_IMAGE_B64 = 1_500_000;
 const IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 
+// Optional fields are plain values ("" or 0 = not given) rather than nullable unions: every union makes the
+// constrained-output grammar bigger, and the API rejects grammars that are too large. The app ignores "" and 0.
 const day = z.string().describe('YYYY-MM-DD');
+const opt = (d) => z.string().describe(d + ' Empty string if not given.');
 const Capture = z.object({
   summary: z.string().describe('One short sentence saying what was found, e.g. "3 tasks for this week, 1 exam, a diary entry for Monday".'),
   tasks: z.array(z.object({
     date: day.describe('The day the task should sit on (YYYY-MM-DD). Today if no day is given.'),
     text: z.string(),
     cat: z.enum(['placement', 'study', 'college', 'health', 'personal']),
-    due: day.nullable().describe('Only if the task has a separate due date.'),
-    mins: z.number().int().nullable().describe('Expected minutes, only if stated.'),
+    due: opt('A separate due date (YYYY-MM-DD), only if written.'),
+    mins: z.number().int().describe('Expected minutes, only if stated; 0 otherwise.'),
   })),
   deadlines: z.array(z.object({
     date: day,
@@ -33,7 +36,7 @@ const Capture = z.object({
   })),
   events: z.array(z.object({
     date: day,
-    end: day.nullable().describe('Last day, only for events lasting several days.'),
+    end: opt('Last day (YYYY-MM-DD), only for events lasting several days.'),
     title: z.string(),
     type: z.enum(['holiday', 'home', 'other']).describe('home = a trip home.'),
   })),
@@ -49,25 +52,25 @@ const Capture = z.object({
   })),
   health: z.array(z.object({
     date: day,
-    water: z.number().int().nullable().describe('Glasses of water.'),
-    mood: z.number().int().nullable().describe('1 rough, 2 low, 3 okay, 4 good, 5 great. Only if the writer says how the day felt.'),
-    bed: z.string().nullable().describe('Bedtime as HH:MM, 24-hour.'),
-    wake: z.string().nullable().describe('Wake-up time as HH:MM, 24-hour.'),
-    cardio: z.enum(['done', 'trainer', 'skipped', 'rest']).nullable().describe('done; trainer = the trainer missed the class; skipped = I skipped; rest = holiday.'),
+    water: z.number().int().describe('Glasses of water; 0 if not written.'),
+    mood: z.number().int().describe('1 rough, 2 low, 3 okay, 4 good, 5 great, only if the writer says how the day felt; 0 otherwise.'),
+    bed: opt('Bedtime as HH:MM, 24-hour.'),
+    wake: opt('Wake-up time as HH:MM, 24-hour.'),
+    cardio: opt('One of: done; trainer (the trainer missed the class); skipped (I skipped); rest (holiday).'),
   })),
   expenses: z.array(z.object({
     date: day,
     item: z.string(),
     amt: z.number().describe('Amount in rupees.'),
     cat: z.string().describe('One of the listed spending categories.'),
-    sub: z.string().nullable(),
+    sub: opt('A finer label, e.g. "auto" under travel.'),
   })),
   jobs: z.array(z.object({
     company: z.string(),
-    role: z.string().nullable(),
+    role: opt('The role.'),
     status: z.enum(['todo', 'applied', 'oa', 'interview', 'offer', 'rejected']),
-    next: z.string().nullable().describe('The next step, e.g. "OA" or "HR round".'),
-    nextDate: day.nullable(),
+    next: opt('The next step, e.g. "OA" or "HR round".'),
+    nextDate: opt('Date of the next step (YYYY-MM-DD).'),
   })),
   dietPlan: z.object({
     days: z.array(z.object({
@@ -78,7 +81,7 @@ const Capture = z.object({
     times: z.array(z.object({
       meal: z.enum(['b', 'l', 's', 'd', 'n']),
       from: z.string().describe('Start time as HH:MM, 24-hour.'),
-      to: z.string().nullable().describe('End time as HH:MM, 24-hour.'),
+      to: opt('End time as HH:MM, 24-hour.'),
     })),
     rules: z.array(z.string()).describe('At most 2 very short rules to repeat with every meal reminder, e.g. "No sugar", "1 chapati or ½ cup rice per meal".'),
   }).describe('Only for a weekly diet chart or meal plan. Leave every list empty otherwise.'),
@@ -141,24 +144,41 @@ async function run(req) {
 Spending categories: ${spendCats.join(', ') || 'food, travel, shop, bills, study, health, fun, other'}.`;
 
   const client = new Anthropic();
-  const response = await client.beta.messages.parse({
+  const format = betaZodOutputFormat(Capture);
+  const content = [
+    ...images.map(i => ({ type: 'image', source: { type: 'base64', media_type: i.media_type, data: i.data } })),
+    { type: 'text', text: `${context}\n\n${text ? `Notes:\n${text}` : 'Read the photo(s).'}` },
+  ];
+  const base = {
     model: 'claude-sonnet-5-5',
     max_tokens: 16000,
     betas: ['server-side-fallback-2026-07-01'],
     fallbacks: 'default',                      // if a safety check declines, the API retries on another model
-    output_config: { effort: 'medium', format: betaZodOutputFormat(Capture) },
     system: SYSTEM,
-    messages: [{
-      role: 'user',
-      content: [
-        ...images.map(i => ({ type: 'image', source: { type: 'base64', media_type: i.media_type, data: i.data } })),
-        { type: 'text', text: `${context}\n\n${text ? `Notes:\n${text}` : 'Read the photo(s).'}` },
-      ],
-    }],
-  });
-  if (response.stop_reason === 'refusal') return json(422, { error: 'The AI could not read this one. Try typing it instead.' });
-  if (response.stop_reason === 'max_tokens' || !response.parsed_output) return json(502, { error: 'That was too much to read at once. Try fewer pages.' });
-  return json(200, { result: response.parsed_output, left: Math.max(0, limit - used) });
+  };
+  let result;
+  try {
+    const response = await client.beta.messages.parse({ ...base, output_config: { effort: 'medium', format }, messages: [{ role: 'user', content }] });
+    if (response.stop_reason === 'refusal') return json(422, { error: 'The AI could not read this one. Try typing it instead.' });
+    if (response.stop_reason === 'max_tokens' || !response.parsed_output) return json(502, { error: 'That was too much to read at once. Try fewer pages.' });
+    result = response.parsed_output;
+  } catch (err) {
+    if (!(err instanceof Anthropic.BadRequestError)) throw err;
+    // The output format itself was rejected (e.g. "grammar too large"): ask for the same shape as plain JSON once.
+    console.error('capture: structured output rejected, retrying as plain JSON:', err.message);
+    const response = await client.beta.messages.create({
+      ...base, output_config: { effort: 'medium' },
+      messages: [{ role: 'user', content: [...content, { type: 'text', text: `Reply with only one JSON object, no other text, matching this JSON Schema:\n${JSON.stringify(format.schema)}` }] }],
+    });
+    if (response.stop_reason === 'refusal') return json(422, { error: 'The AI could not read this one. Try typing it instead.' });
+    const raw = response.content.filter(b => b.type === 'text').map(b => b.text).join('');
+    const start = raw.indexOf('{'), end = raw.lastIndexOf('}');
+    let parsed = null;
+    try { parsed = Capture.safeParse(JSON.parse(raw.slice(start, end + 1))); } catch { parsed = null; }
+    if (!parsed?.success) return json(502, { error: response.stop_reason === 'max_tokens' ? 'That was too much to read at once. Try fewer pages.' : 'Could not understand the AI\'s answer. Try again.' });
+    result = parsed.data;
+  }
+  return json(200, { result, left: Math.max(0, limit - used) });
 }
 
 export default async function handler(req, res) {

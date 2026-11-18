@@ -2361,8 +2361,26 @@ ${y}`);
 
   function touch() {
     if (!sync.user) return;
-    clearTimeout(sync.timer); sync.timer = setTimeout(runSync, 1500);
+    clearTimeout(sync.timer); sync.timer = setTimeout(runSync, 800);
   }
+
+  // Live: the server tells this device the moment another device saves a row, and we sync straight away.
+  // The event only carries the key and time (images may be dropped from it), the data itself comes from runSync.
+  // Deletes can't be filtered per user, so they are picked up by the regular checks instead.
+  let live = null, liveTimer = 0;
+  function startLive(uid) {
+    stopLive();
+    const onChange = p => {
+      const r = p?.new || {};
+      if (r.key && Date.parse(r.updated_at) === meta.at[r.key]) return;     // our own upload coming back
+      clearTimeout(liveTimer); liveTimer = setTimeout(runSync, 300);         // several rows in one save: one sync
+    };
+    live = sync.client.channel('daylog:' + uid)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: TABLE, filter: 'user_id=eq.' + uid }, onChange)
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: TABLE, filter: 'user_id=eq.' + uid }, onChange)
+      .subscribe(status => { if (status === 'SUBSCRIBED') runSync(); });     // catch up on anything missed while disconnected
+  }
+  function stopLive() { if (live) { sync.client?.removeChannel(live); live = null; } clearTimeout(liveTimer); }
 
   async function runSync() {
     if (!sync.client || !sync.user) return;
@@ -2681,10 +2699,10 @@ ${y}`);
       sync.user = u;
       if (u) {
         if (meta.uid !== u.id) { meta = { uid: u.id, shadow: {}, at: {} }; saveMeta(); }   // different account: merge, never wipe
-        runSync();
+        runSync(); startLive(u.id);
         claimInvite().then(loadFamily);
       } else {
-        setStatus('out'); resetFamily();
+        setStatus('out'); resetFamily(); stopLive();
         // Signed out without tapping Sign out (the login expired or was ended elsewhere): say so loudly.
         if (was && !sync.signingOut) toast('Signed out — this device stopped syncing. Sign in on Home to send your changes.');
         sync.signingOut = false;

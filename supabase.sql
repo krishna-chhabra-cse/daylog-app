@@ -90,3 +90,7 @@ returns text language sql stable security definer set search_path = '' as $$
 $$;
 revoke execute on function public.daylog_invite_name(text) from public;
 grant execute on function public.daylog_invite_name(text) to anon, authenticated;
+
+-- Instant sync: devices listen for changes to their own rows (Realtime respects the RLS policies above), then
+-- download the changed rows with a normal select. Run once; it errors harmlessly if the table is already added.
+alter publication supabase_realtime add table public.daylog_docs;

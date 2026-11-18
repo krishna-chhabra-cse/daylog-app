@@ -41,6 +41,7 @@
     stats: '<path d="M5 20V10M12 20V4M19 20v-7"/>',
     board: '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8.5 21l1.5-4M15.5 21 14 17M7.5 9h5M7.5 12.5h8.5"/>',
     dsa: '<path d="m8 8-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14"/>',
+    capture: '<path d="M5 4h9a2 2 0 0 1 2 2v14H7a2 2 0 0 1-2-2z"/><path d="M8 8.5h5M8 12h3"/><path d="M19 3.5l.7 1.6 1.6.7-1.6.7-.7 1.6-.7-1.6-1.6-.7 1.6-.7z"/>',
     money: '<circle cx="12" cy="12" r="9"/><path d="M8.5 7.5h7M8.5 10.5h7M9 7.5c4 0 4 6 0 6h-.5l4.5 4"/>',
     more: '<circle cx="5.5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18.5" cy="12" r="1.6"/>',
     family: '<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17.5" cy="9.5" r="2.5"/><path d="M16 14.3c.5-.2 1-.3 1.5-.3 2.5 0 4.5 2 4.5 4.6V20"/>',
@@ -283,7 +284,7 @@ ${y}`);
   const upcoming = () => db.events.filter(e => (e.end || e.date) >= today()).sort((a, b) => a.date.localeCompare(b.date));
 
   // ---------- state + routing ----------
-  const VIEWS_LIST = ['home', 'day', 'today', 'review', 'calendar', 'jobs', 'dsa', 'stats', 'week', 'settings', 'family', 'join', 'board', 'money'];
+  const VIEWS_LIST = ['home', 'day', 'today', 'review', 'calendar', 'jobs', 'dsa', 'stats', 'week', 'settings', 'family', 'join', 'board', 'money', 'capture'];
   const state = { edit: null, jedit: null, sedit: null, tedit: null, smonth: today().slice(0, 7), sdate: '', sall: false, pday: '', pscope: 'day', jfilter: 'active', view: 'home', date: today(), month: today().slice(0, 7), cmonth: today().slice(0, 7), sel: today(), focus: null, q: '', chip: 'all' };
   function parseHash() {
     const [v, d] = location.hash.slice(1).split('/');
@@ -906,6 +907,7 @@ ${y}`);
     ${quickSpend(today())}
     ${cardioQuick(today())}
     ${nudge()}
+    ${captureLink()}
     <div class="chips" role="tablist">${Object.entries(CHIPS).filter(([k]) => k !== 'cardio' || on('cardio')).map(([k, v]) => `<button class="${state.chip === k ? 'on' : ''}" data-act="chip" data-v="${k}" role="tab" aria-selected="${state.chip === k}">${v}</button>`).join('')}</div>
     <div class="grid-feed" id="grid">${gridHtml()}</div>`;
   }
@@ -1721,8 +1723,96 @@ ${y}`);
   }
 
   // ---------- render ----------
-  const VIEWS = { home: viewHome, day: viewDay, today: viewToday, review: viewReview, calendar: viewCalendar, jobs: viewJobs, dsa: viewDsa, stats: viewStats, week: viewWeek, settings: viewSettings, family: viewFamily, join: viewJoin, board: viewBoard, money: viewMoney };
-  const NAV = [['home', 'Home'], ['today', 'Today'], ['board', 'Board'], ['review', 'Review'], ['calendar', 'Calendar'], ['jobs', 'Placements'], ['money', 'Expenses'], ['stats', 'Stats'], ['settings', 'Settings']];
+  // ---------- AI capture: notes or diary photos -> entries, reviewed before anything is added ----------
+  // The reading happens in /api/capture (Vercel), which only answers signed-in accounts it allows. Nothing is
+  // added until you tap Add; Add can be undone.
+  const cap = { text: '', imgs: [], busy: false, err: '', result: null, keep: new Set(), priv: new Set(), left: null };
+  const MAX_CAP_IMGS = 4;
+  const dOk = d => (okDate(d) ? nice(d) : 'no date');
+  const healthText = x => [x.water > 0 ? `${x.water} glass${x.water === 1 ? '' : 'es'} of water` : '', MOOD[x.mood] ? `Mood: ${MOOD[x.mood]}` : '',
+    okClock(x.bed) || okClock(x.wake) ? `Slept ${x.bed || '?'}–${x.wake || '?'}` : '', CARDIO[x.cardio] ? `Cardio: ${CARDIO[x.cardio]}` : ''].filter(Boolean).join(' · ');
+  const spendKey = c => { const k = String(c || '').trim().toLowerCase(); return Object.keys(SPEND).find(s => s === k || SPEND[s].toLowerCase() === k) || String(c || '').trim() || 'other'; };
+  // Each group: [result key, heading, main line, where it goes]
+  const CAP_GROUPS = [
+    ['tasks', 'Tasks', x => x.text, x => `Board · ${dOk(x.date)}${okDate(x.due) ? ' · due ' + nice(x.due) : ''} · ${CATS[x.cat] || 'Personal'}`],
+    ['deadlines', 'Deadlines and exams', x => x.title, x => `Deadline board · ${dOk(x.date)} · ${EVT[x.type] || 'Deadline'}`],
+    ['events', 'Calendar', x => x.title, x => `Calendar · ${dOk(x.date)}${okDate(x.end) ? ' – ' + nice(x.end) : ''} · ${EVT[x.type] || 'Other'}`],
+    ['diary', 'Diary', x => x.text, x => `Diary · ${dOk(x.date)}`],
+    ['meals', 'Meals', x => x.text, x => `${MEALS[x.meal] || 'Meal'} · ${dOk(x.date)}`],
+    ['health', 'Health', healthText, x => `Health · ${dOk(x.date)}`],
+    ['expenses', 'Expenses', x => `${x.item} · ₹${x.amt}`, x => `Expenses · ${dOk(x.date)} · ${SPEND[spendKey(x.cat)] || spendKey(x.cat)}`],
+    ['jobs', 'Placements', x => `${x.company}${x.role ? ' · ' + x.role : ''}`, x => `${JOB[x.status] || 'To apply'}${x.next ? ' · next: ' + x.next : ''}${okDate(x.nextDate) ? ' · ' + nice(x.nextDate) : ''}`],
+  ];
+  // Something a group item can be added from (a date that parses, a line that isn't empty).
+  const capUsable = (g, x) => !!x && (g === 'jobs' ? !!str(x.company).trim() : okDate(x.date)) && (g !== 'health' || !!healthText(x))
+    && (g !== 'expenses' || Number(x.amt) > 0);
+
+  const captureLink = () => (viewing || !sync.on ? '' : `<a class="card weeklink cap-link" href="#capture"><span class="wl-ico" aria-hidden="true">${ico('capture')}</span>
+    <span><b>AI capture</b><span class="muted">Type notes or snap a diary page; it puts each thing in its place</span></span><span class="wl-go" aria-hidden="true">›</span></a>`);
+
+  function viewCapture() {
+    const head = `<div class="datebar"><div class="datebar-mid"><h1>AI capture</h1><span class="muted">Notes or diary pages in, Daylog entries out</span></div></div>`;
+    if (!sync.on) return head + '<section class="card"><p class="empty">AI capture needs sync to be set up on this site.</p></section>';
+    if (!sync.user) return head + `<section class="card">${headless('Sign in to use AI capture')}${authForm()}</section>`;
+    const r = cap.result;
+    const imgs = cap.imgs.map((src, i) => `<span class="cap-img"><img src="${esc(src)}" alt="Page ${i + 1}"><button class="cap-x" data-act="capImgDel" data-i="${i}" aria-label="Remove photo ${i + 1}">×</button></span>`).join('');
+    const input = `<section class="card cap-in">
+      <label class="lbl" for="cap-text">Notes, a to-do list or a diary entry</label>
+      <textarea id="cap-text" rows="6" data-in="capText" placeholder="e.g. Fri: DBMS file due. Mon OA for Zomato. Spent 120 on auto. Today was tiring but the gym felt good…" ${cap.busy ? 'disabled' : ''}>${esc(cap.text)}</textarea>
+      <div class="cap-imgs">${imgs}${cap.imgs.length < MAX_CAP_IMGS ? `<label class="btn ghost cap-add${cap.busy ? ' off' : ''}">${CAM_ICO}<span>${cap.imgs.length ? 'Add another page' : 'Add photos of pages'}</span>
+        <input type="file" accept="image/*" multiple data-capimg hidden ${cap.busy ? 'disabled' : ''}></label>` : ''}</div>
+      ${cap.err ? `<p class="cap-err" role="alert">${esc(cap.err)}</p>` : ''}
+      <div class="row end">${cap.text || cap.imgs.length ? `<button class="btn ghost" data-act="capClear" ${cap.busy ? 'disabled' : ''}>Clear</button>` : ''}
+        <button class="btn big" data-act="capRead" ${cap.busy || (!cap.text.trim() && !cap.imgs.length) ? 'disabled' : ''}>${cap.busy ? '<span class="spin" aria-hidden="true"></span> Reading…' : 'Read it'}</button></div>
+      <p class="muted small">Nothing is added until you check the list and tap Add.${cap.left != null ? ` ${cap.left} reads left today.` : ''}</p>
+    </section>`;
+    if (!r) return head + input;
+    const groups = CAP_GROUPS.map(([g, label, main, where]) => {
+      const rows = (Array.isArray(r[g]) ? r[g] : []).map((x, i) => {
+        const k = g + ':' + i, ok = capUsable(g, x), on = ok && cap.keep.has(k);
+        const priv = g === 'diary' ? `<button class="cap-priv${cap.priv.has(k) ? ' on' : ''}" data-act="capPriv" data-k="${k}" aria-pressed="${cap.priv.has(k)}" title="Private notes are never shown to family">${LOCK_ICO} Private</button>` : '';
+        return `<li class="cap-row${on ? '' : ' off'}"><label><input type="checkbox" data-act="capKeep" data-k="${k}" ${on ? 'checked' : ''} ${ok ? '' : 'disabled'}>
+          <span class="cap-main">${esc(main(x))}</span><span class="cap-where">${esc(g === 'diary' && cap.priv.has(k) ? `Private note · ${dOk(x.date)}` : where(x))}${ok ? '' : ' · can\'t be added (missing date)'}</span></label>${priv}</li>`;
+      }).join('');
+      return rows ? `<section class="cap-group"><h3>${label}</h3><ul>${rows}</ul></section>` : '';
+    }).join('');
+    const n = cap.keep.size, unclear = Array.isArray(r.unclear) ? r.unclear.filter(s => str(s).trim()) : [];
+    return head + `<section class="card cap-out">
+      ${headless(esc(r.summary || 'Here is what it found'))}
+      ${groups || '<p class="empty">Nothing to add from that. Try writing a little more, or a clearer photo.</p>'}
+      ${unclear.length ? `<section class="cap-group cap-unclear"><h3>Couldn't place</h3><ul>${unclear.map(u => `<li>${esc(u)}</li>`).join('')}</ul></section>` : ''}
+      <div class="row end"><button class="btn ghost" data-act="capBack">Edit notes</button><button class="btn big" data-act="capAdd" ${n ? '' : 'disabled'}>Add ${n} item${n === 1 ? '' : 's'}</button></div>
+    </section>`;
+  }
+  const headless = h => `<div class="card-head"><div><h2>${h}</h2></div></div>`;
+
+  // Put the kept items in place. Returns how many were added.
+  function capApply() {
+    const r = cap.result || {}; let n = 0;
+    const both = (a, b, sep = '\n\n') => (a && b ? a + sep + b : a || b);
+    for (const [g] of CAP_GROUPS) (Array.isArray(r[g]) ? r[g] : []).forEach((x, i) => {
+      const k = g + ':' + i; if (!cap.keep.has(k) || !capUsable(g, x)) return;
+      if (g === 'tasks') { const t = cleanTask({ id: uid(), text: str(x.text).trim().slice(0, 200), cat: x.cat, due: x.due, mins: x.mins }, 0); if (t && t.text) { day(x.date).tasks.push(t); n++; } }
+      else if (g === 'deadlines' || g === 'events') { const e = cleanEvents([{ id: uid(), date: x.date, end: x.end, title: str(x.title).trim().slice(0, 140), type: x.type }])[0]; if (e && e.title) { db.events.push(e); n++; } }
+      else if (g === 'diary') { const t = str(x.text).trim(); if (!t) return; if (cap.priv.has(k)) db.priv[x.date] = both(db.priv[x.date] || '', t).slice(0, 20000); else { const y = day(x.date); y.note = both(y.note, t); } n++; }
+      else if (g === 'meals') { if (!Object.hasOwn(MEALS, x.meal) || !str(x.text).trim()) return; const y = day(x.date); y.meals[x.meal] = both(y.meals[x.meal], str(x.text).trim(), '; '); n++; }
+      else if (g === 'health') {
+        const y = day(x.date);
+        if (x.water > 0) y.water = Math.min(30, Math.round(x.water));
+        if (MOOD[x.mood]) y.mood = x.mood;
+        if (okClock(x.bed)) y.sleep.bed = x.bed;
+        if (okClock(x.wake)) y.sleep.wake = x.wake;
+        if (CARDIO[x.cardio]) y.cardio.status = x.cardio;
+        n++;
+      }
+      else if (g === 'expenses') { const e = cleanSpend([{ id: uid(), date: x.date, item: x.item, amt: x.amt, cat: spendKey(x.cat), sub: x.sub }])[0]; if (e) { db.spend.push(e); n++; } }
+      else if (g === 'jobs') { const a = cleanApps([{ id: uid(), company: x.company, role: x.role, status: x.status, next: x.next, nextDate: x.nextDate, updated: today(), ...(x.status && x.status !== 'todo' ? { applied: today() } : {}) }])[0]; if (a) { db.apps.push(a); n++; } }
+    });
+    return n;
+  }
+
+  const VIEWS = { home: viewHome, day: viewDay, today: viewToday, review: viewReview, calendar: viewCalendar, jobs: viewJobs, dsa: viewDsa, stats: viewStats, week: viewWeek, settings: viewSettings, family: viewFamily, join: viewJoin, board: viewBoard, money: viewMoney, capture: viewCapture };
+  const NAV = [['home', 'Home'], ['today', 'Today'], ['board', 'Board'], ['capture', 'AI capture'], ['review', 'Review'], ['calendar', 'Calendar'], ['jobs', 'Placements'], ['money', 'Expenses'], ['stats', 'Stats'], ['settings', 'Settings']];
   // On a phone the bar keeps these four; everything else sits in the More sheet.
   // When someone has shared their days with you, their tab takes Board's place so it is never hidden in More.
   // Mom's view: signed in, follows someone, and has never logged a day herself. Then the app is only their days.
@@ -1745,7 +1835,7 @@ ${y}`);
   function openMore() {
     closeMore();
     const el = document.createElement('div'); el.className = 'sheet-wrap'; el.id = 'more';
-    const sub = { board: "Today's board and every deadline", review: 'Close the day and plan tomorrow', jobs: 'Companies and DSA topics', money: 'What you spent and on what', stats: 'Trends and week by week', settings: 'Name, basics, family, sync', family: 'Days shared with you' };
+    const sub = { board: "Today's board and every deadline", review: 'Close the day and plan tomorrow', jobs: 'Companies and DSA topics', money: 'What you spent and on what', capture: 'Turn notes or a diary photo into entries', stats: 'Trends and week by week', settings: 'Name, basics, family, sync', family: 'Days shared with you' };
     el.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-label="More sections"><span class="sheet-grip" aria-hidden="true"></span>
       ${sheetItems.map(([v, label]) => `<a href="#${v}" class="sheet-i${v === state.view || ({ dsa: 'jobs', week: 'stats' }[state.view] === v) ? ' on' : ''}">${ico(v)}<span><b>${esc(label)}</b><small>${sub[v] || ''}</small></span></a>`).join('')}</div>`;
     el.addEventListener('click', e => { if (e.target === el || e.target.closest('a')) closeMore(); });
@@ -1854,6 +1944,42 @@ ${y}`);
       applyTheme(dark ? 'light' : 'dark'); if (state.view === 'settings') render();
     },
 
+    async capRead() {
+      if (cap.busy) return;
+      const text = cap.text.trim(); if (!text && !cap.imgs.length) return;
+      const token = (await sync.client?.auth.getSession())?.data?.session?.access_token;
+      if (!token) { cap.err = 'Sign in again to use AI capture.'; return render(); }
+      cap.busy = true; cap.err = ''; render();
+      const spendCats = [...new Set([...Object.keys(SPEND), ...db.spend.map(e => e.cat)])];
+      try {
+        const res = await fetch('/api/capture', {
+          method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+          body: JSON.stringify({ text, today: today(), weekday: parse(today()).toLocaleDateString('en-IN', { weekday: 'long' }), spendCats,
+            images: cap.imgs.map(u => ({ media_type: 'image/jpeg', data: u.split(',')[1] || '' })) }),
+        });
+        const out = await res.json().catch(() => ({}));
+        if (!res.ok || !out.result) throw new Error(out.error || (res.status === 404 ? 'AI capture is not set up on this site yet.' : 'Could not read that. Try again.'));
+        cap.result = out.result; cap.left = Number.isFinite(out.left) ? out.left : null;
+        cap.keep = new Set(); cap.priv = new Set();
+        for (const [g] of CAP_GROUPS) (Array.isArray(out.result[g]) ? out.result[g] : []).forEach((x, i) => {
+          if (capUsable(g, x)) cap.keep.add(g + ':' + i);
+          if (g === 'diary' && x.private) cap.priv.add(g + ':' + i);
+        });
+      } catch (err) { cap.err = navigator.onLine === false ? 'You are offline. Connect to read your notes.' : err.message; }
+      cap.busy = false; render();
+    },
+    capKeep({ k }) { if (cap.keep.has(k)) cap.keep.delete(k); else cap.keep.add(k); render(); },
+    capPriv({ k }) { if (cap.priv.has(k)) cap.priv.delete(k); else cap.priv.add(k); render(); },
+    capImgDel({ i }) { cap.imgs.splice(+i, 1); render(); },
+    capBack() { cap.result = null; render(); },
+    capClear() { cap.text = ''; cap.imgs = []; cap.result = null; cap.err = ''; render(); },
+    capAdd() {
+      const before = JSON.stringify(db), n = capApply();
+      if (!n) return toast('Nothing could be added');
+      cap.text = ''; cap.imgs = []; cap.result = null; cap.keep = new Set(); cap.priv = new Set();
+      commit(); go('board');
+      toast(`Added ${n} item${n === 1 ? '' : 's'}`, () => { db = cleanDb(JSON.parse(before)); commit(); toast('Undone'); });
+    },
     editTask({ d, id }) { state.edit = d + ':' + id; state.focus = `form[data-form="editTask"][data-id="${id}"] input[name=text]`; render(); },
     cancelEdit() { state.edit = null; render(); },
     topicTask({ id }) {
@@ -2201,6 +2327,7 @@ ${y}`);
     title: (el, { d }) => { day(d).title = el.value.trim(); },
     desc: (el, { d }) => { day(d).desc = el.value; },
     note: (el, { d }) => { day(d).note = el.value; },
+    capText: el => { cap.text = el.value.slice(0, 20000); const b = app.querySelector('[data-act="capRead"]'); if (b && !cap.busy) b.disabled = !cap.text.trim() && !cap.imgs.length; return 'local'; },
     priv: (el, { d }) => { if (el.value.trim()) db.priv[d] = el.value.slice(0, 20000); else delete db.priv[d]; },
     wkwell: (el, { d }) => { db.weeks[d] = { well: el.value, change: db.weeks[d]?.change || '' }; },
     wkchange: (el, { d }) => { db.weeks[d] = { well: db.weeks[d]?.well || '', change: el.value }; },
@@ -2258,6 +2385,12 @@ ${y}`);
       const a = db.apps.find(k => k.id === el.dataset.id); if (!a || !(el.value in JOB)) return;
       a.status = el.value; a.updated = today(); if (a.status !== 'todo' && !a.applied) a.applied = today();
       commit(); return toast(`${a.company}: ${JOB[a.status]}`);
+    }
+    if (el.matches('[data-capimg]') && el.files.length) {
+      const room = MAX_CAP_IMGS - cap.imgs.length, files = [...el.files].slice(0, Math.max(0, room));
+      if (el.files.length > room) toast(`Up to ${MAX_CAP_IMGS} pages at a time — added ${files.length}`);
+      Promise.all(files.map(f => makePhoto(f).catch(() => null))).then(urls => { cap.imgs.push(...urls.filter(Boolean)); render(); });
+      return;
     }
     if (el.matches('[data-thumb]') && el.files[0]) {
       if (!idb.db) return toast('This browser cannot store images');

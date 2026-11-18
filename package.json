@@ -1,0 +1,15 @@
+{
+  "name": "daylog",
+  "private": true,
+  "description": "Plan the day, log it, review it at night.",
+  "scripts": {
+    "dev": "node serve.js"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "1.4.0",
+    "zod": "4.6.7"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

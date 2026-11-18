@@ -23,6 +23,7 @@ No framework, no build step: one HTML file, one script and one stylesheet.
 | **Calendar & Week** | Month view with events and holidays, and a weekly summary. |
 | **Placements** | Track job applications from *to apply* through OA, interview and offer, and DSA practice by topic. |
 | **Stats** | Your streak, task completion over the last two weeks, cardio sessions this month and water per day. |
+| **AI capture** | Type notes or add photos of handwritten diary pages. Claude reads them and sorts each thing into its place (tasks on the right day, deadlines and exams, diary, meals, health, expenses, calendar, job applications). You review the list, untick anything wrong, and add the rest; Add can be undone. |
 | **Family** | Invite someone with a link. They get a simple read-only feed of your days, built for a phone. Expenses and private notes are never shared. |
 | **Settings** | Turn any tracker off, light or dark theme, reminders, and a full backup to a JSON file (and restore from it). |
 
@@ -71,6 +72,17 @@ Without sync settings Daylog runs fully local: everything stays in that browser.
 
 4. Reload the app, create an account in Settings, and sign in with the same email on your other devices.
 
+## Set up AI capture (optional)
+
+AI capture runs in a Vercel function ([`api/capture.mjs`](api/capture.mjs)) that calls Claude, so the API key never reaches the browser or this repository.
+
+1. Create an API key at [console.anthropic.com](https://console.anthropic.com) and set a monthly spend limit there.
+2. In your Vercel project, add these environment variables:
+   - `ANTHROPIC_API_KEY`: your key.
+   - `AI_ALLOWED_EMAILS`: the Daylog account emails allowed to use it, comma-separated. Everyone else is turned away before Claude is called.
+   - `AI_DAILY_LIMIT` (optional): reads per person per day, default 30.
+3. Redeploy. The usage counter table is created by [`supabase.sql`](supabase.sql).
+
 ## Deploy
 
 It's a static site, so any static host works. This one is deployed on [Vercel](https://vercel.com):
@@ -92,4 +104,5 @@ vercel --prod
 | [`supabase.sql`](supabase.sql) | Database tables, security policies, invite functions and Realtime setup. |
 | [`sw.js`](sw.js) | Service worker for offline use. |
 | [`manifest.webmanifest`](manifest.webmanifest) | Install name, icons and shortcuts. |
-| [`serve.js`](serve.js) | A tiny local server for development. |
+| [`api/capture.mjs`](api/capture.mjs) | The AI capture function (Vercel), with the sign-in, allow-list and daily-limit checks. |
+| [`serve.js`](serve.js) | A tiny local server for development (AI capture needs Vercel to run). |

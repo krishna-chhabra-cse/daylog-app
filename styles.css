@@ -1214,3 +1214,31 @@ body.viewer .grid-feed { grid-template-columns: 1fr; }
 /* Signed out on a device that has entries: a clear warning, not just a dot. */
 .signin-card.warn { border: 1.5px solid var(--danger); background: color-mix(in srgb, var(--danger) 6%, var(--surface)); }
 .signin-card.warn h2 { color: var(--danger); }
+
+/* ---------- AI capture ---------- */
+.cap-in textarea { width: 100%; min-height: 140px; resize: vertical; }
+.cap-in .lbl { display: block; font-weight: 600; margin-bottom: 8px; }
+.cap-imgs { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0; align-items: center; }
+.cap-img { position: relative; width: 84px; height: 84px; border-radius: 10px; overflow: hidden; border: 1px solid var(--line); }
+.cap-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.cap-x { position: absolute; top: 4px; right: 4px; width: 26px; height: 26px; border-radius: 50%; border: 0; background: rgb(0 0 0 / .6); color: #fff; font-size: 16px; line-height: 1; cursor: pointer; }
+.cap-add { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+.cap-add.off { opacity: .5; pointer-events: none; }
+.cap-err { color: var(--danger); font-weight: 500; margin: 8px 0; }
+.small { font-size: 13px; }
+.spin { display: inline-block; width: 14px; height: 14px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; vertical-align: -2px; animation: cap-spin .8s linear infinite; }
+@keyframes cap-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
+.cap-group { margin-top: 18px; }
+.cap-group h3 { font: 600 12px/1.2 var(--sans); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 6px; }
+.cap-group ul { list-style: none; margin: 0; padding: 0; }
+.cap-row { display: flex; align-items: flex-start; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); }
+.cap-row label { flex: 1; display: grid; grid-template-columns: auto 1fr; column-gap: 10px; cursor: pointer; min-width: 0; }
+.cap-row input { grid-row: span 2; margin-top: 3px; width: 18px; height: 18px; accent-color: var(--accent); }
+.cap-main { font-weight: 500; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.cap-where { color: var(--muted); font-size: 13px; }
+.cap-row.off .cap-main { color: var(--muted); text-decoration: line-through; }
+.cap-priv { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; border: 1px solid var(--line); background: none; color: var(--muted); border-radius: 999px; padding: 4px 10px; font: 500 12px var(--sans); cursor: pointer; }
+.cap-priv.on { border-color: var(--ink); color: var(--ink); background: var(--raised); }
+.cap-unclear li { padding: 6px 0; color: var(--muted); border-top: 1px solid var(--line); }
+.cap-out .row.end { margin-top: 18px; }

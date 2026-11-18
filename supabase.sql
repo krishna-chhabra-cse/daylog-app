@@ -94,3 +94,26 @@ grant execute on function public.daylog_invite_name(text) to anon, authenticated
 -- Instant sync: devices listen for changes to their own rows (Realtime respects the RLS policies above), then
 -- download the changed rows with a normal select. Run once; it errors harmlessly if the table is already added.
 alter publication supabase_realtime add table public.daylog_docs;
+
+-- AI capture: a per-user, per-day counter so the AI function can cap how many reads a day it makes.
+create table if not exists public.daylog_ai_usage (
+  user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  day     date not null default current_date,
+  n       integer not null default 0 check (n >= 0),
+  primary key (user_id, day)
+);
+alter table public.daylog_ai_usage enable row level security;
+drop policy if exists "ai usage own rows" on public.daylog_ai_usage;
+create policy "ai usage own rows" on public.daylog_ai_usage for all to authenticated
+  using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
+grant select, insert, update on public.daylog_ai_usage to authenticated;
+
+-- Counts one AI read for the signed-in user today and returns the new total. Runs with the caller's rights (RLS applies).
+create or replace function public.daylog_ai_take()
+returns integer language sql security invoker set search_path = '' as $$
+  insert into public.daylog_ai_usage (user_id, day, n) values ((select auth.uid()), current_date, 1)
+  on conflict (user_id, day) do update set n = public.daylog_ai_usage.n + 1
+  returning n;
+$$;
+revoke execute on function public.daylog_ai_take() from public, anon;
+grant execute on function public.daylog_ai_take() to authenticated;

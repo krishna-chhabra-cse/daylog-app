@@ -215,3 +215,37 @@ select cron.schedule(
        headers := '{"Content-Type":"application/json"}'::jsonb
      ) where exists (select 1 from public.daylog_timers where end_at <= now() + interval '5 seconds') $$
 );
+
+-- ---------- Love from family (added 2026-11-23) ----------
+-- A viewer can send a heart for one of the owner's days. Safe to run again.
+alter table public.daylog_viewers add column if not exists label text check (label is null or char_length(label) <= 30);
+-- The owner may rename a viewer ("Mom"), and change nothing else on that row.
+drop policy if exists "owner names viewers" on public.daylog_viewers;
+create policy "owner names viewers" on public.daylog_viewers for update to authenticated
+  using ((select auth.uid()) = owner_id) with check ((select auth.uid()) = owner_id);
+revoke update on public.daylog_viewers from authenticated;
+grant update (label) on public.daylog_viewers to authenticated;
+
+create table if not exists public.daylog_hearts (
+  owner_id   uuid        not null references auth.users (id) on delete cascade,
+  day        date        not null,
+  viewer_id  uuid        not null default auth.uid() references auth.users (id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (owner_id, day, viewer_id)
+);
+create index if not exists daylog_hearts_viewer_idx on public.daylog_hearts (viewer_id, owner_id);
+alter table public.daylog_hearts enable row level security;
+
+drop policy if exists "hearts visible to both sides" on public.daylog_hearts;
+create policy "hearts visible to both sides" on public.daylog_hearts for select to authenticated
+  using ((select auth.uid()) = owner_id or (select auth.uid()) = viewer_id);
+drop policy if exists "viewers send hearts" on public.daylog_hearts;
+create policy "viewers send hearts" on public.daylog_hearts for insert to authenticated
+  with check ((select auth.uid()) = viewer_id and exists (
+    select 1 from public.daylog_viewers v where v.owner_id = daylog_hearts.owner_id and v.viewer_id = (select auth.uid())));
+drop policy if exists "viewers take back hearts" on public.daylog_hearts;
+create policy "viewers take back hearts" on public.daylog_hearts for delete to authenticated
+  using ((select auth.uid()) = viewer_id);
+
+revoke all on public.daylog_hearts from anon;
+grant select, insert, delete on public.daylog_hearts to authenticated;

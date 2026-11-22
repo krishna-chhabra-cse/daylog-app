@@ -1487,3 +1487,49 @@ button.cc { cursor: pointer; } .cc.now { outline: 2px solid var(--ink); outline-
   .stats-top h1 { font-size: 24px; }
   .msg { max-width: 92%; }
 }
+
+/* ---------- easier to hit and to see ---------- */
+:root { --field: color-mix(in srgb, var(--ink) 40%, var(--bg)); }
+input, select, textarea { border-color: var(--field); }
+input:focus, select:focus, textarea:focus { border-color: var(--ink); }
+@media (max-width: 719px) {
+  .x { width: 44px; height: 44px; }
+  .photos .ph-x { width: 38px; height: 38px; top: 4px; right: 4px; }
+  .tl-step .icon { width: 40px; height: 40px; }
+  .mini { min-height: 40px; }
+}
+
+/* ---------- DSA problem log ---------- */
+.plog { display: grid; gap: 12px; }
+.probform { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 110px 150px auto; gap: 8px; }
+.plog-h { font-size: 13px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; margin-top: 4px; }
+.plist { list-style: none; margin: 0; padding: 0; display: grid; }
+.prow { display: flex; align-items: center; gap: 12px; padding: 9px 0; border-top: 1px solid var(--line); min-width: 0; }
+.prow:first-child { border-top: 0; }
+.pdiff { flex: none; width: 26px; height: 26px; border-radius: 7px; display: grid; place-items: center; font: 600 12.5px/1 var(--mono); color: var(--k); background: color-mix(in srgb, var(--k) 14%, transparent); }
+.d-easy { --k: var(--hi); } .d-medium { --k: var(--mid); } .d-hard { --k: var(--lo); }
+.pname { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.pname a, .pname b { font-weight: 600; overflow-wrap: anywhere; color: var(--ink); }
+.pname a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.pname small { font-size: 12.5px; color: var(--muted); }
+.prow.due .pname small { color: var(--mid); }
+.prow.done .pname a, .prow.done .pname b { color: var(--muted); }
+.prow .t-act { display: flex; align-items: center; gap: 4px; flex: none; }
+@media (max-width: 720px) {
+  .probform { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .probform input[name=name], .probform input[name=link] { grid-column: 1 / -1; }
+  .probform .btn { grid-column: 1 / -1; }
+}
+
+/* ---------- love from family ---------- */
+.pill.heart { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.pill.heart svg { color: var(--muted); transition: transform .2s cubic-bezier(.2, 1.6, .4, 1), color .15s ease; }
+.pill.heart.on { color: var(--lo); border-color: color-mix(in srgb, var(--lo) 40%, var(--line)); background: color-mix(in srgb, var(--lo) 10%, transparent); }
+.pill.heart.on svg { color: var(--lo); transform: scale(1.15); }
+.loved { display: flex; align-items: center; gap: 8px; margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, var(--lo) 9%, transparent); color: var(--ink); font-size: 14px; }
+.loved svg { color: var(--lo); flex: none; }
+.vheart { display: inline-flex; vertical-align: -2px; margin-right: 6px; color: var(--lo); }
+.vheart svg { width: 14px; height: 14px; }
+.fam-label { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.fam-label input { height: 32px; padding: 4px 10px; font-size: 14px; max-width: 160px; }
+@media (prefers-reduced-motion: reduce) { .pill.heart svg { transition: none; } }

@@ -88,10 +88,10 @@
   });
   const blankDb = () => ({
     settings: { name: '', waterGoal: 8, glassMl: 250, followUrl: '', restAllowance: 4, off: [], budget: 6000, stepGoal: 8000, nudges: true, morningAt: '08:00', nightAt: '22:00' },
-    priv: {}, basics: DEFAULT_BASICS.map(b => ({ ...b })),
+    priv: {}, gone: {}, basics: DEFAULT_BASICS.map(b => ({ ...b })),
     plan: mealsOf({}),
     days: {}, events: [], routines: [], apps: [], topics: DEFAULT_TOPICS.map(t => ({ ...t })), weeks: {}, spend: [], diet: blankDiet(), memories: [],
-    goals: [], challenges: [], letters: {}, books: [], future: [],
+    goals: [], challenges: [], letters: {}, books: [], future: [], problems: [],
   });
 
   // Everything read from storage, a backup file or the server goes through these, so a damaged or
@@ -122,6 +122,7 @@
     if (Number.isInteger(t.spent) && t.spent > 0) out.spent = Math.min(t.spent, 1440);
     if (t.topic != null) { const tp = safeId(t.topic, ''); if (tp) out.topic = tp; }
     if (Number.isInteger(t.solved) && t.solved > 0) out.solved = Math.min(t.solved, 500);
+    if (t.pid != null) { const p = safeId(t.pid, ''); if (p) out.pid = p; }
     return out;
   };
   const cleanSettings = v => {
@@ -199,12 +200,25 @@
   const cleanBooks = v => listOf(v, (b, i) => (b && typeof b.title === 'string' && b.title.trim() ? { id: safeId(b.id, 'b' + i), title: b.title.trim().slice(0, 120), status: pick(b.status, BOOK) || 'want', ...(okDate(b.done) ? { done: b.done } : {}) } : null)).slice(0, 200);
   const cleanFuture = v => listOf(v, (f, i) => (f && typeof f.text === 'string' && f.text.trim() && okDate(f.openOn) ? { id: safeId(f.id, 'f' + i), text: f.text.slice(0, 6000), openOn: f.openOn, written: okDate(f.written) ? f.written : '' } : null)).slice(0, 50);
   // Tara's memory: short notes she saves about you. Synced in its own private row, never shown to family.
+  // gone: { id: date deleted }. Kept 90 days, long enough for every device to sync at least once.
+  const cleanGone = v => { const out = {}, keep = iso(new Date(Date.now() - 90 * 864e5)); for (const [k, d] of Object.entries(obj(v))) if (/^[\w-]{1,24}$/.test(k) && okDate(d) && d >= keep) out[k] = d; return out; };
+  // DSA problem log. Each solved problem comes back for revision 3, 7, 21 and 60 days later, then counts as mastered.
+  const DIFF = { easy: 'Easy', medium: 'Medium', hard: 'Hard' };
+  const REVISE = [3, 7, 21, 60];
+  const cleanProblems = v => (Array.isArray(v) ? v : []).map((p, i) => {
+    if (!p || typeof p !== 'object' || typeof p.name !== 'string' || !p.name.trim()) return null;
+    const out = { id: safeId(p.id, 'p' + i), name: p.name.trim().slice(0, 100), diff: pick(p.diff, DIFF) || 'medium', reps: num(p.reps, 0, REVISE.length, 0), added: okDate(p.added) ? p.added : today() };
+    const link = cleanUrl(p.link); if (link) out.link = link;
+    if (p.topic != null) { const tp = safeId(p.topic, ''); if (tp) out.topic = tp; }
+    for (const k of ['next', 'last', 'queued']) if (okDate(p[k])) out[k] = p[k];
+    return out;
+  }).filter(Boolean).slice(-1000);
   const cleanMemories = v => listOf(v, (m, i) => (m && typeof m.text === 'string' && m.text.trim() ? { id: safeId(m.id, 'm' + i), text: m.text.trim().slice(0, 200), at: okDate(m.at) ? m.at : '' } : null)).slice(-80);
   const cleanDb = raw => {
     raw = obj(raw); const days = {};
     for (const [d, x] of Object.entries(obj(raw.days))) if (okDate(d) && x && typeof x === 'object') days[d] = x;
     return { settings: cleanSettings(raw.settings), plan: cleanPlan(raw.plan), days, events: cleanEvents(raw.events), routines: cleanRoutines(raw.routines), apps: cleanApps(raw.apps), topics: cleanTopics(raw.topics), weeks: cleanWeeks(raw.weeks), priv: cleanPriv(raw.priv), basics: cleanBasics(raw.basics), spend: cleanSpend(raw.spend), diet: cleanDiet(raw.diet),
-      goals: cleanGoals(raw.goals), challenges: cleanChallenges(raw.challenges), letters: cleanLetters(raw.letters), books: cleanBooks(raw.books), future: cleanFuture(raw.future), memories: cleanMemories(raw.memories) };
+      goals: cleanGoals(raw.goals), challenges: cleanChallenges(raw.challenges), letters: cleanLetters(raw.letters), books: cleanBooks(raw.books), future: cleanFuture(raw.future), memories: cleanMemories(raw.memories), gone: cleanGone(raw.gone), problems: cleanProblems(raw.problems) };
   };
 
   function load() {
@@ -284,12 +298,15 @@
 ${y}`);
   const mergeTask = (x, y) => ({ ...x, done: x.done || y.done, spent: Math.max(x.spent || 0, y.spent || 0) || undefined,
     mins: x.mins || y.mins, due: x.due || y.due, topic: x.topic || y.topic, solved: Math.max(x.solved || 0, y.solved || 0) || undefined });
+  const forget = (...ids) => { const d = today(); for (const id of ids) if (id) db.gone[id] = d; };
+  // Like Array.filter, but every item it removes is remembered as deleted.
+  const dropWhere = (list, keep) => list.filter(x => (keep(x) ? true : (forget(x?.id), false)));
   const mergeDay = (mine, theirs) => {
     const a = fill(mine), b = fill(theirs), theirTask = new Map(b.tasks.map(t => [t.id, t])), ids = new Set(a.tasks.map(t => t.id));
     return {
       ...a, title: a.title || b.title, desc: both(a.desc, b.desc), note: both(a.note, b.note),
       life: { ...b.life, ...a.life }, at: { ...b.at, ...a.at }, blocks: [...a.blocks, ...b.blocks.filter(k => !a.blocks.some(j => j.id === k.id))].slice(0, 12),
-      tasks: [...a.tasks.map(t => (theirTask.has(t.id) ? mergeTask(t, theirTask.get(t.id)) : t)), ...b.tasks.filter(t => !ids.has(t.id))],
+      tasks: [...a.tasks.map(t => (theirTask.has(t.id) ? mergeTask(t, theirTask.get(t.id)) : t)), ...b.tasks.filter(t => !ids.has(t.id))].filter(t => !db.gone[t.id]),
       applied: [...new Set([...a.applied, ...b.applied])],
       water: Math.max(a.water, b.water), cardio: a.cardio.status ? a.cardio : b.cardio,
       meals: Object.fromEntries(Object.keys(MEALS).map(k => [k, a.meals[k] || b.meals[k]])),
@@ -456,9 +473,28 @@ ${y}`);
     }
     return !!x;
   }
+  // Problems due for revision become "Revise: …" tasks on today, once each. Ticking one schedules the next revision.
+  function queueRevisions(d) {
+    if (d !== today() || !db.problems.length) return false;
+    const due = db.problems.filter(p => p.next && p.next <= d && p.queued !== d);
+    if (!due.length) return false;
+    const x = day(d), open = new Set(Object.values(db.days).flatMap(y => (y.tasks || []).filter(t => t.pid && !t.done && !t.dropped && !t.moved).map(t => t.pid)));
+    for (const p of due) {
+      p.queued = d;
+      if (open.has(p.id)) continue;      // still waiting on an earlier day's board
+      x.tasks.push({ id: uid(), text: 'Revise: ' + p.name, cat: 'placement', done: false, pid: p.id, mins: 30, ...(p.topic ? { topic: p.topic } : {}) });
+    }
+    return true;
+  }
+  function revised(pid, undo) {
+    const p = db.problems.find(k => k.id === pid); if (!p) return;
+    if (undo) { p.reps = Math.max(0, p.reps - 1); p.next = today(); return; }
+    p.reps = Math.min(REVISE.length, p.reps + 1); p.last = today();
+    if (p.reps >= REVISE.length) delete p.next; else p.next = add(today(), REVISE[p.reps]);
+  }
   // Stopping a repeat also clears the copies already waiting on later days that you have not touched.
   function dropFuture(rid) {
-    for (const d of Object.keys(db.days)) if (d > today() && peek(d).tasks.some(t => t.rid === rid && !t.done)) { const x = day(d); x.tasks = x.tasks.filter(t => t.rid !== rid || t.done); }
+    for (const d of Object.keys(db.days)) if (d > today() && peek(d).tasks.some(t => t.rid === rid && !t.done)) { const x = day(d); x.tasks = dropWhere(x.tasks, t => t.rid !== rid || t.done); }
   }
   function makeRoutine(t, key, d) {
     const r = { id: uid(), text: t.text, cat: t.cat, days: DAYSETS[key], start: d, ...(t.mins ? { mins: t.mins } : {}) };
@@ -468,6 +504,7 @@ ${y}`);
   }
 
   // ---------- DSA topics on tasks ----------
+  const HEART_ICO = '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M12 20.5s-7.5-4.6-9.3-9.2C1.4 8 3.4 4.5 7 4.5c2 0 3.6 1.1 5 3 1.4-1.9 3-3 5-3 3.6 0 5.6 3.5 4.3 6.8-1.8 4.6-9.3 9.2-9.3 9.2z"/></svg>';
   const HASH_ICO = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M9 4 7 20M17 4l-2 16M4.5 9h16M3.5 15h16"/></svg>';
   const TICK_ICO = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>';
   const topicName = id => db.topics.find(t => t.id === id)?.name || '';
@@ -554,8 +591,9 @@ ${y}`);
   function vcard(d) {
     const x = peek(d);
     const f = flairs(x);
+    const loved = viewing ? viewing.hearts?.has(d) : fam.hearts[d]?.length;
     return `<a class="vcard" href="${dayHref(d)}">${thumb(d, x)}
-      <div class="vbody"><h3>${esc(titleOf(d, x))}</h3>
+      <div class="vbody"><h3>${loved ? `<span class="vheart" title="${viewing ? 'You sent love' : 'Family sent love'}">${HEART_ICO}</span>` : ''}${esc(titleOf(d, x))}</h3>
         <p class="vmeta">${rel(d)} · ${nice(d, { day: 'numeric', month: 'short', year: 'numeric' })}</p>
         ${f ? `<p class="flairs">${f}</p>` : ''}</div></a>`;
   }
@@ -996,8 +1034,9 @@ ${y}`);
           </div>
           <div class="watch-actions">
             ${older || newer ? `<span class="pill-pair">${older ? `<a class="pill" href="${dayHref(older)}" aria-label="Older day" title="Older day">‹</a>` : ''}${newer ? `<a class="pill" href="${dayHref(newer)}" aria-label="Newer day" title="Newer day">›</a>` : ''}</span>` : ''}
-            ${viewing ? `<a class="pill" href="#family">All days</a>` : `<a class="pill" href="#review/${d}">Review</a><a class="pill" href="#today/${d}">Edit</a>`}</div>
+            ${viewing ? `${viewing.heartsOk ? `<button class="pill heart${viewing.hearts.has(d) ? ' on' : ''}" data-act="heart" data-d="${d}" aria-pressed="${viewing.hearts.has(d)}">${HEART_ICO}<span>${viewing.hearts.has(d) ? 'Love sent' : 'Send love'}</span></button>` : ''}<a class="pill" href="#family">All days</a>` : `<a class="pill" href="#review/${d}">Review</a><a class="pill" href="#today/${d}">Edit</a>`}</div>
         </div>
+        ${viewing ? '' : heartLine(d)}
 
         <section class="descbox">
           <p class="desc-meta">${nice(d, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })} · ${rel(d)}</p>
@@ -1536,6 +1575,31 @@ ${y}`);
     return m;
   }
   const hrs = m => (!m ? '0' : m < 60 ? `${m}m` : fmtHM(m));
+  function problemLog() {
+    const t = today(), ps = db.problems, topicName = id => db.topics.find(x => x.id === id)?.name || '';
+    const due = ps.filter(p => p.next && p.next <= t).sort((a, b) => a.next.localeCompare(b.next));
+    const mastered = ps.filter(p => p.reps >= REVISE.length).length;
+    const when = p => (p.reps >= REVISE.length ? 'Mastered' : !p.next ? '' : p.next <= t ? (p.next < t ? `Revision ${-diff(p.next, t)}d late` : 'Revise today') : `Revise ${rel(p.next).toLowerCase()}`);
+    const row = p => `<li class="prow${p.next && p.next <= t ? ' due' : ''}${p.reps >= REVISE.length ? ' done' : ''}">
+      <span class="pdiff d-${p.diff}" title="${DIFF[p.diff]}">${DIFF[p.diff][0]}</span>
+      <span class="pname">${p.link ? `<a href="${esc(p.link)}" target="_blank" rel="noopener noreferrer">${esc(p.name)}</a>` : `<b>${esc(p.name)}</b>`}
+        <small>${[topicName(p.topic), `${p.reps}/${REVISE.length} revisions`, when(p)].filter(Boolean).map(esc).join(' · ')}</small></span>
+      <span class="t-act">${p.next && p.next <= t ? `<button class="mini" data-act="probRevised" data-id="${p.id}">Revised</button>` : ''}<button class="x" data-act="probDel" data-id="${p.id}" aria-label="Remove ${esc(p.name)}" title="Remove">×</button></span></li>`;
+    const list = [...ps].sort((a, b) => (b.added || '').localeCompare(a.added || '')), shown = state.pall ? list : list.slice(0, 12);
+    return `<section class="card plog">
+      <div class="card-head"><div><h2>Problem log</h2><span class="muted">${ps.length ? `${ps.length} logged · ${due.length} due for revision · ${mastered} mastered` : 'Log each problem you solve. It comes back on your board for revision after 3, 7, 21 and 60 days.'}</span></div></div>
+      <form class="probform" data-form="addProblem">
+        <input name="name" placeholder="Problem name, e.g. Two Sum" maxlength="100" required autocomplete="off" aria-label="Problem name">
+        <input name="link" type="text" inputmode="url" placeholder="Link (optional)" maxlength="300" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Link">
+        <select name="diff" aria-label="Difficulty">${Object.entries(DIFF).map(([k, v]) => `<option value="${k}"${k === 'medium' ? ' selected' : ''}>${v}</option>`).join('')}</select>
+        <select name="topic" aria-label="Topic"><option value="">No topic</option>${db.topics.map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select>
+        <button class="btn">Log it</button>
+      </form>
+      ${due.length ? `<h3 class="plog-h">Due for revision</h3><ul class="plist">${due.map(row).join('')}</ul>` : ''}
+      ${list.length ? `<h3 class="plog-h">All problems</h3><ul class="plist">${shown.map(row).join('')}</ul>
+        ${list.length > 12 ? `<button class="link" data-act="probAll">${state.pall ? 'Show fewer' : `Show all ${list.length}`}</button>` : ''}` : ''}
+    </section>`;
+  }
   function viewDsa() {
     const st = topicStats(), list = db.topics.map(tp => ({ ...tp, ...st[tp.id] }));
     const total = list.reduce((a, x) => a + x.mins, 0), solved = list.reduce((a, x) => a + x.solved, 0), active7 = list.filter(x => x.week > 0).length;
@@ -1559,6 +1623,7 @@ ${y}`);
       <div class="card-head"><div><h2>Needs practice</h2><span class="muted">Not touched for a week or more. Tap one to put it on today's list.</span></div></div>
       <div class="nudge">${weak.map(x => `<button class="nb late" data-act="topicTask" data-id="${x.id}">${HASH_ICO}${esc(x.name)} · ${since(x)}</button>`).join('')}</div>
     </section>` : ''}
+    ${problemLog()}
     <section class="card">
       <div class="card-head"><div><h2>All topics</h2><span class="muted">Light bar: all time · dark bar: last 14 days. Tag a placement or study task with a topic and the timer fills this in.</span></div></div>
       ${list.length ? `<ul class="topics">${rows}</ul>` : '<p class="empty">No topics yet. Add one below.</p>'}
@@ -2246,17 +2311,17 @@ ${y}`);
         if (okMins(op.mins)) t.mins = op.mins;
         return true;
       }
-      if (a === 'delete_task') { const x = day(d); x.tasks = x.tasks.filter(k => k.id !== t.id); return true; }
+      if (a === 'delete_task') { const x = day(d); x.tasks = dropWhere(x.tasks, k => k.id !== t.id); return true; }
       if (a === 'complete_task') {
         const done = op.done !== false; if (t.done === done) return true;
         t.done = done;
-        if (done) { delete t.dropped; if (t.moved) { const y = day(add(d, 1)); y.tasks = y.tasks.filter(k => k.src !== t.id || k.done); delete t.moved; } }
+        if (done) { delete t.dropped; if (t.moved) { const y = day(add(d, 1)); y.tasks = dropWhere(y.tasks, k => k.src !== t.id || k.done); delete t.moved; } }
         return true;
       }
       // Move to tomorrow = the usual "carry" (it shows as moved in the review); any other day is a plain move.
       if (!okDate(op.to) || op.to === d) return false;
       if (op.to === add(d, 1) && !t.done && !t.moved) return carryTask(d, t) || true;
-      const x = day(d); x.tasks = x.tasks.filter(k => k.id !== t.id);
+      const x = day(d); x.tasks = dropWhere(x.tasks, k => k.id !== t.id);
       const { moved, dropped, src, from, ...rest } = t;
       day(op.to).tasks.push({ ...rest, id: uid() });
       return true;
@@ -2268,7 +2333,7 @@ ${y}`);
         const e = cleanEvents([{ id: uid(), date: op.date, end: a === 'add_event' ? op.end : '', title: txt(op.title).slice(0, 140), type }])[0];
         if (!e?.title) return false; db.events.push(e); return true;
       }
-      case 'delete_event': { const n = db.events.length; db.events = db.events.filter(k => k.id !== op.id); return db.events.length < n; }
+      case 'delete_event': { const n = db.events.length; db.events = dropWhere(db.events, k => k.id !== op.id); return db.events.length < n; }
       case 'add_expense': { const e = cleanSpend([{ id: uid(), date: op.date, item: txt(op.item) || 'Expense', amt: op.amt, cat: spendKey(op.spendCat), sub: op.sub }])[0]; if (!e) return false; db.spend.push(e); return true; }
       case 'log_meal': { const y = day(op.date); y.meals[op.meal] = both(y.meals[op.meal], txt(op.text), '; '); return true; }
       case 'log_health': {
@@ -2627,7 +2692,7 @@ ${y}`);
     const want = [today()];
     if (state.view === 'today' || state.view === 'board') want.push(state.date);
     if (state.view === 'review') want.push(state.date, add(state.date, 1));
-    if ([...new Set(want)].map(applyRoutines).some(Boolean)) save();
+    if ([...new Set(want)].map(applyRoutines).concat(queueRevisions(today())).some(Boolean)) save();
     paintNav();
     const vm = viewerMode(), shown = vm && !['settings', 'family', 'join'].includes(state.view) ? 'family' : state.view;
     document.body.classList.toggle('viewer', vm);
@@ -2651,6 +2716,10 @@ ${y}`);
     if (state.jump) {   // after the page's own scroll-to-top, bring the field into view and open the keyboard
       const el = app.querySelector(state.jump); state.jump = null;
       if (el) setTimeout(() => { el.scrollIntoView({ block: 'center' }); el.focus({ preventScroll: true }); }, 80);
+    }
+    else if (state.refocus && Date.now() < state.refocus.until && (!document.activeElement || document.activeElement === document.body)) {
+      const el = app.querySelector(state.refocus.sel); state.refocus = null;
+      el?.focus({ preventScroll: true });
     }
     else if (held) {
       const el = app.querySelector(held.sel);
@@ -2697,10 +2766,11 @@ ${y}`);
   }
   function lightbox(src) {
     const el = document.createElement('div');
-    el.className = 'lightbox'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Photo');
-    el.innerHTML = `<img src="${esc(src)}" alt=""><button class="lb-x" aria-label="Close">×</button>`;
-    const close = () => { el.remove(); document.removeEventListener('keydown', key); };
-    const key = e => { if (e.key === 'Escape') close(); };
+    el.className = 'lightbox'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', 'Photo');
+    el.innerHTML = `<img src="${esc(src)}" alt=""><button class="lb-x" aria-label="Close photo">×</button>`;
+    const back = document.activeElement;
+    const close = () => { el.remove(); document.removeEventListener('keydown', key); back?.focus?.({ preventScroll: true }); };
+    const key = e => { if (e.key === 'Escape') close(); else if (e.key === 'Tab') { e.preventDefault(); el.querySelector('.lb-x').focus(); } };
     el.addEventListener('click', close); document.addEventListener('keydown', key);
     document.body.append(el); el.querySelector('.lb-x').focus();
   }
@@ -2727,7 +2797,7 @@ ${y}`);
       const tp = db.topics.find(k => k.id === id); if (!tp) return;
       const used = topicStats()[id]?.tasks || 0;
       if (used && !confirm(`Remove "${tp.name}"? ${used} task${used === 1 ? ' keeps' : 's keep'} their time but lose the topic tag.`)) return;
-      db.topics = db.topics.filter(k => k.id !== id); commit();
+      db.topics = dropWhere(db.topics, k => k.id !== id); commit();
     },
     wkMove({ n }) { state.date = add(mondayOf(state.date), 7 * n); history.replaceState(null, '', '#week/' + state.date); render(); },
     async install() { if (!installEvt) return; installEvt.prompt(); await installEvt.userChoice.catch(() => {}); installEvt = null; render(); },
@@ -2767,13 +2837,13 @@ ${y}`);
       list.forEach(t => carryTask(prev, findTask(prev, t.id)));
       commit(); toast(`Brought over ${list.length} task${list.length === 1 ? '' : 's'}`);
     },
-    delRoutine({ id }) { const r = db.routines.find(k => k.id === id); db.routines = db.routines.filter(k => k.id !== id); dropFuture(id); commit(); if (r) toast(`Stopped repeating "${r.text}"`); },
+    delRoutine({ id }) { const r = db.routines.find(k => k.id === id); db.routines = dropWhere(db.routines, k => k.id !== id); dropFuture(id); commit(); if (r) toast(`Stopped repeating "${r.text}"`); },
     jfilter({ v }) { state.jfilter = v; render(); },
     jobEdit({ id }) { state.jedit = id; state.focus = `form[data-id="${id}"] [name=company]`; render(); },
     jobCancel() { state.jedit = null; render(); },
     jobDel({ id }) {
       const a = db.apps.find(k => k.id === id); if (!a) return;
-      if (confirm(`Remove ${a.company} from your placements?`)) { db.apps = db.apps.filter(k => k.id !== id); commit(); toast(`Removed ${a.company}`); }
+      if (confirm(`Remove ${a.company} from your placements?`)) { db.apps = dropWhere(db.apps, k => k.id !== id); commit(); toast(`Removed ${a.company}`); }
     },
     followSetup() { state.focus = '[data-k="followUrl"]'; toast('Paste your profile link to switch on the Follow button'); },
 
@@ -2781,15 +2851,16 @@ ${y}`);
       const t = findTask(d, id);
       if (t) {
         t.done = !t.done;
+        if (t.pid) revised(t.pid, !t.done);
         if (t.done) {
           delete t.dropped;
           // done after all: take back the copy that was carried to tomorrow, unless that copy is already ticked off
-          if (t.moved) { const y = day(add(d, 1)); y.tasks = y.tasks.filter(k => k.src !== id || k.done); delete t.moved; }
+          if (t.moved) { const y = day(add(d, 1)); y.tasks = dropWhere(y.tasks, k => k.src !== id || k.done); delete t.moved; }
         }
       }
       commit();
     },
-    delTask({ d, id }) { const x = day(d); x.tasks = x.tasks.filter(t => t.id !== id); commit(); },
+    delTask({ d, id }) { const x = day(d); x.tasks = dropWhere(x.tasks, t => t.id !== id); commit(); },
     carry({ d, id }) {
       const t = findTask(d, id); if (!t) return;
       const added = carryTask(d, t); commit();
@@ -2798,7 +2869,7 @@ ${y}`);
     drop({ d, id }) { const t = findTask(d, id); if (t) t.dropped = true; commit(); },
     undoTask({ d, id }) {
       const t = findTask(d, id); if (!t) return;
-      if (t.moved) { const y = day(add(d, 1)); y.tasks = y.tasks.filter(k => k.src !== id); }
+      if (t.moved) { const y = day(add(d, 1)); y.tasks = dropWhere(y.tasks, k => k.src !== id); }
       delete t.moved; delete t.dropped; commit();
     },
 
@@ -2822,16 +2893,23 @@ ${y}`);
     },
     thumbDel({ d }) { setThumb(d, null); commit(); },
     more() { openMore(); },
+    probRevised({ id }) {
+      revised(id);
+      for (const y of Object.values(db.days)) for (const t of y.tasks || []) if (t.pid === id && !t.done && !t.moved && !t.dropped) t.done = true;   // its board note too
+      commit(); const p = db.problems.find(k => k.id === id); toast(p?.next ? `Next revision ${nice(p.next)}` : 'Mastered. Nice.');
+    },
+    probDel({ id }) { const p = db.problems.find(k => k.id === id); if (!p || !confirm(`Remove "${p.name}" from your problem log?`)) return; db.problems = dropWhere(db.problems, k => k.id !== id); commit(); },
+    probAll() { state.pall = !state.pall; render(); },
     ttab({ v }) { state.ttab = v; render(); },
     statPeriod({ v }) { state.sp = v; render(); },
     briefed() { day(today()).briefed = true; commit(); toast(peek(today()).focus ? `Today's focus: ${peek(today()).focus}` : 'Have a good day'); },
     writeLetter({ w }) { writeLetter(w); },
-    goalDel({ id }) { const g = db.goals.find(x => x.id === id); if (!g || !confirm(`Delete the goal "${g.title}"?`)) return; db.goals = db.goals.filter(x => x.id !== id); commit(); },
+    goalDel({ id }) { const g = db.goals.find(x => x.id === id); if (!g || !confirm(`Delete the goal "${g.title}"?`)) return; db.goals = dropWhere(db.goals, x => x.id !== id); commit(); },
     goalDone({ id }) { const g = db.goals.find(x => x.id === id); if (!g) return; g.done = today(); commit(); toast(`🏆 Goal achieved: ${g.title}`); },
     chTick({ id, d }) { const c = db.challenges.find(x => x.id === id); if (!c || !okDate(d) || d > today()) return; c.ticks = c.ticks.includes(d) ? c.ticks.filter(x => x !== d) : [...c.ticks, d].sort(); commit(); },
-    chDel({ id }) { const c = db.challenges.find(x => x.id === id); if (!c || !confirm(`Remove the challenge "${c.title}"?`)) return; db.challenges = db.challenges.filter(x => x.id !== id); commit(); },
+    chDel({ id }) { const c = db.challenges.find(x => x.id === id); if (!c || !confirm(`Remove the challenge "${c.title}"?`)) return; db.challenges = dropWhere(db.challenges, x => x.id !== id); commit(); },
     bookNext({ id }) { const b = db.books.find(x => x.id === id); if (!b) return; b.status = { want: 'reading', reading: 'done', done: 'want' }[b.status]; if (b.status === 'done') b.done = today(); else delete b.done; commit(); },
-    bookDel({ id }) { db.books = db.books.filter(x => x.id !== id); commit(); },
+    bookDel({ id }) { db.books = dropWhere(db.books, x => x.id !== id); commit(); },
     repMonth({ n }) { const ym = ymShift(state.rmonth || today().slice(0, 7), +n); if (ym <= today().slice(0, 7)) location.hash = '#report/' + ym; },
     async repShare() {
       const text = state.rsummary || '';
@@ -2859,7 +2937,7 @@ ${y}`);
     askClear() { stopSpeaking(); chat.tap = null; chat.phone = new Set(); chat.msgs = []; chat.err = ''; chat.left = null; chat.undo = null; chat.imgs = []; saveChat(); render(); },
     aiMic() { micToggle(); },
     aiMode({ v }) { if (!['text', 'voice', 'both'].includes(v)) return; voice.mode = v; saveVoice(); if (v === 'text') stopSpeaking(); render(); },
-    memForget({ id }) { db.memories = db.memories.filter(m => m.id !== id); commit(); },
+    memForget({ id }) { db.memories = dropWhere(db.memories, m => m.id !== id); commit(); },
     memClear() { if (confirm(`Make ${her()} forget everything she remembers about you?`)) { db.memories = []; commit(); toast('Done. She starts fresh.'); } },
     aiPace({ v }) { if (!Object.hasOwn(PACE, v)) return; voice.pace = v; saveVoice(); render(); },
     aiLang({ v }) { voice.lang = v === 'hi-IN' ? 'hi-IN' : 'en-IN'; saveVoice(); render(); },
@@ -2958,8 +3036,9 @@ ${y}`);
       if (next === b.mins) delete x.life[id]; else x.life[id] = next;
       commit();
     },
-    basicDel({ id }) { db.basics = db.basics.filter(b => b.id !== id); commit(); },
+    basicDel({ id }) { db.basics = dropWhere(db.basics, b => b.id !== id); commit(); },
     famInvite() { famInvite(); },
+    heart({ d }) { const o = famOwner(); if (o && sync.user) toggleHeart(o, d); },
     famRemove({ code, who }) { if (confirm(who ? `Stop sharing your days with ${who}?` : 'Cancel this invite link?')) famRemove(code); },
     famCopy({ code }) { famShare(code, false); },
     famShare({ code }) { famShare(code, true); },
@@ -2968,7 +3047,7 @@ ${y}`);
 
     calMove({ n }) { const [y, m] = state.month.split('-').map(Number); const d = new Date(y, m - 1 + +n, 1); state.month = iso(d).slice(0, 7); render(); },
     calSel({ d }) { state.sel = d; render(); },
-    delEvent({ id }) { db.events = db.events.filter(e => e.id !== id); commit(); },
+    delEvent({ id }) { db.events = dropWhere(db.events, e => e.id !== id); commit(); },
 
     track({ v }) {
       if (!Object.hasOwn(TRACK, v)) return;
@@ -2990,7 +3069,7 @@ ${y}`);
     },
     spDel({ id }) {
       const e = db.spend.find(k => k.id === id); if (!e) return;
-      db.spend = db.spend.filter(k => k !== e); commit(); toast(`Removed ${e.item} · ${rs(e.amt)}`);
+      db.spend = dropWhere(db.spend, k => k !== e); commit(); toast(`Removed ${e.item} · ${rs(e.amt)}`);
     },
 
     export() {
@@ -3006,7 +3085,7 @@ ${y}`);
     syncNow() { runSync(); },
     // Only this device. The library's default ("global") ends the session on every device, which silently
     // stopped the laptop syncing when the phone signed out.
-    signOut() { sync.signingOut = true; sync.client?.auth.signOut({ scope: 'local' }); },
+    signOut() { signOutAndForget(); },
   };
 
   // Finishing the last task of a day gets a small celebration.
@@ -3062,7 +3141,7 @@ ${y}`);
       if (f.closest('form').hasAttribute('data-topic') && db.topics.some(k => k.id === f.topic.value)) t.topic = f.topic.value; else delete t.topic;
       const sv = Math.round(+f.solved.value); if (sv > 0 && sv <= 500) t.solved = sv; else delete t.solved;
       const r = routineOf(t), key = f.rep.value;
-      if (r && key === '') { db.routines = db.routines.filter(k => k !== r); dropFuture(r.id); delete t.rid; toast('Stopped repeating'); }
+      if (r && key === '') { db.routines = dropWhere(db.routines, k => k !== r); dropFuture(r.id); delete t.rid; toast('Stopped repeating'); }
       else if (r) { r.text = t.text; r.cat = t.cat; if (t.mins) r.mins = t.mins; else delete r.mins; if (DAYSETS[key]) r.days = DAYSETS[key]; }
       else if (DAYSETS[key]) { delete t.rid; makeRoutine(t, key, d); toast(`Repeats ${REPEAT[key].toLowerCase()}`); }
       // keep the copy that was carried to tomorrow in step with the original
@@ -3090,6 +3169,13 @@ ${y}`);
     editSpend(f, { id }) {
       const e = db.spend.find(k => k.id === id), v = readSpend(f); if (!e || !v) return;
       Object.assign(e, v); if (!e.sub) delete e.sub; if (!e.worth) delete e.worth; state.sedit = null; state.smonth = v.date.slice(0, 7); commit();
+    },
+    addProblem(f) {
+      const name = f.name.value.trim(); if (!name) return;
+      const topic = db.topics.some(x => x.id === f.topic.value) ? f.topic.value : undefined;
+      db.problems.push({ id: 'p' + uid(), name: name.slice(0, 100), diff: pick(f.diff.value, DIFF) || 'medium', reps: 0, added: today(), next: add(today(), REVISE[0]),
+        ...(cleanUrl(f.link.value) ? { link: cleanUrl(f.link.value) } : {}), ...(topic ? { topic } : {}) });
+      state.focus = 'form[data-form="addProblem"] [name="name"]'; commit(); toast(`Logged. First revision ${nice(add(today(), REVISE[0]))}`);
     },
     addTopic(f) {
       const name = f.name.value.trim().slice(0, 40); if (!name) return;
@@ -3171,6 +3257,12 @@ ${y}`);
   const I = {
     title: (el, { d }) => { day(d).title = el.value.trim(); },
     desc: (el, { d }) => { day(d).desc = el.value; },
+    famLabel: (el, { k }) => {
+      const r = (fam.mine || []).find(v => v.code === k); if (!r) return 'local';
+      r.label = el.value.trim().slice(0, 30); clearTimeout(fam.labelT);
+      fam.labelT = setTimeout(async () => { const { error } = await sync.client.from(VTABLE).update({ label: r.label || null }).eq('code', k); if (error) toast('Could not save that name: run the latest supabase.sql first'); }, 700);
+      return 'local';
+    },
     note: (el, { d }) => { day(d).note = el.value; },
     dietMeal: (el, { w, k }) => {
       if (!/^[0-6]$/.test(w) || !Object.hasOwn(MEALS, k)) return 'local';
@@ -3215,9 +3307,12 @@ ${y}`);
     },
   };
 
+  const focusSel = el => '[data-act="' + el.dataset.act + '"]' + ['d', 'id', 'v', 'n', 'k', 'i', 'code'].map(k => (el.dataset[k] != null ? `[data-${k}="${CSS.escape(el.dataset[k])}"]` : '')).join('');
   document.addEventListener('click', e => {
     const el = e.target.closest('[data-act]');
-    if (el && A[el.dataset.act]) A[el.dataset.act](el.dataset, el);
+    if (!el || !A[el.dataset.act]) return;
+    if (app.contains(el)) state.refocus = { sel: focusSel(el), until: Date.now() + 1500 };
+    A[el.dataset.act](el.dataset, el);
   });
   document.addEventListener('submit', e => {
     const f = e.target.closest('[data-form]'); if (!f) return;
@@ -3327,7 +3422,7 @@ ${y}`);
     return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
   };
   const metaDoc = x => ({ settings: x.settings, plan: x.plan, events: x.events, routines: x.routines, apps: x.apps, topics: x.topics, weeks: x.weeks, basics: x.basics, diet: x.diet,
-    goals: x.goals, challenges: x.challenges, letters: x.letters, books: x.books, future: x.future });
+    goals: x.goals, challenges: x.challenges, letters: x.letters, books: x.books, future: x.future, gone: x.gone, problems: x.problems });
   const BLANK_META = hash(metaDoc(blankDb()));
   // Rows: meta, day:DATE, thumb:DATE, photo:DATE:ID, private:DATE (private rows are never readable by family).
   const isThumb = k => k.startsWith('thumb:'), isPhoto = k => k.startsWith('photo:'), isSpend = k => k.startsWith('private:spend:'), TARA_KEY = 'private:tara', isTara = k => k === TARA_KEY, isPriv = k => k.startsWith('private:') && !isSpend(k) && !isTara(k);
@@ -3354,7 +3449,7 @@ ${y}`);
     if (k !== 'meta') { if (okDate(k.slice(4)) && v && typeof v === 'object') db.days[k.slice(4)] = v; return; }
     v = obj(v); db.settings = cleanSettings(v.settings); db.plan = cleanPlan(v.plan); db.events = cleanEvents(v.events);
     db.routines = cleanRoutines(v.routines); db.apps = cleanApps(v.apps); db.topics = cleanTopics(v.topics); db.weeks = cleanWeeks(v.weeks); db.basics = cleanBasics(v.basics); db.diet = cleanDiet(v.diet);
-    db.goals = cleanGoals(v.goals); db.challenges = cleanChallenges(v.challenges); db.letters = cleanLetters(v.letters); db.books = cleanBooks(v.books); db.future = cleanFuture(v.future);
+    db.goals = cleanGoals(v.goals); db.challenges = cleanChallenges(v.challenges); db.letters = cleanLetters(v.letters); db.books = cleanBooks(v.books); db.future = cleanFuture(v.future); db.gone = cleanGone(v.gone); db.problems = cleanProblems(v.problems);
   };
   const delDoc = k => { if (isThumb(k)) setThumb(k.slice(6), null); else if (isPhoto(k)) setPhoto(k.slice(6), null); else if (isSpend(k)) setSpend(k.slice(14), []); else if (isTara(k)) db.memories = []; else if (isPriv(k)) delete db.priv[k.slice(8)]; else if (k !== 'meta') delete db.days[k.slice(4)]; };
 
@@ -3416,7 +3511,7 @@ ${y}`);
 
       // 2. merge into local. Local edits not yet uploaded win; everything else follows the server.
       let changed = false;
-      for (const k of new Set([...at.keys(), ...docKeys(), ...Object.keys(sh).filter(syncable)])) {
+      for (const k of new Set(['meta', ...at.keys(), ...docKeys(), ...Object.keys(sh).filter(syncable)])) {
         const loc = getDoc(k), lh = loc === undefined ? null : hash(loc);
         const dirty = lh !== (sh[k] ?? (k === 'meta' ? BLANK_META : null));
         if (at.has(k)) {
@@ -3432,10 +3527,12 @@ ${y}`);
             const tids = new Set(db.topics.map(x => x.id));
             (Array.isArray(r?.topics) ? cleanTopics(r.topics) : []).forEach(x => { if (!tids.has(x.id)) db.topics.push(x); });
             for (const [k, w] of Object.entries(cleanWeeks(r?.weeks))) if (!db.weeks[k]) db.weeks[k] = w;
-            for (const [key, clean] of [['goals', cleanGoals], ['challenges', cleanChallenges], ['books', cleanBooks], ['future', cleanFuture]]) {
+            for (const [key, clean] of [['goals', cleanGoals], ['challenges', cleanChallenges], ['books', cleanBooks], ['future', cleanFuture], ['problems', cleanProblems]]) {
               const have = new Set(db[key].map(x => x.id)); clean(r?.[key]).forEach(x => { if (!have.has(x.id)) db[key].push(x); });
             }
             for (const [k, l] of Object.entries(cleanLetters(r?.letters))) if (!db.letters[k]) db.letters[k] = l;
+            for (const [id, d] of Object.entries(cleanGone(r?.gone))) if (!db.gone[id]) db.gone[id] = d;
+            for (const key of ['events', 'routines', 'apps', 'topics', 'basics', 'goals', 'challenges', 'books', 'future', 'problems']) if (Array.isArray(db[key])) db[key] = db[key].filter(x => !db.gone[x.id]);
             changed = true;
           }
           else if (k.startsWith('day:') && remote.has(k) && sh[k] !== rh && loc !== undefined) {   // the same day changed here and on another device: keep both
@@ -3443,11 +3540,11 @@ ${y}`);
           }
           else if (isSpend(k) && remote.has(k) && sh[k] !== rh && loc !== undefined) {   // same month edited on two devices: keep every expense
             const ids = new Set(loc.items.map(e => e.id));
-            setSpend(k.slice(14), [...loc.items, ...cleanSpend(r?.items).filter(e => !ids.has(e.id))]); sh[k] = rh; changed = true;
+            setSpend(k.slice(14), [...loc.items, ...cleanSpend(r?.items).filter(e => !ids.has(e.id) && !db.gone[e.id])]); sh[k] = rh; changed = true;
           }
           else if (isTara(k) && remote.has(k) && sh[k] !== rh && loc !== undefined) {   // both devices learned something: keep every note
             const ids = new Set(db.memories.map(m => m.id));
-            db.memories = cleanMemories([...db.memories, ...cleanMemories(r?.items).filter(m => !ids.has(m.id))]); sh[k] = rh; changed = true;
+            db.memories = cleanMemories([...db.memories, ...cleanMemories(r?.items).filter(m => !ids.has(m.id) && !db.gone[m.id])]); sh[k] = rh; changed = true;
           }
           else if (isPriv(k) && remote.has(k) && sh[k] !== rh && loc !== undefined) {
             const t = both(loc.text, r?.text); if (t) db.priv[k.slice(8)] = t.slice(0, 20000); sh[k] = rh; changed = true;
@@ -3499,8 +3596,27 @@ ${y}`);
 
   // ---------- family: who can read your days, and whose days you can read ----------
   const VTABLE = 'daylog_viewers', WEEK_MS = 7 * 864e5;
-  const fam = { mine: null, owners: [], loaded: false, missing: false, sel: null, fresh: null, inviteName: undefined };
-  const resetFamily = () => { fam.mine = null; fam.owners = []; fam.loaded = false; fam.missing = false; fam.sel = null; fam.fresh = null; };
+  // hearts: days on your own log that family sent love to ({ day: [viewer ids] }); heartsOk is false until the table exists.
+  const fam = { mine: null, owners: [], loaded: false, missing: false, sel: null, fresh: null, inviteName: undefined, hearts: {}, heartsOk: false };
+  const resetFamily = () => { fam.mine = null; fam.owners = []; fam.loaded = false; fam.missing = false; fam.sel = null; fam.fresh = null; fam.hearts = {}; fam.heartsOk = false; };
+  const HTABLE = 'daylog_hearts';
+  const viewerName = id => { const r = (fam.mine || []).find(v => v.viewer_id === id); return r ? r.label || (r.viewer_email || 'Family').split('@')[0] : 'Family'; };
+  async function loadHearts() {
+    if (!sync.user) return;
+    const { data, error } = await sync.client.from(HTABLE).select('day,viewer_id').eq('owner_id', sync.user.id).gte('day', add(today(), -120));
+    if (error) { fam.heartsOk = false; return; }
+    fam.heartsOk = true; fam.hearts = {};
+    for (const r of data) (fam.hearts[r.day] = fam.hearts[r.day] || []).push(r.viewer_id);
+  }
+  const heartLine = d => { const who = fam.hearts[d]; return who?.length ? `<p class="loved">${HEART_ICO}<span><b>${esc(who.map(viewerName).join(', '))}</b> sent love for this day</span></p>` : ''; };
+  async function toggleHeart(o, d) {
+    const on = o.hearts.has(d);
+    on ? o.hearts.delete(d) : o.hearts.add(d); render();
+    const q = sync.client.from(HTABLE);
+    const { error } = on ? await q.delete().eq('owner_id', o.id).eq('day', d).eq('viewer_id', sync.user.id) : await q.insert({ owner_id: o.id, day: d });
+    if (error) { on ? o.hearts.add(d) : o.hearts.delete(d); render(); return toast('Could not send that. Try again in a moment.'); }
+    if (!on) toast('Love sent');
+  }
   const famOwner = () => fam.owners.find(o => o.id === fam.sel) || fam.owners[0] || null;
   const inviteUrl = code => new URL('#join/' + code, location.href.split('#')[0]).href;
   const pendingJoin = () => { try { return localStorage.getItem(JOIN_KEY); } catch { return null; } };
@@ -3509,14 +3625,14 @@ ${y}`);
   async function loadFamily() {
     if (!sync.user) return;
     const me = sync.user.id;
-    const { data, error } = await sync.client.from(VTABLE).select('code,owner_id,viewer_id,viewer_email,created_at,accepted_at').order('created_at');
+    const { data, error } = await sync.client.from(VTABLE).select('*').order('created_at');
     if (sync.user?.id !== me) return;
     if (error) { fam.missing = true; fam.loaded = true; fam.mine = []; render(); return; }
     fam.missing = false;
     fam.mine = data.filter(r => r.owner_id === me);
     const ids = [...new Set(data.filter(r => r.viewer_id === me).map(r => r.owner_id))];
     fam.owners = fam.owners.filter(o => ids.includes(o.id));
-    await Promise.all(ids.map(id => loadOwner(id, false)));
+    await Promise.all([...ids.map(id => loadOwner(id, false)), loadHearts()]);
     fam.loaded = true;
     // Someone who only reads (no days of their own) lands on the shared days.
     if (fam.owners.length && state.view === 'home' && !postDates().length) go('family');
@@ -3537,7 +3653,9 @@ ${y}`);
       else if (isThumb(r.key) && okImg(r.data?.img)) th[r.key.slice(6)] = r.data.img;
     }
     const old = fam.owners.find(o => o.id === id);
-    const o = { id, db: cleanDb(raw), thumbs: th, photos: old ? old.photos : {}, photoDays: old ? old.photoDays : new Set(), at: Date.now() };
+    const hearts = new Set(), hz = await sync.client.from(HTABLE).select('day').eq('owner_id', id).eq('viewer_id', sync.user.id);
+    if (!hz.error) hz.data.forEach(r => hearts.add(r.day));
+    const o = { id, db: cleanDb(raw), thumbs: th, photos: old ? old.photos : {}, photoDays: old ? old.photoDays : new Set(), at: Date.now(), hearts, heartsOk: !hz.error };
     o.db.priv = {};
     fam.owners = [...fam.owners.filter(x => x.id !== id), o];
     if (redraw) { o.photoDays.clear(); render(); }
@@ -3600,7 +3718,8 @@ ${y}`);
     const left = r => Math.max(1, Math.ceil((Date.parse(r.created_at) + WEEK_MS - now) / 864e5));
     return `<section class="card fam">${head(live.length ? `${live.length} ${live.length === 1 ? 'person follows' : 'people follow'} your days` : 'Nobody can see your days yet')}
       ${live.length ? `<ul class="famlist">${live.map(r => `<li><span class="avatar sm" aria-hidden="true">${esc((r.viewer_email || '?')[0].toUpperCase())}</span>
-        <span class="fam-who"><b>${esc(r.viewer_email || 'Viewer')}</b><span class="muted small">Following since ${nice(iso(new Date(r.accepted_at || r.created_at)), { day: 'numeric', month: 'short', year: 'numeric' })}</span></span>
+        <span class="fam-who"><b>${esc(r.label || r.viewer_email || 'Viewer')}</b>${r.label ? `<span class="muted small">${esc(r.viewer_email || '')}</span>` : ''}
+          <label class="fam-label"><span class="muted small">Show as</span><input value="${esc(r.label || '')}" placeholder="Mom" maxlength="30" data-in="famLabel" data-k="${r.code}" aria-label="Name for ${esc(r.viewer_email || 'this viewer')}"></label><span class="muted small">Following since ${nice(iso(new Date(r.accepted_at || r.created_at)), { day: 'numeric', month: 'short', year: 'numeric' })}</span></span>
         <button class="btn ghost sm" data-act="famRemove" data-code="${r.code}" data-who="${esc(r.viewer_email || 'them')}">Remove</button></li>`).join('')}</ul>` : ''}
       ${open.map(r => `<div class="invite ${r.code === fam.fresh ? 'fresh' : ''}">
         <div class="inv-top"><b>Invite link</b><span class="muted small">Works once · expires in ${left(r)} day${left(r) === 1 ? '' : 's'}</span></div>
@@ -3709,6 +3828,29 @@ ${y}`);
       <div class="row"><button class="btn" data-act="syncNow">Sync now</button><button class="btn ghost" data-act="signOut">Sign out</button></div></section>`;
   }
 
+  // Sign out uploads what is left, then removes this account's days, photos, notes, chat and phone reminders from the
+  // device, so whoever uses it next starts empty. Theme and voice settings stay.
+  const PERSONAL_KEYS = [KEY, SKEY, TIMER_KEY, FIRED_KEY, 'daylog.stepslog', CHAT_KEY, JOIN_KEY];
+  const unsynced = () => docKeys().filter(k => { const d = getDoc(k); if (d === undefined) return false; const h = hash(d); return h !== meta.shadow[k] && !(k === 'meta' && h === BLANK_META); }).length;
+  async function forgetLocal() {
+    for (const k of PERSONAL_KEYS) try { localStorage.removeItem(k); } catch { /* blocked storage: nothing to remove */ }
+    try { idb.db?.close(); idb.db = null; } catch { /* already closed */ }
+    await new Promise(res => { try { const r = indexedDB.deleteDatabase('daylog'); r.onsuccess = r.onerror = r.onblocked = () => res(); } catch { res(); } });
+  }
+  async function signOutAndForget() {
+    if (!sync.client) return;
+    toast('Saving your last changes…');
+    for (let i = 0; i < 50 && sync.busy; i++) await new Promise(r => setTimeout(r, 200));
+    await runSync();
+    const left = unsynced();
+    if (left && !confirm(`${left} change${left === 1 ? '' : 's'} on this device ${left === 1 ? "hasn't" : "haven't"} reached your account yet (no connection?). Sign out anyway and lose ${left === 1 ? 'it' : 'them'}?`)) return;
+    try { await pushRefresh(); const v = push.sub; if (v) { await sync.client.from('daylog_push').delete().eq('endpoint', v.endpoint); await v.unsubscribe(); } } catch { /* the server forgets dead devices on its own */ }
+    sync.signingOut = true;
+    try { await sync.client.auth.signOut({ scope: 'local' }); } catch { /* the session is dropped below anyway */ }
+    await forgetLocal();
+    location.replace(location.pathname + '#home'); location.reload();
+  }
+
   function initSync() {
     sync.client = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey);
     sync.client.auth.onAuthStateChange((_, session) => setTimeout(() => {
@@ -3716,7 +3858,10 @@ ${y}`);
       if ((u?.id || null) === was && sync.status !== 'off') return;
       sync.user = u;
       if (u) {
-        if (meta.uid !== u.id) { meta = { uid: u.id, shadow: {}, at: {} }; saveMeta(); }   // different account: merge, never wipe
+        // This device still holds another account's days (its login ran out and someone else signed in): clear them first,
+        // so they are never uploaded into this account. A device that was only used signed out keeps and uploads its days.
+        if (meta.uid && meta.uid !== u.id) { forgetLocal().then(() => location.reload()); return; }
+        if (meta.uid !== u.id) { meta = { uid: u.id, shadow: {}, at: {} }; saveMeta(); }
         runSync(); startLive(u.id);
         claimInvite().then(loadFamily);
       } else {
@@ -3736,6 +3881,7 @@ ${y}`);
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) return flush();
       pull(5000);
+      if (sync.user && fam.loaded) loadHearts().then(() => { if (state.view === 'home' || state.view === 'day') render(); });
       const o = famOwner(); if (o && state.view === 'family' && Date.now() - o.at > 60000) loadOwner(o.id, true);
     });
     window.addEventListener('pagehide', flush);

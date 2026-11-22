@@ -6,8 +6,7 @@
     "dev": "node serve.js"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "1.4.0",
-    "zod": "4.6.7"
+    "@anthropic-ai/sdk": "1.4.0"
   },
   "engines": {
     "node": ">=20"

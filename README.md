@@ -23,8 +23,7 @@ No framework, no build step: one HTML file, one script and one stylesheet.
 | **Calendar & Week** | Month view with events and holidays, and a weekly summary. |
 | **Placements** | Track job applications from *to apply* through OA, interview and offer, and DSA practice by topic. |
 | **Stats** | A LeetCode-style streak heatmap of the last year (darker squares mean more got done) with your current and longest streak, plus task completion, cardio and water. |
-| **AI capture** | Type notes or add photos of handwritten diary pages. Claude reads them and sorts each thing into its place (tasks on the right day, deadlines and exams, diary, meals, health, expenses, calendar, job applications). You review the list, untick anything wrong, and add the rest; Add can be undone. |
-| **Ask Daylog** | A chat assistant (Claude Haiku 5.5) that answers questions about your own data: what's due, how the week went, sleep, meals, money, placements. Private notes are never sent to it. |
+| **Assistant** | One chat you can type or talk to, in English or Hinglish. It answers questions from your own data (what's due, how the week went, sleep, meals, money), gives quick summaries and progress reviews, and suggests changes: add, edit, move, delete or tick off tasks, plus deadlines, diary, meals, health, expenses, placements and the diet plan. Send a photo of a diary page or diet chart and it sorts each thing into place. Every change is shown first and only applied when you tap Apply (and Apply can be undone). Replies can be text, voice (ElevenLabs, or the phone's own voice) or both. Private notes are never sent to it. |
 | **Family** | Invite someone with a link. They get a simple read-only feed of your days, built for a phone. Expenses and private notes are never shared. |
 | **Settings** | Turn any tracker off, light or dark theme, reminders, and a full backup to a JSON file (and restore from it). |
 
@@ -73,16 +72,17 @@ Without sync settings Daylog runs fully local: everything stays in that browser.
 
 4. Reload the app, create an account in Settings, and sign in with the same email on your other devices.
 
-## Set up AI capture and Ask Daylog (optional)
+## Set up the assistant (optional)
 
-AI capture and Ask Daylog run in Vercel functions ([`api/capture.mjs`](api/capture.mjs), [`api/chat.mjs`](api/chat.mjs)) that call Claude, so the API key never reaches the browser or this repository.
+The assistant and the weekly coach letters run in Vercel functions ([`api/assistant.mjs`](api/assistant.mjs), [`api/chat.mjs`](api/chat.mjs)) that call Claude, so the API key never reaches the browser or this repository. Questions and chat use Claude Haiku 5.5; changes and photos use Claude Sonnet 5.5; Claude Opus 5.5 is used only when you ask for it ("use opus").
 
 1. Create an API key at [console.anthropic.com](https://console.anthropic.com) and set a monthly spend limit there.
 2. In your Vercel project, add these environment variables:
    - `ANTHROPIC_API_KEY`: your key.
    - `AI_ALLOWED_EMAILS`: the Daylog account emails allowed to use it, comma-separated. Everyone else is turned away before Claude is called.
-   - `AI_DAILY_LIMIT` (optional): AI requests per person per day, capture and chat together, default 100.
-3. Redeploy. The usage counter table is created by [`supabase.sql`](supabase.sql).
+   - `AI_DAILY_LIMIT` (optional): AI requests per person per day, assistant and coach letters together, default 100.
+3. For voice replies (optional), add `ELEVENLABS_API_KEY` and `ELEVENLABS_VOICE_ID` (or paste a voice ID under Voice settings in the assistant). `ELEVENLABS_MODEL` is optional; the default is `eleven_flash_v2_5`. Without these, replies are read by the phone's own voice.
+4. Redeploy. The usage counter table is created by [`supabase.sql`](supabase.sql).
 
 ## Deploy
 
@@ -105,7 +105,8 @@ vercel --prod
 | [`supabase.sql`](supabase.sql) | Database tables, security policies, invite functions and Realtime setup. |
 | [`sw.js`](sw.js) | Service worker for offline use. |
 | [`manifest.webmanifest`](manifest.webmanifest) | Install name, icons and shortcuts. |
-| [`api/capture.mjs`](api/capture.mjs) | The AI capture function (Vercel). |
-| [`api/chat.mjs`](api/chat.mjs) | The Ask Daylog chat function (Vercel). |
-| [`api/_auth.mjs`](api/_auth.mjs) | Sign-in, allow-list and daily-limit checks shared by both AI functions. |
-| [`serve.js`](serve.js) | A tiny local server for development (AI capture needs Vercel to run). |
+| [`api/assistant.mjs`](api/assistant.mjs) | The assistant: answers, summaries and suggested changes (Vercel). |
+| [`api/speak.mjs`](api/speak.mjs) | Voice replies through ElevenLabs (Vercel). |
+| [`api/chat.mjs`](api/chat.mjs) | Weekly coach letters (Vercel). |
+| [`api/_auth.mjs`](api/_auth.mjs) | Sign-in, allow-list and daily-limit checks shared by the AI functions. |
+| [`serve.js`](serve.js) | A tiny local server for development (the assistant needs Vercel to run). |

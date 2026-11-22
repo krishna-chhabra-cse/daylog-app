@@ -1,7 +1,7 @@
-// Shared checks for the AI functions (capture, chat). Files starting with "_" are not routes on Vercel.
+// Shared checks for the AI functions (assistant, coach letters, voice). Files starting with "_" are not routes on Vercel.
 //
 // Who can use AI: only a signed-in Daylog account whose email is in AI_ALLOWED_EMAILS, at most AI_DAILY_LIMIT
-// AI requests a day across capture and chat (default 100). Everyone else is turned away before Claude is called.
+// AI requests a day across the assistant and coach letters (default 100). Everyone else is turned away before Claude is called.
 const SUPABASE_URL = process.env.SUPABASE_URL || 'https://kurjdqvchzvlhqwmalme.supabase.co';
 const SUPABASE_KEY = process.env.SUPABASE_ANON_KEY || 'sb_publishable_FRVTi_xRG5_X9lvOma3UUw_-buWAh_d';
 
@@ -23,15 +23,17 @@ async function takeOne(token) {
 }
 
 // Returns { error } (a ready response) or { user, left } when the caller may use AI right now.
-export async function allowAI(req, what = 'AI') {
+// count: false checks who is calling without using up one of today's AI requests (used by the voice function).
+export async function allowAI(req, what = 'AI', { count = true, key = 'ANTHROPIC_API_KEY' } = {}) {
   if (req.method !== 'POST') return { error: json(405, { error: 'Use POST' }) };
-  if (!process.env.ANTHROPIC_API_KEY) return { error: json(503, { error: 'AI is not set up yet: add ANTHROPIC_API_KEY in Vercel.' }) };
+  if (!process.env[key]) return { error: json(503, { error: `Not set up yet: add ${key} in Vercel.` }) };
   const token = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
   if (!token) return { error: json(401, { error: `Sign in to use ${what}.` }) };
   const user = await userFor(token);
   if (!user?.email) return { error: json(401, { error: `Sign in again to use ${what}.` }) };
   const allowed = String(process.env.AI_ALLOWED_EMAILS || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
   if (!allowed.includes(String(user.email).toLowerCase())) return { error: json(403, { error: `${what} is not turned on for this account.` }) };
+  if (!count) return { user, left: null };
   const limit = Number(process.env.AI_DAILY_LIMIT) || 100;
   const used = await takeOne(token);
   if (used > limit) return { error: json(429, { error: `That's ${limit} AI requests today. Try again tomorrow.` }) };

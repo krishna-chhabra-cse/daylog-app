@@ -18,7 +18,7 @@
   "shortcuts": [
     { "name": "Log water", "short_name": "Water", "url": "./#do-water" },
     { "name": "Add expense", "short_name": "Expense", "url": "./#money" },
-    { "name": "Ask Daylog", "short_name": "Ask", "url": "./#ask" },
+    { "name": "Assistant", "short_name": "Assistant", "url": "./#ask" },
     { "name": "Night review", "url": "./#review" }
   ]
 }

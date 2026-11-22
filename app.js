@@ -318,10 +318,11 @@ ${y}`);
   const upcoming = () => db.events.filter(e => (e.end || e.date) >= today()).sort((a, b) => a.date.localeCompare(b.date));
 
   // ---------- state + routing ----------
-  const VIEWS_LIST = ['home', 'day', 'today', 'review', 'calendar', 'jobs', 'dsa', 'stats', 'week', 'settings', 'family', 'join', 'board', 'money', 'capture', 'ask', 'goals', 'report'];
+  const VIEWS_LIST = ['home', 'day', 'today', 'review', 'calendar', 'jobs', 'dsa', 'stats', 'week', 'settings', 'family', 'join', 'board', 'money', 'ask', 'goals', 'report'];
   const state = { edit: null, jedit: null, sedit: null, tedit: null, smonth: today().slice(0, 7), sdate: '', sall: false, pday: '', pscope: 'day', jfilter: 'active', view: 'home', date: today(), month: today().slice(0, 7), cmonth: today().slice(0, 7), sel: today(), focus: null, q: '', chip: 'all' };
   function parseHash() {
-    const [v, d, f] = location.hash.slice(1).split('/');
+    let [v, d, f] = location.hash.slice(1).split('/');
+    if (v === 'capture') v = 'ask';                 // AI capture is part of the assistant now
     if (!VIEWS_LIST.includes(v)) return false;
     state.view = v;
     state.jump = v === 'today' && f === 'steps' ? '[data-in="steps"]' : null;   // from the 10 pm "log your steps" reminder
@@ -962,7 +963,7 @@ ${y}`);
     ${quickSpend(today())}
     ${cardioQuick(today())}
     ${nudge()}
-    ${captureLink()}
+    ${assistantLink()}
     <div class="chips" role="tablist">${Object.entries(CHIPS).filter(([k]) => k !== 'cardio' || on('cardio')).map(([k, v]) => `<button class="${state.chip === k ? 'on' : ''}" data-act="chip" data-v="${k}" role="tab" aria-selected="${state.chip === k}">${v}</button>`).join('')}</div>
     <div class="grid-feed" id="grid">${gridHtml()}</div>`;
   }
@@ -2096,21 +2097,33 @@ ${y}`);
     </section>`;
   }
 
-  // ---------- Ask Daylog: chat about your own data (private notes are never sent) ----------
-  const CHAT_KEY = 'daylog.chat';
+  // ---------- Assistant: ask, plan and change things by typing or talking (private notes are never sent) ----------
+  // Answers come from /api/assistant: Haiku for questions, Sonnet for changes and photos, Opus when you ask for it.
+  // Changes it suggests are shown as a list in the chat. Nothing happens until you tap Apply, and Apply can be undone.
+  const CHAT_KEY = 'daylog.chat', VOICE_KEY = 'daylog.voice', MAX_AI_IMGS = 4;
+  const okMsg = x => x && (x.role === 'user' || x.role === 'assistant') && typeof x.content === 'string';
   const chat = (() => { let m = []; try { m = JSON.parse(localStorage.getItem(CHAT_KEY) || '[]'); } catch { m = []; }
-    return { msgs: (Array.isArray(m) ? m : []).filter(x => x && (x.role === 'user' || x.role === 'assistant') && typeof x.content === 'string').slice(-40), busy: false, err: '', text: '', left: null }; })();
+    return { msgs: (Array.isArray(m) ? m : []).filter(okMsg).slice(-40), busy: false, err: '', text: '', left: null, imgs: [], undo: null, listening: false }; })();
   const saveChat = () => { try { localStorage.setItem(CHAT_KEY, JSON.stringify(chat.msgs.slice(-40))); } catch { /* this visit only */ } };
-  const CHAT_IDEAS = ['What is due this week?', 'How did I do on my tasks this week?', 'How many days did I stay off sugar this month?', 'What did I spend the most on this month?', 'What should I focus on tomorrow?', 'How is my sleep lately?'];
+  // Per-device voice settings: how replies come back, what the mic listens for, and the ElevenLabs voice.
+  const voice = (() => { let v = {}; try { v = JSON.parse(localStorage.getItem(VOICE_KEY) || '{}') || {}; } catch { v = {}; }
+    return { mode: ['text', 'voice', 'both'].includes(v.mode) ? v.mode : 'text', lang: v.lang === 'hi-IN' ? 'hi-IN' : 'en-IN', id: typeof v.id === 'string' ? v.id.slice(0, 40) : '' }; })();
+  const saveVoice = () => { try { localStorage.setItem(VOICE_KEY, JSON.stringify(voice)); } catch { /* this visit only */ } };
+  const CHAT_IDEAS = ['Give me a quick summary of today', 'How did this week go?', 'Move my unfinished tasks to tomorrow', 'What is due this week?', 'Kal ke liye kya focus karu?', 'How many days did I stay off sugar this month?'];
+  const MODEL_NAME = { haiku: 'Haiku', sonnet: 'Sonnet', opus: 'Opus' };
+  const MIC_ICO = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>';
+  const SPEAK_ICO = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></svg>';
+  const headless = h => `<div class="card-head"><div><h2>${h}</h2></div></div>`;
 
   // A compact copy of your data for the assistant: everything except private notes (db.priv) and photos.
+  // Tasks, events and placements carry their ids so the assistant can point at the exact one to change.
   function chatData() {
     const t = today(), from = add(t, -150), days = {};
     for (const d of Object.keys(db.days).sort()) {
       if (d < from || d > add(t, 60)) continue;
       const x = peek(d), o = {};
       if (x.title) o.title = x.title;
-      const tasks = x.tasks.filter(k => !k.dropped).map(k => ({ text: k.text, cat: k.cat, done: k.done, ...(k.due ? { due: k.due } : {}), ...(k.mins ? { mins: k.mins } : {}), ...(k.spent ? { spentMins: k.spent } : {}), ...(k.moved ? { moved: true } : {}) }));
+      const tasks = x.tasks.filter(k => !k.dropped).map(k => ({ id: k.id, text: k.text, cat: k.cat, done: k.done, ...(k.due ? { due: k.due } : {}), ...(k.mins ? { mins: k.mins } : {}), ...(k.spent ? { spentMins: k.spent } : {}), ...(k.moved ? { movedToNextDay: true } : {}) }));
       if (tasks.length) o.tasks = tasks;
       if (x.water) o.water = x.water;
       if (x.sleep.bed || x.sleep.wake) o.sleep = x.sleep;
@@ -2134,8 +2147,8 @@ ${y}`);
     return JSON.stringify({
       name: db.settings.name || undefined, waterGoalGlasses: db.settings.waterGoal, monthlyBudget: db.settings.budget,
       streaks: { currentDays: st.current, longestDays: st.best, noSugarDaysInARow: sugarStreak() },
-      days, events: db.events.map(e => ({ date: e.date, ...(e.end ? { end: e.end } : {}), title: e.title, type: EVT[e.type] })),
-      placements: db.apps.map(a => ({ company: a.company, role: a.role, status: JOB[a.status], next: a.next, nextDate: a.nextDate, applied: a.applied })),
+      days, events: db.events.map(e => ({ id: e.id, date: e.date, ...(e.end ? { end: e.end } : {}), title: e.title, type: EVT[e.type] })),
+      placements: db.apps.map(a => ({ id: a.id, company: a.company, role: a.role, status: JOB[a.status], next: a.next, nextDate: a.nextDate, applied: a.applied })),
       dsaTopics: db.topics.map(x => x.name), routines: db.routines.map(r => ({ text: r.text, cat: r.cat, days: r.days.map(n => WEEKDAY[n]) })),
       timetable: db.basics.map(b => ({ name: b.name, mins: b.mins, ...(b.from ? { usual: `${b.from}-${b.to}` } : {}) })),
       dietPlan: { byWeekday: Object.fromEntries(Object.entries(db.diet.week).map(([w, m]) => [WEEKDAY[w], Object.fromEntries(Object.entries(m).filter(([, v]) => v).map(([k, v]) => [MEALS[k], v]))])),
@@ -2154,45 +2167,288 @@ ${y}`);
     return bullets ? `<ul>${lines.map(l => `<li>${b(l.replace(/^\s*([-*•]|\d+\.)\s+/, ''))}</li>`).join('')}</ul>` : `<p>${b(lines.join('<br>'))}</p>`;
   }).join('');
 
+  // ----- suggested changes: how each one reads, whether it can be applied, and applying it -----
+  const WD_KEY = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
+  const dOk = d => (okDate(d) ? nice(d) : 'no date');
+  const spendKey = c => { const k = String(c || '').trim().toLowerCase(); return Object.keys(SPEND).find(s => s === k || SPEND[s].toLowerCase() === k) || String(c || '').trim() || 'other'; };
+  const healthText = x => [x.water > 0 ? `${x.water} glass${x.water === 1 ? '' : 'es'} of water` : '', MOOD[x.mood] ? `Mood: ${MOOD[x.mood]}` : '',
+    okClock(x.bed) || okClock(x.wake) ? `Slept ${x.bed || '?'}–${x.wake || '?'}` : '', CARDIO[x.cardio] ? `Cardio: ${CARDIO[x.cardio]}` : '',
+    x.steps > 0 ? `${fmtSteps(x.steps)} steps` : '', x.weight > 0 && x.weight < 400 ? `${x.weight} kg` : ''].filter(Boolean).join(' · ');
+  // The task an edit points at: on the day given, or (if the date is off) wherever that id lives.
+  function locate(op) {
+    if (!op.id) return null;
+    if (okDate(op.date) && db.days[op.date] && peek(op.date).tasks.some(t => t.id === op.id)) return op.date;
+    return Object.keys(db.days).find(d => peek(d).tasks.some(t => t.id === op.id)) || null;
+  }
+  const TASK_OPS = new Set(['edit_task', 'move_task', 'delete_task', 'complete_task']);
+  // { main, where, ok } for one suggested change.
+  function opView(op) {
+    const a = op.action, txt = s => str(s).trim();
+    if (TASK_OPS.has(a)) {
+      const d = locate(op), t = d && peek(d).tasks.find(k => k.id === op.id);
+      if (!t) return { main: txt(op.text) || 'A task', where: "Can't find this task any more", ok: false };
+      if (a === 'edit_task') {
+        const parts = [txt(op.text) && txt(op.text) !== t.text ? `rename to "${txt(op.text)}"` : '', CATS[op.cat] && op.cat !== t.cat ? CATS[op.cat] : '',
+          op.due === 'none' ? 'no due date' : okDate(op.due) ? 'due ' + nice(op.due) : '', okMins(op.mins) ? op.mins + ' min' : ''].filter(Boolean);
+        return { main: t.text, where: `Change (${short(d)}): ${parts.join(', ') || 'nothing'}`, ok: parts.length > 0 };
+      }
+      if (a === 'move_task') return { main: t.text, where: okDate(op.to) ? `Move · ${short(d)} → ${nice(op.to)}` : 'Move · no new day given', ok: okDate(op.to) && op.to !== d };
+      if (a === 'delete_task') return { main: t.text, where: `Delete · ${nice(d)}`, ok: true };
+      return { main: t.text, where: `${op.done === false ? 'Mark not done' : 'Mark done'} · ${short(d)}`, ok: true };
+    }
+    switch (a) {
+      case 'add_task': return { main: txt(op.text), where: `Add task · ${dOk(op.date)}${okDate(op.due) ? ' · due ' + nice(op.due) : ''} · ${CATS[op.cat] || 'Personal'}`, ok: okDate(op.date) && !!txt(op.text) };
+      case 'add_deadline': return { main: txt(op.title), where: `Deadline board · ${dOk(op.date)} · ${op.type === 'eval' ? EVT.eval : EVT.deadline}`, ok: okDate(op.date) && !!txt(op.title) };
+      case 'add_event': return { main: txt(op.title), where: `Calendar · ${dOk(op.date)}${okDate(op.end) ? ' – ' + nice(op.end) : ''} · ${EVT[op.type] && !['deadline', 'eval'].includes(op.type) ? EVT[op.type] : EVT.other}`, ok: okDate(op.date) && !!txt(op.title) };
+      case 'delete_event': { const e = db.events.find(k => k.id === op.id); return e ? { main: e.title, where: `Delete from calendar · ${nice(e.date)}`, ok: true } : { main: txt(op.title) || 'An event', where: "Can't find this event any more", ok: false }; }
+      case 'add_expense': return { main: `${txt(op.item) || 'Expense'} · ₹${Number(op.amt) || 0}`, where: `Expenses · ${dOk(op.date)} · ${SPEND[spendKey(op.spendCat)] || spendKey(op.spendCat)}`, ok: okDate(op.date) && Number(op.amt) > 0 };
+      case 'log_meal': return { main: txt(op.text), where: `${MEALS[op.meal] || 'Meal'} · ${dOk(op.date)}`, ok: okDate(op.date) && Object.hasOwn(MEALS, op.meal) && !!txt(op.text) };
+      case 'log_health': { const h = healthText(op); return { main: h || 'Health', where: `Health · ${dOk(op.date)}`, ok: okDate(op.date) && !!h }; }
+      case 'add_diary': return { main: txt(op.text), where: `${op.private ? 'Private note' : 'Diary'} · ${dOk(op.date)}`, ok: okDate(op.date) && !!txt(op.text) };
+      case 'add_job': return { main: `${txt(op.company)}${txt(op.role) ? ' · ' + txt(op.role) : ''}`, where: `Placements · ${JOB[op.status] || 'To apply'}${txt(op.next) ? ' · next: ' + txt(op.next) : ''}${okDate(op.nextDate) ? ' · ' + nice(op.nextDate) : ''}`, ok: !!txt(op.company) };
+      case 'update_job': { const j = db.apps.find(k => k.id === op.id); return j ? { main: j.company, where: `Placements · ${[JOB[op.status], txt(op.next) ? 'next: ' + txt(op.next) : '', okDate(op.nextDate) ? nice(op.nextDate) : ''].filter(Boolean).join(' · ') || 'no change'}`, ok: !!(JOB[op.status] || txt(op.next) || okDate(op.nextDate)) } : { main: txt(op.company) || 'A placement', where: "Can't find this placement", ok: false }; }
+      case 'set_diet_day': return { main: txt(op.text), where: `Diet plan · every ${WEEKDAY[WD_KEY[op.weekday]] || '?'} · ${MEALS[op.meal] || '?'}`, ok: WD_KEY[op.weekday] != null && Object.hasOwn(MEALS, op.meal) && !!txt(op.text) };
+      case 'set_meal_time': return { main: `${MEALS[op.meal] || 'Meal'} ${okClock(op.from) ? clock12(op.from) : '?'}${okClock(op.until) ? '–' + clock12(op.until) : ''}`, where: 'Meal reminder time', ok: Object.hasOwn(MEALS, op.meal) && okClock(op.from) };
+      case 'set_rule': return { main: txt(op.rule), where: 'Diet rule · repeated with every meal reminder', ok: !!txt(op.rule) };
+      case 'add_goal': return { main: txt(op.title), where: `Goals${okDate(op.by) ? ' · by ' + nice(op.by) : ''}`, ok: !!txt(op.title) && db.goals.length < 12 };
+      case 'add_book': return { main: txt(op.title), where: `Reading list · ${BOOK[op.bookStatus] || BOOK.want}`, ok: !!txt(op.title) };
+      default: return { main: a, where: "Daylog can't do this one yet", ok: false };
+    }
+  }
+
+  // Applies one change that opView said is ok. Returns true when something changed.
+  function applyOp(op) {
+    const a = op.action, txt = s => str(s).trim(), both = (x, y, sep = '\n\n') => (x && y ? x + sep + y : x || y);
+    if (TASK_OPS.has(a)) {
+      const d = locate(op), t = d && findTask(d, op.id); if (!t) return false;
+      if (a === 'edit_task') {
+        if (txt(op.text)) t.text = txt(op.text).slice(0, 200);
+        if (CATS[op.cat]) t.cat = op.cat;
+        if (op.due === 'none') delete t.due; else if (okDate(op.due)) t.due = op.due;
+        if (okMins(op.mins)) t.mins = op.mins;
+        return true;
+      }
+      if (a === 'delete_task') { const x = day(d); x.tasks = x.tasks.filter(k => k.id !== t.id); return true; }
+      if (a === 'complete_task') {
+        const done = op.done !== false; if (t.done === done) return true;
+        t.done = done;
+        if (done) { delete t.dropped; if (t.moved) { const y = day(add(d, 1)); y.tasks = y.tasks.filter(k => k.src !== t.id || k.done); delete t.moved; } }
+        return true;
+      }
+      // Move to tomorrow = the usual "carry" (it shows as moved in the review); any other day is a plain move.
+      if (!okDate(op.to) || op.to === d) return false;
+      if (op.to === add(d, 1) && !t.done && !t.moved) return carryTask(d, t) || true;
+      const x = day(d); x.tasks = x.tasks.filter(k => k.id !== t.id);
+      const { moved, dropped, src, from, ...rest } = t;
+      day(op.to).tasks.push({ ...rest, id: uid() });
+      return true;
+    }
+    switch (a) {
+      case 'add_task': { const t = cleanTask({ id: uid(), text: txt(op.text).slice(0, 200), cat: op.cat, due: op.due, mins: op.mins }, 0); if (!t?.text) return false; day(op.date).tasks.push(t); return true; }
+      case 'add_deadline': case 'add_event': {
+        const type = a === 'add_deadline' ? (op.type === 'eval' ? 'eval' : 'deadline') : (['holiday', 'home', 'other'].includes(op.type) ? op.type : 'other');
+        const e = cleanEvents([{ id: uid(), date: op.date, end: a === 'add_event' ? op.end : '', title: txt(op.title).slice(0, 140), type }])[0];
+        if (!e?.title) return false; db.events.push(e); return true;
+      }
+      case 'delete_event': { const n = db.events.length; db.events = db.events.filter(k => k.id !== op.id); return db.events.length < n; }
+      case 'add_expense': { const e = cleanSpend([{ id: uid(), date: op.date, item: txt(op.item) || 'Expense', amt: op.amt, cat: spendKey(op.spendCat), sub: op.sub }])[0]; if (!e) return false; db.spend.push(e); return true; }
+      case 'log_meal': { const y = day(op.date); y.meals[op.meal] = both(y.meals[op.meal], txt(op.text), '; '); return true; }
+      case 'log_health': {
+        const y = day(op.date);
+        if (op.water > 0) y.water = Math.min(30, Math.round(op.water));
+        if (MOOD[op.mood]) y.mood = op.mood;
+        if (okClock(op.bed)) y.sleep.bed = op.bed;
+        if (okClock(op.wake)) y.sleep.wake = op.wake;
+        if (CARDIO[op.cardio]) y.cardio.status = op.cardio;
+        if (op.steps > 0) y.steps = num(Math.round(op.steps), 0, 200000, 0);
+        if (op.weight > 0 && op.weight < 400) y.weight = Math.round(op.weight * 10) / 10;
+        return true;
+      }
+      case 'add_diary': { const t = txt(op.text); if (op.private) db.priv[op.date] = both(db.priv[op.date] || '', t).slice(0, 20000); else { const y = day(op.date); y.note = both(y.note, t); } return true; }
+      case 'add_job': { const j = cleanApps([{ id: uid(), company: op.company, role: op.role, status: op.status, next: op.next, nextDate: op.nextDate, updated: today(), ...(op.status && op.status !== 'todo' ? { applied: today() } : {}) }])[0]; if (!j) return false; db.apps.push(j); return true; }
+      case 'update_job': {
+        const j = db.apps.find(k => k.id === op.id); if (!j) return false;
+        if (JOB[op.status]) { j.status = op.status; if (op.status !== 'todo' && !j.applied) j.applied = today(); }
+        if (txt(op.next)) j.next = txt(op.next).slice(0, 80);
+        if (okDate(op.nextDate)) j.nextDate = op.nextDate;
+        j.updated = today(); return true;
+      }
+      case 'set_diet_day': { const w = WD_KEY[op.weekday]; db.diet.week[w] = { ...mealsOf(db.diet.week[w]), [op.meal]: txt(op.text).slice(0, 400) }; return true; }
+      case 'set_meal_time': db.diet.times[op.meal] = { from: op.from, ...(okClock(op.until) && op.until !== op.from ? { to: op.until } : {}) }; return true;
+      case 'set_rule': db.diet.rule = txt(op.rule).slice(0, 120); return true;
+      case 'add_goal': { const g = cleanGoals([{ id: uid(), title: op.title, by: op.by, start: today(), habits: [] }])[0]; if (!g) return false; db.goals.push(g); return true; }
+      case 'add_book': { const b = cleanBooks([{ id: uid(), title: op.title, status: op.bookStatus }])[0]; if (!b) return false; db.books.push(b); return true; }
+      default: return false;
+    }
+  }
+
+  // The list of suggested changes under a reply: tick boxes and Apply while open, a summary once applied.
+  function opsCard(m, i) {
+    const open = m.state === 'open', off = new Set(m.off || []);
+    const rows = m.ops.map((op, j) => {
+      const v = opView(op), on = v.ok && !off.has(j);
+      const priv = open && op.action === 'add_diary' ? `<button class="cap-priv${op.private ? ' on' : ''}" data-act="opPriv" data-i="${i}" data-j="${j}" aria-pressed="${!!op.private}" title="Private notes are never shown to family or sent to the assistant">${LOCK_ICO} Private</button>` : '';
+      const box = open ? `<input type="checkbox" data-act="opKeep" data-i="${i}" data-j="${j}" ${on ? 'checked' : ''} ${v.ok ? '' : 'disabled'}>` : `<span class="op-mark" aria-hidden="true">${m.state === 'applied' && on ? '✓' : '–'}</span>`;
+      return `<li class="cap-row${on ? '' : ' off'}"><label>${box}<span class="cap-main">${esc(v.main || '—')}</span><span class="cap-where">${esc(v.where)}</span></label>${priv}</li>`;
+    }).join('');
+    const n = open ? m.ops.filter((op, j) => !off.has(j) && opView(op).ok).length : 0;
+    const foot = open
+      ? `<div class="row end"><button type="button" class="btn ghost" data-act="opSkip" data-i="${i}">Not now</button><button type="button" class="btn" data-act="opApply" data-i="${i}" ${n ? '' : 'disabled'}>Apply ${n} change${n === 1 ? '' : 's'}</button></div>`
+      : `<p class="op-state">${m.state === 'applied' ? `Applied ${m.done || ''} change${m.done === 1 ? '' : 's'}` : 'Not applied'}${m.state === 'applied' && chat.undo?.i === i ? ` · <button type="button" class="linkbtn" data-act="opUndo">Undo</button>` : ''}</p>`;
+    return `<div class="ops${open ? '' : ' closed'}"><ul>${rows}</ul>${foot}</div>`;
+  }
+
+  function msgHtml(m, i) {
+    if (m.role === 'user') return `<div class="msg me">${esc(m.content).replace(/\n/g, '<br>')}${m.photos ? `<span class="msg-ph">${CAM_ICO} ${m.photos} photo${m.photos === 1 ? '' : 's'}</span>` : ''}</div>`;
+    const text = m.content ? md(m.content) : '';
+    const body = text && voice.mode === 'voice' ? `<details class="msg-text"><summary>Show text</summary>${text}</details>` : text;
+    const play = m.content ? `<button type="button" class="msg-play" data-act="aiSay" data-i="${i}" aria-label="Play this reply out loud">${SPEAK_ICO}<span>${voice.mode === 'voice' ? 'Play' : ''}</span></button>` : '';
+    return `<div class="msg ai">${body}${m.ops?.length ? opsCard(m, i) : ''}<div class="msg-foot">${play}${m.model ? `<span>${MODEL_NAME[m.model] || ''}</span>` : ''}</div></div>`;
+  }
+
+  // Puts everything back as it was before the last Apply (this visit only).
+  function undoOps() {
+    const u = chat.undo; if (!u) return;
+    db = cleanDb(JSON.parse(u.before)); chat.undo = null;
+    const m = chat.msgs[u.i]; if (m) { m.state = 'open'; delete m.done; }
+    saveChat(); commit(); toast('Undone');
+  }
+
+  // Home: a way in to the assistant.
+  const assistantLink = () => (viewing || !sync.on ? '' : `<a class="card weeklink cap-link" href="#ask"><span class="wl-ico" aria-hidden="true">${ico('capture')}</span>
+    <span><b>Assistant</b><span class="muted">Ask, get a quick summary, or say what to add or move. Photos of notes work too</span></span><span class="wl-go" aria-hidden="true">›</span></a>`);
+
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   function viewAsk() {
-    const head = `<div class="datebar"><div class="datebar-mid"><h1>Ask Daylog</h1><span class="muted">Questions about your days, answered from your data</span></div></div>`;
-    if (!sync.on) return head + '<section class="card"><p class="empty">Ask Daylog needs sync to be set up on this site.</p></section>';
-    if (!sync.user) return head + `<section class="card">${headless('Sign in to use Ask Daylog')}${authForm()}</section>`;
-    const log = chat.msgs.map(m => `<div class="msg ${m.role === 'user' ? 'me' : 'ai'}">${m.role === 'user' ? esc(m.content).replace(/\n/g, '<br>') : md(m.content)}</div>`).join('');
+    const head = `<div class="datebar"><div class="datebar-mid"><h1>Assistant</h1><span class="muted">Ask, plan or change things. Type or talk, in English or Hinglish</span></div></div>`;
+    if (!sync.on) return head + '<section class="card"><p class="empty">The assistant needs sync to be set up on this site.</p></section>';
+    if (!sync.user) return head + `<section class="card">${headless('Sign in to use the assistant')}${authForm()}</section>`;
+    const busy = chat.busy, dis = busy ? 'disabled' : '';
+    const imgs = chat.imgs.map((src, i) => `<span class="cap-img"><img src="${esc(src)}" alt="Photo ${i + 1}"><button type="button" class="cap-x" data-act="aiImgDel" data-i="${i}" aria-label="Remove photo ${i + 1}">×</button></span>`).join('');
+    const thinking = `<div class="msg ai typing"><span class="spin" aria-hidden="true"></span> ${chat.imgs.length || /\bopus\b/i.test(chat.msgs.at(-1)?.content || '') ? 'Working on it…' : 'Thinking…'}</div>`;
     return head + `<section class="card ask">
-      ${chat.msgs.length ? `<div class="chat-log" aria-live="polite">${log}${chat.busy ? '<div class="msg ai typing"><span class="spin" aria-hidden="true"></span> Thinking…</div>' : ''}</div>`
-        : `<div class="ask-empty"><p class="muted">Ask anything about your tasks, deadlines, health, meals, money or placements. Your private notes are never shared with the assistant.</p>
+      ${chat.msgs.length ? `<div class="chat-log" aria-live="polite">${chat.msgs.map(msgHtml).join('')}${busy ? thinking : ''}</div>`
+        : `<div class="ask-empty"><p class="muted">Ask about your tasks, deadlines, health, meals, money or placements, get a quick summary, or tell it what to add, move or tick off. You can also send a photo of a diary page, a to-do list or a diet chart. Your private notes are never shared with it.</p>
           <div class="ask-ideas">${CHAT_IDEAS.map(q => `<button type="button" class="chip-b" data-act="askIdea" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>
-          ${chat.busy ? '<p class="muted"><span class="spin" aria-hidden="true"></span> Thinking…</p>' : ''}</div>`}
+          ${busy ? `<p class="muted"><span class="spin" aria-hidden="true"></span> Thinking…</p>` : ''}</div>`}
       ${chat.err ? `<p class="cap-err" role="alert">${esc(chat.err)}</p>` : ''}
       <form class="ask-form" data-form="ask">
-        <textarea name="q" rows="2" data-in="askText" placeholder="e.g. What's due before Friday?" maxlength="2000" ${chat.busy ? 'disabled' : ''}>${esc(chat.text)}</textarea>
-        <div class="row end">${chat.msgs.length ? `<button type="button" class="btn ghost" data-act="askClear" ${chat.busy ? 'disabled' : ''}>New chat</button>` : ''}<button class="btn" ${chat.busy ? 'disabled' : ''}>Ask</button></div>
+        ${imgs ? `<div class="cap-imgs">${imgs}</div>` : ''}
+        <textarea name="q" rows="2" data-in="askText" placeholder="${chat.listening ? 'Listening…' : 'e.g. Move DBMS to Friday, or how did I sleep this week?'}" maxlength="2000" ${dis}>${esc(chat.text)}</textarea>
+        <div class="ask-tools">
+          ${SR ? `<button type="button" class="ask-ico${chat.listening ? ' on' : ''}" data-act="aiMic" aria-pressed="${chat.listening}" aria-label="${chat.listening ? 'Stop listening' : 'Speak instead of typing'}" title="Speak" ${dis}>${MIC_ICO}</button>` : ''}
+          ${chat.imgs.length < MAX_AI_IMGS ? `<label class="ask-ico${busy ? ' off' : ''}" title="Add a photo of notes, a diary page or a diet chart"><span class="sr">Add a photo</span>${CAM_ICO}<input type="file" accept="image/*" multiple data-aiimg hidden ${dis}></label>` : ''}
+          <div class="seg ask-mode" role="group" aria-label="Replies as">${[['text', 'Text'], ['voice', 'Voice'], ['both', 'Both']].map(([k, l]) => `<button type="button" class="${voice.mode === k ? 'on' : ''}" data-act="aiMode" data-v="${k}" aria-pressed="${voice.mode === k}">${l}</button>`).join('')}</div>
+          <span class="grow"></span>
+          ${chat.msgs.length ? `<button type="button" class="btn ghost" data-act="askClear" ${dis}>New chat</button>` : ''}
+          <button class="btn" ${dis}>Send</button>
+        </div>
       </form>
-      <p class="muted small">Answers come from Claude using your Daylog data (not your private notes). They can be wrong, so double-check anything important.${chat.left != null ? ` ${chat.left} AI requests left today.` : ''}</p>
+      <details class="ask-set"><summary>Voice settings</summary>
+        <label class="lbl" for="ai-voice">ElevenLabs voice ID</label>
+        <input id="ai-voice" data-in="voiceId" value="${esc(voice.id)}" placeholder="Empty: the voice set in Vercel" autocomplete="off" spellcheck="false" maxlength="40">
+        <p class="muted small">In ElevenLabs, open the voice (for example Tara), add it to My Voices, then copy its voice ID here. If voice replies aren't set up, your phone's own voice reads them.</p>
+        <span class="lbl">The microphone listens for</span>
+        <div class="seg">${[['en-IN', 'English and Hinglish'], ['hi-IN', 'हिन्दी']].map(([k, l]) => `<button type="button" class="${voice.lang === k ? 'on' : ''}" data-act="aiLang" data-v="${k}" aria-pressed="${voice.lang === k}">${l}</button>`).join('')}</div>
+      </details>
+      <p class="muted small">Answers come from Claude using your Daylog data (not your private notes) and can be wrong, so double-check anything important. Nothing changes until you tap Apply.${chat.left != null ? ` ${chat.left} AI requests left today.` : ''}</p>
     </section>`;
   }
 
+  // What the assistant sees of the conversation: text only, with a note of photos and of changes it suggested.
+  const chatHistory = () => chat.msgs.slice(-24).map(m => ({ role: m.role, content: m.role === 'user'
+    ? m.content + (m.photos ? `\n[${m.photos} photo(s) were attached]` : '')
+    : (m.content || '') + (m.ops?.length ? `\n[Suggested ${m.ops.length} change(s): ${m.ops.slice(0, 12).map(o => `${o.action} ${opView(o).main}`).join('; ')}. ${m.state === 'applied' ? 'The user applied them.' : m.state === 'dismissed' ? 'The user did not apply them.' : 'Not applied yet.'}]` : '') }));
+
   async function askSend(q) {
-    q = String(q || '').trim(); if (!q || chat.busy) return;
+    q = String(q || '').trim(); const imgs = chat.imgs.slice();
+    if ((!q && !imgs.length) || chat.busy) return;
+    if (!q) q = 'Read this and add what belongs in Daylog.';
     const token = (await sync.client?.auth.getSession())?.data?.session?.access_token;
-    if (!token) { chat.err = 'Sign in again to use Ask Daylog.'; return render(); }
-    chat.msgs.push({ role: 'user', content: q.slice(0, 2000) }); chat.text = ''; chat.err = ''; chat.busy = true; saveChat(); render(); scrollChat();
+    if (!token) { chat.err = 'Sign in again to use the assistant.'; return render(); }
+    unlockAudio(); stopSpeaking();
+    chat.msgs.push({ role: 'user', content: q.slice(0, 2000), ...(imgs.length ? { photos: imgs.length } : {}) });
+    chat.text = ''; chat.imgs = []; chat.err = ''; chat.busy = true; chat.undo = null; saveChat(); render(); scrollChat();
     try {
-      const res = await fetch('/api/chat', {
+      const res = await fetch('/api/assistant', {
         method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-        body: JSON.stringify({ messages: chat.msgs.slice(-24), data: chatData(), today: today(), weekday: WEEKDAY[wdOf(today())] }),
+        body: JSON.stringify({ messages: chatHistory(), data: chatData(), today: today(), weekday: WEEKDAY[wdOf(today())], voice: voice.mode !== 'text',
+          spendCats: [...new Set([...Object.keys(SPEND), ...db.spend.map(e => e.cat)])],
+          images: imgs.map(u => ({ media_type: 'image/jpeg', data: u.split(',')[1] || '' })) }),
       });
       const out = await res.json().catch(() => ({}));
-      if (!res.ok || !out.reply) throw new Error(out.error || (res.status === 404 ? 'Ask Daylog is not set up on this site yet.' : 'Could not get an answer. Try again.'));
-      chat.msgs.push({ role: 'assistant', content: out.reply }); chat.left = Number.isFinite(out.left) ? out.left : null; saveChat();
+      const ops = (Array.isArray(out.ops) ? out.ops : []).filter(o => o && typeof o.action === 'string').slice(0, 60);
+      if (!res.ok || (!out.reply && !ops.length)) throw new Error(out.error || (res.status === 404 ? 'The assistant is not set up on this site yet.' : 'Could not get an answer. Try again.'));
+      const reply = out.reply || "Here's what I'd change. Tap Apply to save it.";
+      chat.msgs.push({ role: 'assistant', content: reply, ...(MODEL_NAME[out.model] ? { model: out.model } : {}), ...(ops.length ? { ops, off: [], state: 'open' } : {}) });
+      chat.left = Number.isFinite(out.left) ? out.left : null; saveChat();
+      if (voice.mode !== 'text') say(reply);
     } catch (err) {
       chat.err = navigator.onLine === false ? 'You are offline.' : err.message;
-      chat.text = chat.msgs.pop()?.content || q; saveChat();          // give the question back so it can be sent again
+      chat.text = chat.msgs.pop()?.content || q; chat.imgs = imgs; saveChat();      // give the message back so it can be sent again
     }
     chat.busy = false; render(); scrollChat();
   }
   const scrollChat = () => requestAnimationFrame(() => { const l = app.querySelector('.chat-log'); if (l) l.scrollTop = l.scrollHeight; });
+
+  // ----- talking: the phone's speech recognition in, ElevenLabs (or the phone's voice) out -----
+  let rec = null;
+  function micToggle() {
+    if (rec) { rec.stop(); return; }
+    if (!SR) return toast('This browser cannot listen. Try Chrome.');
+    const base = chat.text.trim() ? chat.text.trim() + ' ' : ''; let heard = '';
+    rec = new SR(); rec.lang = voice.lang; rec.interimResults = true; rec.continuous = false;
+    rec.onresult = e => {
+      let interim = '';
+      for (let k = e.resultIndex; k < e.results.length; k++) { const r = e.results[k]; if (r.isFinal) heard += r[0].transcript; else interim += r[0].transcript; }
+      chat.text = base + heard + interim; const ta = app.querySelector('[data-in="askText"]'); if (ta) ta.value = chat.text;
+    };
+    rec.onerror = e => {
+      if (e.error === 'not-allowed' || e.error === 'service-not-allowed') toast('Allow the microphone for Daylog to talk to it');
+      else if (e.error !== 'no-speech' && e.error !== 'aborted') toast('Could not hear that. Try again.');
+    };
+    rec.onend = () => { rec = null; chat.listening = false; chat.text = (base + heard).trim(); render(); if (heard.trim()) askSend(chat.text); };
+    unlockAudio(); stopSpeaking();
+    chat.listening = true; render();
+    try { rec.start(); } catch { rec = null; chat.listening = false; render(); }
+  }
+
+  // One audio player for voice replies. Phones only let a page play sound right after a tap, so the first tap
+  // (Send or the mic) plays a moment of silence on it; the reply can then play when it arrives.
+  const player = new Audio(); let audioUnlocked = false, voiceWarned = false;
+  const voiceCache = new Map();
+  const unlockAudio = () => {
+    if (audioUnlocked) return; audioUnlocked = true;
+    try { player.src = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA='; player.play().catch(() => {}); } catch { /* not needed on this browser */ }
+  };
+  const stopSpeaking = () => { try { player.pause(); } catch { /* nothing playing */ } if ('speechSynthesis' in window) speechSynthesis.cancel(); };
+  const speakable = t => String(t || '').replace(/\*\*/g, '').replace(/^\s*([-*•]|\d+\.)\s+/gm, '').replace(/[#_`>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 600);
+  const phoneSay = t => {
+    if (!('speechSynthesis' in window)) return;
+    const u = new SpeechSynthesisUtterance(t); u.lang = /[ऀ-ॿ]/.test(t) ? 'hi-IN' : 'en-IN';
+    const v = speechSynthesis.getVoices().find(x => x.lang.replace('_', '-') === u.lang); if (v) u.voice = v;
+    speechSynthesis.speak(u);
+  };
+  async function say(text) {
+    stopSpeaking();
+    const plain = speakable(text); if (!plain) return;
+    try {
+      let url = voiceCache.get(voice.id + '|' + plain);
+      if (!url) {
+        const token = (await sync.client?.auth.getSession())?.data?.session?.access_token;
+        if (!token) throw new Error('Sign in again for voice replies.');
+        const res = await fetch('/api/speak', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify({ text: plain, voiceId: voice.id }) });
+        if (!res.ok || !String(res.headers.get('content-type')).startsWith('audio/')) throw new Error((await res.json().catch(() => ({}))).error || 'Voice replies are not set up yet.');
+        url = URL.createObjectURL(await res.blob());
+        if (voiceCache.size > 12) { const [k, old] = voiceCache.entries().next().value; URL.revokeObjectURL(old); voiceCache.delete(k); }
+        voiceCache.set(voice.id + '|' + plain, url);
+      }
+      player.src = url; await player.play();
+    } catch (err) {
+      phoneSay(plain);
+      if (!voiceWarned) { voiceWarned = true; toast(`Using your phone's voice. ${err?.message || ''}`.trim()); }
+    }
+  }
 
   // ---------- diet plan, today's meals, no-sugar check and meal reminders ----------
   const wdOf = d => parse(d).getDay();
@@ -2213,7 +2469,7 @@ ${y}`);
     return `<section class="card meals-today">
       <div class="card-head"><div><h2>${d === today() ? "Today's meals" : 'Meals'}</h2><span class="muted">${WEEKDAY[wdOf(d)]}${rule ? ' · ' + esc(rule) : ''}</span></div><a class="link" href="#settings">Edit plan</a></div>
       ${ks.length ? `<ul class="mt-list">${ks.map(k => `<li class="${k === next ? 'next' : ''}"><span class="mt-when"><b>${MEALS[k]}</b>${mealTime(k) ? `<small>${mealTime(k)}</small>` : ''}${k === next ? '<em>Next</em>' : ''}</span><span class="mt-food">${esc(planFor(d, k))}</span></li>`).join('')}</ul>`
-        : '<p class="empty">No plan for today yet. Add one in Settings, or read your diet chart with <a href="#capture">AI capture</a>.</p>'}
+        : '<p class="empty">No plan for today yet. Add one in Settings, or send a photo of your diet chart to the <a href="#ask">assistant</a>.</p>'}
       ${rule ? `<div class="sugar-row"><span>${esc(checkRule())} today?</span>${seg('sugar', d, SUGAR, x.nosugar)}${st ? `<span class="streak-chip">${st} day${st === 1 ? '' : 's'} in a row</span>` : ''}</div>` : ''}
     </section>`;
   }
@@ -2222,7 +2478,7 @@ ${y}`);
     if (!on('diet')) return '';
     const w = Number.isInteger(state.dw) ? state.dw : wdOf(today()), wk = db.diet.week[w] || {};
     return `<section class="card diet-set">
-      <div class="card-head"><div><h2>Diet plan</h2><span class="muted">What to eat each day and when. Have a diet chart? Read it with <a href="#capture">AI capture</a>.</span></div></div>
+      <div class="card-head"><div><h2>Diet plan</h2><span class="muted">What to eat each day and when. Have a diet chart? Send a photo of it to the <a href="#ask">assistant</a>.</span></div></div>
       <div class="seg wk" role="group" aria-label="Day of the week">${WEEKDAY.map((n, i) => `<button type="button" class="${i === w ? 'on' : ''}" data-act="dietDay" data-v="${i}" aria-pressed="${i === w}">${n.slice(0, 3)}</button>`).join('')}</div>
       ${Object.entries(MEALS).map(([k, v]) => { const t = db.diet.times[k] || {}; return `<div class="dmeal">
         <div class="dmeal-h"><b>${v}</b><span class="dtime"><input type="time" data-in="dietTime" data-k="${k}" data-f="from" value="${t.from || ''}" aria-label="${v} starts"><span>to</span><input type="time" data-in="dietTime" data-k="${k}" data-f="to" value="${t.to || ''}" aria-label="${v} ends"></span></div>
@@ -2256,114 +2512,8 @@ ${y}`);
       : `<div class="row"><button class="btn" data-act="pushOn" ${push.busy ? 'disabled' : ''}>${push.busy ? 'Turning on…' : 'Turn on meal reminders'}</button></div>`}${msg}</div>`;
   }
 
-  // ---------- AI capture: notes or diary photos -> entries, reviewed before anything is added ----------
-  // The reading happens in /api/capture (Vercel), which only answers signed-in accounts it allows. Nothing is
-  // added until you tap Add; Add can be undone.
-  const cap = { text: '', imgs: [], busy: false, err: '', result: null, keep: new Set(), priv: new Set(), left: null };
-  const MAX_CAP_IMGS = 4;
-  const dOk = d => (okDate(d) ? nice(d) : 'no date');
-  const healthText = x => [x.water > 0 ? `${x.water} glass${x.water === 1 ? '' : 'es'} of water` : '', MOOD[x.mood] ? `Mood: ${MOOD[x.mood]}` : '',
-    okClock(x.bed) || okClock(x.wake) ? `Slept ${x.bed || '?'}–${x.wake || '?'}` : '', CARDIO[x.cardio] ? `Cardio: ${CARDIO[x.cardio]}` : ''].filter(Boolean).join(' · ');
-  const spendKey = c => { const k = String(c || '').trim().toLowerCase(); return Object.keys(SPEND).find(s => s === k || SPEND[s].toLowerCase() === k) || String(c || '').trim() || 'other'; };
-  // Each group: [result key, heading, main line, where it goes]
-  const CAP_GROUPS = [
-    ['tasks', 'Tasks', x => x.text, x => `Board · ${dOk(x.date)}${okDate(x.due) ? ' · due ' + nice(x.due) : ''} · ${CATS[x.cat] || 'Personal'}`],
-    ['deadlines', 'Deadlines and exams', x => x.title, x => `Deadline board · ${dOk(x.date)} · ${EVT[x.type] || 'Deadline'}`],
-    ['events', 'Calendar', x => x.title, x => `Calendar · ${dOk(x.date)}${okDate(x.end) ? ' – ' + nice(x.end) : ''} · ${EVT[x.type] || 'Other'}`],
-    ['diary', 'Diary', x => x.text, x => `Diary · ${dOk(x.date)}`],
-    ['meals', 'Meals', x => x.text, x => `${MEALS[x.meal] || 'Meal'} · ${dOk(x.date)}`],
-    ['health', 'Health', healthText, x => `Health · ${dOk(x.date)}`],
-    ['expenses', 'Expenses', x => `${x.item} · ₹${x.amt}`, x => `Expenses · ${dOk(x.date)} · ${SPEND[spendKey(x.cat)] || spendKey(x.cat)}`],
-    ['dietDays', 'Diet plan', x => Object.entries(x.meals).map(([k, v]) => `${MEALS[k]}: ${v}`).join(' · '), x => `Diet plan · every ${WEEKDAY[x.w]}`],
-    ['dietTimes', 'Meal times', x => x.times.map(t => `${MEALS[t.meal]} ${clock12(t.from)}${okClock(t.to) ? '–' + clock12(t.to) : ''}`).join(' · '), () => 'Diet plan · reminder times'],
-    ['dietRules', 'Diet rule', x => x.rule, () => 'Repeated with every meal reminder'],
-    ['jobs', 'Placements', x => `${x.company}${x.role ? ' · ' + x.role : ''}`, x => `${JOB[x.status] || 'To apply'}${x.next ? ' · next: ' + x.next : ''}${okDate(x.nextDate) ? ' · ' + nice(x.nextDate) : ''}`],
-  ];
-  // Something a group item can be added from (a date that parses, a line that isn't empty).
-  const capUsable = (g, x) => !!x && (g === 'jobs' ? !!str(x.company).trim() : g.startsWith('diet') ? true : okDate(x.date)) && (g !== 'health' || !!healthText(x))
-    && (g !== 'expenses' || Number(x.amt) > 0);
-
-  // The AI returns a diet chart as flat rows; group them per weekday so each day is one line to keep or drop.
-  const WD_KEY = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
-  function capDiet(r) {
-    const p = obj(r.dietPlan), byW = {};
-    (Array.isArray(p.days) ? p.days : []).forEach(e => { const w = WD_KEY[e?.weekday]; if (w == null || !Object.hasOwn(MEALS, e.meal) || !str(e.text).trim()) return; (byW[w] ||= { w, meals: {} }).meals[e.meal] = str(e.text).trim().slice(0, 400); });
-    r.dietDays = Object.values(byW).sort((a, b) => (a.w + 6) % 7 - (b.w + 6) % 7);
-    const times = (Array.isArray(p.times) ? p.times : []).filter(t => t && Object.hasOwn(MEALS, t.meal) && okClock(t.from));
-    r.dietTimes = times.length ? [{ times }] : [];
-    const rules = (Array.isArray(p.rules) ? p.rules : []).map(v => str(v).trim()).filter(Boolean);
-    r.dietRules = rules.length ? [{ rule: rules.join(' · ').slice(0, 120) }] : [];
-    return r;
-  }
-  const captureLink = () => (viewing || !sync.on ? '' : `<a class="card weeklink cap-link" href="#capture"><span class="wl-ico" aria-hidden="true">${ico('capture')}</span>
-    <span><b>AI capture</b><span class="muted">Type notes or snap a diary page; it puts each thing in its place</span></span><span class="wl-go" aria-hidden="true">›</span></a>`);
-
-  function viewCapture() {
-    const head = `<div class="datebar"><div class="datebar-mid"><h1>AI capture</h1><span class="muted">Notes or diary pages in, Daylog entries out</span></div></div>`;
-    if (!sync.on) return head + '<section class="card"><p class="empty">AI capture needs sync to be set up on this site.</p></section>';
-    if (!sync.user) return head + `<section class="card">${headless('Sign in to use AI capture')}${authForm()}</section>`;
-    const r = cap.result;
-    const imgs = cap.imgs.map((src, i) => `<span class="cap-img"><img src="${esc(src)}" alt="Page ${i + 1}"><button class="cap-x" data-act="capImgDel" data-i="${i}" aria-label="Remove photo ${i + 1}">×</button></span>`).join('');
-    const input = `<section class="card cap-in">
-      <label class="lbl" for="cap-text">Notes, a to-do list or a diary entry</label>
-      <textarea id="cap-text" rows="6" data-in="capText" placeholder="e.g. Fri: DBMS file due. Mon OA for Zomato. Spent 120 on auto. Today was tiring but the gym felt good…" ${cap.busy ? 'disabled' : ''}>${esc(cap.text)}</textarea>
-      <div class="cap-imgs">${imgs}${cap.imgs.length < MAX_CAP_IMGS ? `<label class="btn ghost cap-add${cap.busy ? ' off' : ''}">${CAM_ICO}<span>${cap.imgs.length ? 'Add another page' : 'Add photos of pages'}</span>
-        <input type="file" accept="image/*" multiple data-capimg hidden ${cap.busy ? 'disabled' : ''}></label>` : ''}</div>
-      ${cap.err ? `<p class="cap-err" role="alert">${esc(cap.err)}</p>` : ''}
-      <div class="row end">${cap.text || cap.imgs.length ? `<button class="btn ghost" data-act="capClear" ${cap.busy ? 'disabled' : ''}>Clear</button>` : ''}
-        <button class="btn big" data-act="capRead" ${cap.busy || (!cap.text.trim() && !cap.imgs.length) ? 'disabled' : ''}>${cap.busy ? '<span class="spin" aria-hidden="true"></span> Reading…' : 'Read it'}</button></div>
-      <p class="muted small">Nothing is added until you check the list and tap Add.${cap.left != null ? ` ${cap.left} reads left today.` : ''}</p>
-    </section>`;
-    if (!r) return head + input;
-    const groups = CAP_GROUPS.map(([g, label, main, where]) => {
-      const rows = (Array.isArray(r[g]) ? r[g] : []).map((x, i) => {
-        const k = g + ':' + i, ok = capUsable(g, x), on = ok && cap.keep.has(k);
-        const priv = g === 'diary' ? `<button class="cap-priv${cap.priv.has(k) ? ' on' : ''}" data-act="capPriv" data-k="${k}" aria-pressed="${cap.priv.has(k)}" title="Private notes are never shown to family">${LOCK_ICO} Private</button>` : '';
-        return `<li class="cap-row${on ? '' : ' off'}"><label><input type="checkbox" data-act="capKeep" data-k="${k}" ${on ? 'checked' : ''} ${ok ? '' : 'disabled'}>
-          <span class="cap-main">${esc(main(x))}</span><span class="cap-where">${esc(g === 'diary' && cap.priv.has(k) ? `Private note · ${dOk(x.date)}` : where(x))}${ok ? '' : ' · can\'t be added (missing date)'}</span></label>${priv}</li>`;
-      }).join('');
-      return rows ? `<section class="cap-group"><h3>${label}</h3><ul>${rows}</ul></section>` : '';
-    }).join('');
-    const n = cap.keep.size, unclear = Array.isArray(r.unclear) ? r.unclear.filter(s => str(s).trim()) : [];
-    return head + `<section class="card cap-out">
-      ${headless(esc(r.summary || 'Here is what it found'))}
-      ${groups || '<p class="empty">Nothing to add from that. Try writing a little more, or a clearer photo.</p>'}
-      ${unclear.length ? `<section class="cap-group cap-unclear"><h3>Couldn't place</h3><ul>${unclear.map(u => `<li>${esc(u)}</li>`).join('')}</ul></section>` : ''}
-      <div class="row end"><button class="btn ghost" data-act="capBack">Edit notes</button><button class="btn big" data-act="capAdd" ${n ? '' : 'disabled'}>Add ${n} item${n === 1 ? '' : 's'}</button></div>
-    </section>`;
-  }
-  const headless = h => `<div class="card-head"><div><h2>${h}</h2></div></div>`;
-
-  // Put the kept items in place. Returns how many were added.
-  function capApply() {
-    const r = cap.result || {}; let n = 0;
-    const both = (a, b, sep = '\n\n') => (a && b ? a + sep + b : a || b);
-    for (const [g] of CAP_GROUPS) (Array.isArray(r[g]) ? r[g] : []).forEach((x, i) => {
-      const k = g + ':' + i; if (!cap.keep.has(k) || !capUsable(g, x)) return;
-      if (g === 'tasks') { const t = cleanTask({ id: uid(), text: str(x.text).trim().slice(0, 200), cat: x.cat, due: x.due, mins: x.mins }, 0); if (t && t.text) { day(x.date).tasks.push(t); n++; } }
-      else if (g === 'deadlines' || g === 'events') { const e = cleanEvents([{ id: uid(), date: x.date, end: x.end, title: str(x.title).trim().slice(0, 140), type: x.type }])[0]; if (e && e.title) { db.events.push(e); n++; } }
-      else if (g === 'diary') { const t = str(x.text).trim(); if (!t) return; if (cap.priv.has(k)) db.priv[x.date] = both(db.priv[x.date] || '', t).slice(0, 20000); else { const y = day(x.date); y.note = both(y.note, t); } n++; }
-      else if (g === 'meals') { if (!Object.hasOwn(MEALS, x.meal) || !str(x.text).trim()) return; const y = day(x.date); y.meals[x.meal] = both(y.meals[x.meal], str(x.text).trim(), '; '); n++; }
-      else if (g === 'health') {
-        const y = day(x.date);
-        if (x.water > 0) y.water = Math.min(30, Math.round(x.water));
-        if (MOOD[x.mood]) y.mood = x.mood;
-        if (okClock(x.bed)) y.sleep.bed = x.bed;
-        if (okClock(x.wake)) y.sleep.wake = x.wake;
-        if (CARDIO[x.cardio]) y.cardio.status = x.cardio;
-        n++;
-      }
-      else if (g === 'expenses') { const e = cleanSpend([{ id: uid(), date: x.date, item: x.item, amt: x.amt, cat: spendKey(x.cat), sub: x.sub }])[0]; if (e) { db.spend.push(e); n++; } }
-      else if (g === 'dietDays') { db.diet.week[x.w] = { ...mealsOf(db.diet.week[x.w]), ...x.meals }; n++; }
-      else if (g === 'dietTimes') { for (const t of x.times) db.diet.times[t.meal] = { from: t.from, ...(okClock(t.to) && t.to !== t.from ? { to: t.to } : {}) }; n++; }
-      else if (g === 'dietRules') { db.diet.rule = x.rule; n++; }
-      else if (g === 'jobs') { const a = cleanApps([{ id: uid(), company: x.company, role: x.role, status: x.status, next: x.next, nextDate: x.nextDate, updated: today(), ...(x.status && x.status !== 'todo' ? { applied: today() } : {}) }])[0]; if (a) { db.apps.push(a); n++; } }
-    });
-    return n;
-  }
-
-  const VIEWS = { home: viewHome, day: viewDay, today: viewToday, review: viewReview, calendar: viewCalendar, jobs: viewJobs, dsa: viewDsa, stats: viewStats, week: viewWeek, settings: viewSettings, family: viewFamily, join: viewJoin, board: viewBoard, money: viewMoney, capture: viewCapture, ask: viewAsk, goals: viewGoals, report: viewReport };
-  const NAV = [['home', 'Home'], ['today', 'Today'], ['board', 'Board'], ['goals', 'Goals'], ['capture', 'AI capture'], ['ask', 'Ask Daylog'], ['review', 'Review'], ['calendar', 'Calendar'], ['jobs', 'Placements'], ['money', 'Expenses'], ['stats', 'Stats'], ['settings', 'Settings']];
+  const VIEWS = { home: viewHome, day: viewDay, today: viewToday, review: viewReview, calendar: viewCalendar, jobs: viewJobs, dsa: viewDsa, stats: viewStats, week: viewWeek, settings: viewSettings, family: viewFamily, join: viewJoin, board: viewBoard, money: viewMoney, ask: viewAsk, goals: viewGoals, report: viewReport };
+  const NAV = [['home', 'Home'], ['today', 'Today'], ['board', 'Board'], ['goals', 'Goals'], ['ask', 'Assistant'], ['review', 'Review'], ['calendar', 'Calendar'], ['jobs', 'Placements'], ['money', 'Expenses'], ['stats', 'Stats'], ['settings', 'Settings']];
   // On a phone the bar keeps these four; everything else sits in the More sheet.
   // When someone has shared their days with you, their tab takes Board's place so it is never hidden in More.
   // Mom's view: signed in, follows someone, and has never logged a day herself. Then the app is only their days.
@@ -2386,7 +2536,7 @@ ${y}`);
   function openMore() {
     closeMore();
     const el = document.createElement('div'); el.className = 'sheet-wrap'; el.id = 'more';
-    const sub = { board: "Today's board and every deadline", review: 'Close the day and plan tomorrow', jobs: 'Companies and DSA topics', money: 'What you spent and on what', capture: 'Turn notes or a diary photo into entries', ask: 'Ask questions about your days', goals: 'Goals, challenges, letters, books', stats: 'Trends and week by week', settings: 'Name, basics, family, sync', family: 'Days shared with you' };
+    const sub = { board: "Today's board and every deadline", review: 'Close the day and plan tomorrow', jobs: 'Companies and DSA topics', money: 'What you spent and on what', ask: 'Ask, plan and change things by voice or text', goals: 'Goals, challenges, letters, books', stats: 'Trends and week by week', settings: 'Name, basics, family, sync', family: 'Days shared with you' };
     el.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-label="More sections"><span class="sheet-grip" aria-hidden="true"></span>
       ${sheetItems.map(([v, label]) => `<a href="#${v}" class="sheet-i${v === state.view || ({ dsa: 'jobs', week: 'stats' }[state.view] === v) ? ' on' : ''}">${ico(v)}<span><b>${esc(label)}</b><small>${sub[v] || ''}</small></span></a>`).join('')}</div>`;
     el.addEventListener('click', e => { if (e.target === el || e.target.closest('a')) closeMore(); });
@@ -2500,42 +2650,6 @@ ${y}`);
       applyTheme(dark ? 'light' : 'dark'); if (state.view === 'settings') render();
     },
 
-    async capRead() {
-      if (cap.busy) return;
-      const text = cap.text.trim(); if (!text && !cap.imgs.length) return;
-      const token = (await sync.client?.auth.getSession())?.data?.session?.access_token;
-      if (!token) { cap.err = 'Sign in again to use AI capture.'; return render(); }
-      cap.busy = true; cap.err = ''; render();
-      const spendCats = [...new Set([...Object.keys(SPEND), ...db.spend.map(e => e.cat)])];
-      try {
-        const res = await fetch('/api/capture', {
-          method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-          body: JSON.stringify({ text, today: today(), weekday: parse(today()).toLocaleDateString('en-IN', { weekday: 'long' }), spendCats,
-            images: cap.imgs.map(u => ({ media_type: 'image/jpeg', data: u.split(',')[1] || '' })) }),
-        });
-        const out = await res.json().catch(() => ({}));
-        if (!res.ok || !out.result) throw new Error(out.error || (res.status === 404 ? 'AI capture is not set up on this site yet.' : 'Could not read that. Try again.'));
-        cap.result = capDiet(out.result); cap.left = Number.isFinite(out.left) ? out.left : null;
-        cap.keep = new Set(); cap.priv = new Set();
-        for (const [g] of CAP_GROUPS) (Array.isArray(out.result[g]) ? out.result[g] : []).forEach((x, i) => {
-          if (capUsable(g, x)) cap.keep.add(g + ':' + i);
-          if (g === 'diary' && x.private) cap.priv.add(g + ':' + i);
-        });
-      } catch (err) { cap.err = navigator.onLine === false ? 'You are offline. Connect to read your notes.' : err.message; }
-      cap.busy = false; render();
-    },
-    capKeep({ k }) { if (cap.keep.has(k)) cap.keep.delete(k); else cap.keep.add(k); render(); },
-    capPriv({ k }) { if (cap.priv.has(k)) cap.priv.delete(k); else cap.priv.add(k); render(); },
-    capImgDel({ i }) { cap.imgs.splice(+i, 1); render(); },
-    capBack() { cap.result = null; render(); },
-    capClear() { cap.text = ''; cap.imgs = []; cap.result = null; cap.err = ''; render(); },
-    capAdd() {
-      const dietOnly = [...cap.keep].every(k => k.startsWith('diet')), before = JSON.stringify(db), n = capApply();
-      if (!n) return toast('Nothing could be added');
-      cap.text = ''; cap.imgs = []; cap.result = null; cap.keep = new Set(); cap.priv = new Set();
-      commit(); go(dietOnly ? 'home' : 'board');
-      toast(`Added ${n} item${n === 1 ? '' : 's'}`, () => { db = cleanDb(JSON.parse(before)); commit(); toast('Undone'); });
-    },
     editTask({ d, id }) { state.edit = d + ':' + id; state.focus = `form[data-form="editTask"][data-id="${id}"] input[name=text]`; render(); },
     cancelEdit() { state.edit = null; render(); },
     topicTask({ id }) {
@@ -2676,7 +2790,25 @@ ${y}`);
     nudgeToggle() { db.settings.nudges = !db.settings.nudges; commit(); },
     trendPick({ v }) { state.tm = v; render(); },
     askIdea({ q }) { askSend(q); },
-    askClear() { chat.msgs = []; chat.err = ''; chat.left = null; saveChat(); render(); },
+    askClear() { stopSpeaking(); chat.msgs = []; chat.err = ''; chat.left = null; chat.undo = null; chat.imgs = []; saveChat(); render(); },
+    aiMic() { micToggle(); },
+    aiMode({ v }) { if (!['text', 'voice', 'both'].includes(v)) return; voice.mode = v; saveVoice(); if (v === 'text') stopSpeaking(); render(); },
+    aiLang({ v }) { voice.lang = v === 'hi-IN' ? 'hi-IN' : 'en-IN'; saveVoice(); render(); },
+    aiImgDel({ i }) { chat.imgs.splice(+i, 1); render(); },
+    aiSay({ i }) { const m = chat.msgs[+i]; if (!m?.content) return; unlockAudio(); if (!player.paused && player.currentTime > 0) return stopSpeaking(); say(m.content); },
+    opKeep({ i, j }) { const m = chat.msgs[+i]; if (!m || m.state !== 'open') return; const off = new Set(m.off || []); if (off.has(+j)) off.delete(+j); else off.add(+j); m.off = [...off]; saveChat(); render(); },
+    opPriv({ i, j }) { const op = chat.msgs[+i]?.ops?.[+j]; if (!op || chat.msgs[+i].state !== 'open') return; op.private = !op.private; saveChat(); render(); },
+    opSkip({ i }) { const m = chat.msgs[+i]; if (!m || m.state !== 'open') return; m.state = 'dismissed'; saveChat(); render(); },
+    opApply({ i }) {
+      const m = chat.msgs[+i]; if (!m || m.state !== 'open') return;
+      const off = new Set(m.off || []), pick = m.ops.map((op, j) => !off.has(j) && opView(op).ok);   // decide before anything changes
+      const before = JSON.stringify(db); let n = 0;
+      m.ops.forEach((op, j) => { if (pick[j] && applyOp(op)) n++; else if (pick[j]) off.add(j); });
+      if (!n) return toast('Nothing could be applied');
+      m.off = [...off]; m.state = 'applied'; m.done = n; chat.undo = { i: +i, before }; saveChat(); commit();
+      toast(`Applied ${n} change${n === 1 ? '' : 's'}`, () => undoOps());
+    },
+    opUndo() { undoOps(); },
     sugar({ d, v }) {
       const x = day(d); x.nosugar = x.nosugar === v ? '' : v; commit();
       const st = sugarStreak(); if (x.nosugar === 'yes' && d === today() && st > 1) toast(`${st} days in a row. Keep going!`);
@@ -2988,7 +3120,7 @@ ${y}`);
     weight: (el, { d }) => { const w = parseFloat(el.value); day(d).weight = w > 0 && w < 400 ? Math.round(w * 10) / 10 : 0; },
     grateful: (el, { d }) => { day(d).review.grateful = el.value.slice(0, 500); },
     askText: el => { chat.text = el.value; return 'local'; },
-    capText: el => { cap.text = el.value.slice(0, 20000); const b = app.querySelector('[data-act="capRead"]'); if (b && !cap.busy) b.disabled = !cap.text.trim() && !cap.imgs.length; return 'local'; },
+    voiceId: el => { voice.id = el.value.trim().slice(0, 40); saveVoice(); return 'local'; },
     priv: (el, { d }) => { if (el.value.trim()) db.priv[d] = el.value.slice(0, 20000); else delete db.priv[d]; },
     wkwell: (el, { d }) => { db.weeks[d] = { well: el.value, change: db.weeks[d]?.change || '' }; },
     wkchange: (el, { d }) => { db.weeks[d] = { well: db.weeks[d]?.well || '', change: el.value }; },
@@ -3048,10 +3180,10 @@ ${y}`);
       a.status = el.value; a.updated = today(); if (a.status !== 'todo' && !a.applied) a.applied = today();
       commit(); return toast(`${a.company}: ${JOB[a.status]}`);
     }
-    if (el.matches('[data-capimg]') && el.files.length) {
-      const room = MAX_CAP_IMGS - cap.imgs.length, files = [...el.files].slice(0, Math.max(0, room));
-      if (el.files.length > room) toast(`Up to ${MAX_CAP_IMGS} pages at a time — added ${files.length}`);
-      Promise.all(files.map(f => makePhoto(f).catch(() => null))).then(urls => { cap.imgs.push(...urls.filter(Boolean)); render(); });
+    if (el.matches('[data-aiimg]') && el.files.length) {
+      const room = MAX_AI_IMGS - chat.imgs.length, files = [...el.files].slice(0, Math.max(0, room));
+      if (el.files.length > room) toast(`Up to ${MAX_AI_IMGS} photos at a time — added ${files.length}`);
+      Promise.all(files.map(f => makePhoto(f).catch(() => null))).then(urls => { chat.imgs.push(...urls.filter(Boolean)); render(); });
       return;
     }
     if (el.matches('[data-thumb]') && el.files[0]) {

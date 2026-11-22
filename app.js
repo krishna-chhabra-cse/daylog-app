@@ -321,9 +321,11 @@ ${y}`);
   const VIEWS_LIST = ['home', 'day', 'today', 'review', 'calendar', 'jobs', 'dsa', 'stats', 'week', 'settings', 'family', 'join', 'board', 'money', 'capture', 'ask', 'goals', 'report'];
   const state = { edit: null, jedit: null, sedit: null, tedit: null, smonth: today().slice(0, 7), sdate: '', sall: false, pday: '', pscope: 'day', jfilter: 'active', view: 'home', date: today(), month: today().slice(0, 7), cmonth: today().slice(0, 7), sel: today(), focus: null, q: '', chip: 'all' };
   function parseHash() {
-    const [v, d] = location.hash.slice(1).split('/');
+    const [v, d, f] = location.hash.slice(1).split('/');
     if (!VIEWS_LIST.includes(v)) return false;
     state.view = v;
+    state.jump = v === 'today' && f === 'steps' ? '[data-in="steps"]' : null;   // from the 10 pm "log your steps" reminder
+    if (state.jump) state.ttab = 'health';
     if (v === 'join') { if (/^[0-9a-f]{32}$/.test(d || '')) { state.join = d; try { localStorage.setItem(JOIN_KEY, d); } catch { /* used this visit */ } } return true; }
     if (v === 'family') { state.fday = okDate(d) ? d : null; return true; }
     if (v === 'report') { state.rmonth = /^\d{4}-\d\d$/.test(d || '') ? d : today().slice(0, 7); return true; }
@@ -1406,7 +1408,7 @@ ${y}`);
     </section>
     ${dietSettings()}
     ${inboxCard()}
-    <section class="card"><div class="card-head"><div><h2>Nudges</h2><span class="muted">Gentle reminders when they help: low steps by 6 pm, a deadline in 2 days, no diary for 3 days.</span></div>
+    <section class="card"><div class="card-head"><div><h2>Nudges</h2><span class="muted">Gentle reminders when they help: low steps by 6 pm, a deadline in 2 days, no diary for 3 days, and a 10 pm reminder to log your steps.</span></div>
       <button class="tog${db.settings.nudges ? ' on' : ''}" role="switch" aria-checked="${db.settings.nudges}" aria-label="Nudges" data-act="nudgeToggle"><i></i></button></div></section>
     ${syncCard()}
     ${familyCard()}
@@ -1818,6 +1820,7 @@ ${y}`);
       const soon = deadlineItems().filter(i => diff(i.date, t) >= 1 && diff(i.date, t) <= 2);
       if (soon.length && due('nudge-deadline', '20:00')) { mark('nudge-deadline'); notify(`${soon[0].title} ${rel(soon[0].date).toLowerCase()}`, soon.length > 1 ? `And ${soon.length - 1} more coming up. An hour tonight helps.` : 'An hour tonight makes it easier.', '#board', `daylog-nudge-deadline-${t}`); }
       if (due('nudge-diary', '21:00') && [0, 1, 2].every(n => !peek(add(t, -n)).note.trim())) { mark('nudge-diary'); notify('No diary for 3 days', 'One line about today?', `#today/${t}`, `daylog-nudge-diary-${t}`); }
+      if (on('steps') && due('nudge-logsteps', '22:00') && !stepsOf(t)) { mark('nudge-logsteps'); notify("Log today's steps", 'Check your pedometer and add the number. Takes 10 seconds.', `#today/${t}/steps`, `daylog-nudge-logsteps-${t}`); }
     }
     if (due('night', remind.night)) { mark('night'); if (!peek(t).review.done) notify('Night review', `${counted(peek(t)).filter(k => k.done).length} of ${counted(peek(t)).length} tasks done. Two minutes to close the day.`, '#review', 'daylog-night'); }
   }
@@ -2418,6 +2421,10 @@ ${y}`);
     const me = document.getElementById('sync'); if (me) me.textContent = (db.settings.name.trim()[0] || 'D').toUpperCase();
     app.querySelectorAll('textarea').forEach(grow);
     if (state.focus) { app.querySelector(state.focus)?.focus(); state.focus = null; }
+    if (state.jump) {   // after the page's own scroll-to-top, bring the field into view and open the keyboard
+      const el = app.querySelector(state.jump); state.jump = null;
+      if (el) setTimeout(() => { el.scrollIntoView({ block: 'center' }); el.focus({ preventScroll: true }); }, 80);
+    }
     else if (held) {
       const el = app.querySelector(held.sel);
       if (el) {

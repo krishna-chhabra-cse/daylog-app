@@ -73,7 +73,8 @@ async function dueFor(userId: string, meta: any, tz: string): Promise<{ date: st
     const { data } = await db.from("daylog_docs").select("data").eq("user_id", userId).eq("key", "day:" + now.date).maybeSingle();
     if (!data?.data?.nosugar) notes.push({ slot: "sugar", title: `${ruleOf(meta).split("·")[0].trim() || "No sugar"} today?`, body: "Tap to tick it in Daylog.", url: "#home" });
   }
-  // Nudges (Settings -> Nudges): low steps at 6 pm, a deadline in 1-2 days at 8 pm, no diary for 3 days at 9 pm.
+  // Nudges (Settings -> Nudges): low steps at 6 pm, a deadline in 1-2 days at 8 pm, no diary for 3 days at 9 pm,
+  // and "log today's steps" at 10 pm if none are saved yet.
   if (meta?.settings?.nudges !== false) {
     const off: string[] = Array.isArray(meta?.settings?.off) ? meta.settings.off : [];
     const nearly = (min: number) => now.mins >= min && now.mins < min + WINDOW_MIN;
@@ -98,6 +99,13 @@ async function dueFor(userId: string, meta: any, tz: string): Promise<{ date: st
       const keys = [0, 1, 2].map((n) => "day:" + shiftDay(now.date, -n));
       const { data: rows } = await db.from("daylog_docs").select("key,data").eq("user_id", userId).in("key", keys);
       if (!(rows ?? []).some((r: any) => typeof r.data?.note === "string" && r.data.note.trim())) notes.push({ slot: "nudge-diary", title: "No diary for 3 days", body: "One line about today?", url: "#today" });
+    }
+    if (!off.includes("steps") && nearly(22 * 60)) {
+      const [{ data: srow }, { data: drow }] = await Promise.all([
+        db.from("daylog_steps").select("steps").eq("user_id", userId).eq("day", now.date).maybeSingle(),
+        db.from("daylog_docs").select("data").eq("user_id", userId).eq("key", "day:" + now.date).maybeSingle(),
+      ]);
+      if (!(srow?.steps > 0) && !(Number(drow?.data?.steps) > 0)) notes.push({ slot: "nudge-logsteps", title: "Log today's steps", body: "Check your pedometer and add the number. Takes 10 seconds.", url: `#today/${now.date}/steps` });
     }
   }
   return { date: now.date, notes };

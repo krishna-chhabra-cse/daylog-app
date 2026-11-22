@@ -1294,9 +1294,9 @@ ${y}`);
     cardio: { label: 'Cardio', ok: () => on('cardio'), val: ds => { const n = ds.filter(d => peek(d).cardio.status === 'done').length; return ds.some(d => peek(d).cardio.status) ? n : null; },
       show: v => `${v} session${v === 1 ? '' : 's'}`, delta: d => `${Math.abs(d)}` },
     steps: { label: 'Steps', ok: () => on('steps'), val: ds => { const v = avgOf(ds.map(stepsOf).filter(Boolean)); return v == null ? null : Math.round(v); },
-      show: v => v.toLocaleString('en-IN') + ' a day', delta: d => Math.round(Math.abs(d)).toLocaleString('en-IN') },
+      show: v => fmtSteps(v) + ' a day', delta: d => fmtSteps(Math.round(Math.abs(d))) },
     focus: { label: 'Focus time', ok: () => true, val: ds => { const m = ds.reduce((a, d) => a + peek(d).tasks.reduce((b, t) => b + (t.spent || 0), 0), 0); return m || null; },
-      show: v => fmtHM(v), delta: d => fmtHM(Math.round(Math.abs(d))) },
+      show: v => fmtHM(v), delta: d => (Math.abs(d) < 60 ? `${Math.round(Math.abs(d))}m` : fmtHM(Math.round(Math.abs(d)))) },
     water: { label: 'Water', ok: () => on('water'), val: ds => { const v = avgOf(ds.map(d => peek(d).water).filter(Boolean)); return v == null ? null : Math.round(v * 10) / 10; },
       show: v => `${v} glasses`, delta: d => `${Math.round(Math.abs(d) * 10) / 10}` },
     mood: { label: 'Mood', ok: () => on('mood'), val: ds => { const v = avgOf(ds.map(d => peek(d).mood).filter(Boolean)); return v == null ? null : Math.round(v * 10) / 10; },
@@ -1898,16 +1898,13 @@ ${y}`);
     const y = add(t, -1), yx = peek(y), yDone = yx.tasks.filter(k => k.done), st = logStreak();
     const soon = deadlineItems().filter(i => diff(i.date, t) >= 0 && diff(i.date, t) <= 3);
     const meals = on('diet') ? Object.keys(MEALS).filter(k => planFor(t, k)) : [];
-    const gs = [...new Set(activeGoals().flatMap(g => g.habits))].filter(k => HABIT[k]);
-    const name = db.settings.name.split(' ')[0];
     return `<section class="card brief">
-      <div class="card-head"><div><h2>Good morning${name ? ', ' + esc(name) : ''}</h2><span class="muted">${nice(t, LONG)}${st ? ` · 🔥 ${st} day streak` : ''}</span></div></div>
+      <div class="card-head"><div><h2>Your morning briefing</h2><span class="muted">${nice(t, LONG)}${st ? ` · 🔥 ${st} day streak` : ''}</span></div></div>
       <label class="field"><span>The one thing that makes today a win</span><input type="text" data-in="focus" data-d="${t}" value="${esc(x.focus)}" maxlength="200" placeholder="Finish the DBMS file"></label>
       <div class="brief-grid">
         <div><h3>Yesterday</h3><p>${yDone.length ? `${yDone.length} task${yDone.length === 1 ? '' : 's'} done${yDone.length ? ': ' + esc(yDone.slice(0, 2).map(k => k.text).join(', ')) + (yDone.length > 2 ? '…' : '') : ''}` : 'No tasks ticked.'}${yx.review.rating ? ` · ★ ${yx.review.rating}` : ''}${on('steps') && stepsOf(y) ? ` · ${fmtSteps(stepsOf(y))} steps` : ''}</p></div>
-        <div><h3>Due in the next 3 days</h3>${soon.length ? `<ul>${soon.slice(0, 4).map(i => `<li>${esc(i.title)} <span class="muted">· ${rel(i.date).toLowerCase()}</span></li>`).join('')}</ul>` : '<p>Nothing due. Good time to get ahead.</p>'}</div>
-        ${meals.length ? `<div><h3>Meals today</h3><ul>${meals.map(k => `<li><b>${MEALS[k]}</b>${mealTime(k) ? ` <span class="muted">${mealTime(k)}</span>` : ''}: ${esc(planFor(t, k))}</li>`).join('')}</ul></div>` : ''}
-        ${gs.length ? `<div><h3>For your goals today</h3><p>${gs.map(k => esc(habitName(k))).join(' · ')}</p></div>` : ''}
+        <div><h3>Due in the next 3 days</h3>${soon.length ? `<ul class="bdue">${soon.slice(0, 4).map(i => `<li>${esc(i.title)} <span class="muted">· ${rel(i.date).toLowerCase()}</span></li>`).join('')}</ul>` : '<p>Nothing due. Good time to get ahead.</p>'}</div>
+        ${meals.length ? `<div><h3>Meals today</h3><ul class="bmeals">${meals.map(k => `<li><span class="bm-h"><b>${MEALS[k]}</b>${mealTime(k) ? `<span class="muted">${mealTime(k)}</span>` : ''}</span><span>${esc(planFor(t, k))}</span></li>`).join('')}</ul></div>` : ''}
       </div>
       <div class="row end"><button class="btn" data-act="briefed">Start my day</button></div>
     </section>`;
@@ -1972,7 +1969,7 @@ ${y}`);
       ${gs.length < 3 ? `<form class="goal-form" data-form="addGoal">
         <div class="two"><label class="field"><span>Goal</span><input name="title" required maxlength="80" placeholder="Crack the placement OA"></label>
         <label class="field"><span>By</span><input type="date" name="by" min="${t}"></label></div>
-        <fieldset class="habit-pick"><legend>Habits that move it forward</legend>${habitOpts.map(([k, h]) => `<label><input type="checkbox" name="habits" value="${k}"> ${esc(h.label())}</label>`).join('')}</fieldset>
+        <fieldset class="habit-pick"><legend>Habits that move it forward</legend>${habitOpts.map(([k, h]) => `<label class="hp"><input type="checkbox" name="habits" value="${k}"><span>${esc(h.label())}</span></label>`).join('')}</fieldset>
         <div class="row end"><button class="btn">Add goal</button></div></form>` : ''}
       ${doneGs.length ? `<details class="done-goals"><summary>${doneGs.length} achieved</summary><ul>${doneGs.map(g => `<li>🏆 ${esc(g.title)} <span class="muted">· ${nice(g.done)}</span></li>`).join('')}</ul></details>` : ''}
     </section>
@@ -2020,13 +2017,13 @@ ${y}`);
       checkRule() && ['No-sugar days', String(days.filter(d => peek(d).nosugar === 'yes').length)],
       on('cardio') && ['Cardio sessions', String(days.filter(d => peek(d).cardio.status === 'done').length)],
       on('mood') && ['Average mood', md2.length ? MOOD[Math.round(avgOf(md2))] : '–'],
-      on('spend') && ['Spent', `₹${Math.round(spent).toLocaleString('en-IN')} of ₹${db.settings.budget.toLocaleString('en-IN')}`],
-      on('weight') && wts.length >= 2 && ['Weight', `${wts[0][1]} → ${wts[wts.length - 1][1]} kg`],
+      on('spend') && ['Spent', `₹${Math.round(spent).toLocaleString('en-IN')}`, `of ₹${db.settings.budget.toLocaleString('en-IN')} budget`],
+      on('weight') && wts.length >= 2 && ['Weight', `${wts[wts.length - 1][1]} kg`, `${(w => (w > 0 ? '+' : '') + w)(Math.round((wts[wts.length - 1][1] - wts[0][1]) * 10) / 10)} kg this month`],
     ].filter(Boolean);
-    const summary = `Daylog · ${label}\n` + tiles.map(([k, v]) => `${k}: ${v}`).join('\n') + (best ? `\nBest day: ${nice(best)}` : '') + (goalsHit.length ? `\nGoals achieved: ${goalsHit.map(g => g.title).join(', ')}` : '');
+    const summary = `Daylog · ${label}\n` + tiles.map(([k, v, sub]) => `${k}: ${v}${sub ? ' (' + sub + ')' : ''}`).join('\n') + (best ? `\nBest day: ${nice(best)}` : '') + (goalsHit.length ? `\nGoals achieved: ${goalsHit.map(g => g.title).join(', ')}` : '');
     state.rsummary = summary;
     return `<div class="datebar"><button class="icon" data-act="repMonth" data-n="-1" aria-label="Previous month">‹</button><div class="datebar-mid"><h1>Report card</h1><span class="muted">${label}</span></div>${ym < today().slice(0, 7) ? '<button class="icon" data-act="repMonth" data-n="1" aria-label="Next month">›</button>' : '<span></span>'}</div>
-    <section class="card report"><div class="rgrid">${tiles.map(([k, v]) => `<div><span>${k}</span><b>${esc(v)}</b></div>`).join('')}</div>
+    <section class="card report"><div class="rgrid">${tiles.map(([k, v, sub]) => `<div><span>${k}</span><b>${esc(v)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</div>`).join('')}</div>
       ${best && activity(peek(best)) ? `<p class="rbest">⭐ Best day: <a href="#day/${best}">${nice(best, LONG)}</a></p>` : ''}
       ${goalsHit.length ? `<p>🏆 Goals achieved: ${goalsHit.map(g => esc(g.title)).join(', ')}</p>` : ''}
       ${chWon.length ? `<p>🏅 Challenges completed: ${chWon.map(c => esc(c.title)).join(', ')}</p>` : ''}

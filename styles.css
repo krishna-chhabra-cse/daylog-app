@@ -2,8 +2,8 @@
    Layout follows a video site: feed of covers, a "watch" page per day, pills for actions.
    Breakpoints: phone < 720 (bottom tabs) · 720+ icon rail · 1200+ full sidebar. */
 :root {
-  --bg: #fbfaf7; --surface: #ffffff; --raised: #f1efe9; --hover: #e7e4dc; --line: #e2dfd6; --ink: #171715; --muted: #66645d;
-  --accent: #c8371b; --on-accent: #ffffff; --accent-soft: #f7e4dd;
+  --bg: #f6efe3; --surface: #fffaf3; --raised: #f0e7d8; --hover: #e8dcc8; --line: #e5d9c5; --ink: #1f1a14; --muted: #6b6255;
+  --accent: #c8371b; --on-accent: #ffffff; --accent-soft: #f6e0d4;
   --hi: #1f7a54; --mid: #a8700a; --lo: #bf3b22; --danger: #b3351f; --water: #2a6fb0;
   --c-placement: #5b43b5; --c-study: #1f66a8; --c-college: #9a5212; --c-health: #1f7a54; --c-personal: #98306f;
   --e-deadline: #bf3b22; --e-eval: #5b43b5; --e-holiday: #1f7a54; --e-home: #a8700a; --e-other: #66645d; --e-trainer: #171715;
@@ -848,7 +848,7 @@ a.topic:hover { text-decoration: underline; }
 
 /* ---------- where the 24 hours go ---------- */
 :root { --t-sleep: #3d4c86; --b-1: #2c8a84; --b-2: #b0841c; --b-3: #8c6247; --b-4: #5d7289; --b-5: #b4566c; --b-6: #6d7f3c;
-  --board: #fffefa; --frame: #dcd8cd; --paper: #ffffff; --hand: Caveat, "Segoe Print", "Bradley Hand", cursive; }
+  --board: #fffaf0; --frame: #ddd0ba; --paper: #fffcf6; --hand: Caveat, "Segoe Print", "Bradley Hand", cursive; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme=light]) { --t-sleep: #8f9fe0; --b-1: #5cc4bd; --b-2: #e0b752; --b-3: #c99a7c; --b-4: #9db3c9; --b-5: #ea8fa3; --b-6: #a9bd72; --board: #1c1c1a; --frame: #34342f; --paper: #262624; } }
 :root[data-theme=dark] { --t-sleep: #8f9fe0; --b-1: #5cc4bd; --b-2: #e0b752; --b-3: #c99a7c; --b-4: #9db3c9; --b-5: #ea8fa3; --b-6: #a9bd72; --board: #1c1c1a; --frame: #34342f; --paper: #262624; }
 .tp-sleep { --k: var(--t-sleep); } .tp-plan { --k: var(--muted); } .tp-free { --k: var(--hover); }
@@ -1392,3 +1392,34 @@ button.cc { cursor: pointer; } .cc.now { outline: 2px solid var(--ink); outline-
 .goal .row, .chal .row { flex-wrap: nowrap; align-items: center; margin-top: 10px; }
 .goal .row .btn, .chal .row .btn { flex: 0 0 auto; width: auto; min-height: 0; padding: 6px 12px; font-size: 13px; }
 .chal .row .muted { margin-right: auto; }
+
+/* ---------- Phone polish for the newer screens ---------- */
+.bmeals, .bdue { list-style: none; padding: 0 !important; margin: 0; display: grid; gap: 8px; }
+.bmeals li { display: grid; gap: 1px; line-height: 1.4; }
+.bm-h { display: flex; align-items: baseline; gap: 8px; font-size: 13px; }
+.bm-h .muted { font-size: 12px; }
+.bdue li { line-height: 1.4; }
+.brief .card-head { margin-bottom: 4px; }
+.brief .row.end .btn { width: 100%; }
+.tchips button { min-height: 36px; padding: 6px 14px; }
+.habit-pick { gap: 8px; }
+.habit-pick .hp { position: relative; display: inline-flex; }
+.habit-pick .hp input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.habit-pick .hp span { display: inline-flex; align-items: center; min-height: 38px; padding: 6px 14px; border: 1px solid var(--line); border-radius: 999px; font-size: 14px; background: var(--surface); cursor: pointer; }
+.habit-pick .hp input:checked + span { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.habit-pick .hp input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+.report .rgrid small { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; }
+.goal .row, .chal .row { justify-content: flex-end; }
+@media (max-width: 480px) {
+  .stile { padding: 10px 12px; }
+  .stile b { font-size: 19px; }
+  .report .rgrid b { font-size: 17px; }
+  .heat-line b { font-size: 24px; }
+  .goal, .chal { padding: 12px; }
+  .goal-h b { font-size: 15px; }
+  .gt-chips span { font-size: 12px; padding: 4px 9px; }
+  .chal-grid { gap: 3px; }
+  .letter-cta .row.end .btn, .goal-form .row.end .btn { width: 100%; }
+  .stats-top h1 { font-size: 24px; }
+  .msg { max-width: 92%; }
+}

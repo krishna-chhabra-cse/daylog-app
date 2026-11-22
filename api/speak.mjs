@@ -5,14 +5,15 @@
 // the most natural in Hindi and English (1 credit per character); eleven_flash_v2_5 is faster and half the credits
 // but flatter. If this isn't set up or fails, the app falls back to the phone's own voice.
 //
-// The voice is tuned to sound soft and unhurried: a little expressive, slightly slower than normal. Override with
-// ELEVENLABS_SPEED (0.7 to 1.2) if it feels too slow or fast.
+// The voice is tuned to sound warm and expressive. Speed comes from the pace picked in Tara's settings (0.7 to 1.2);
+// without one, ELEVENLABS_SPEED or a natural 1.04.
 //
 // Same people as the assistant (see _auth.mjs), but it does not use up one of the day's AI requests.
 import { allowAI, json, send } from './_auth.mjs';
 
 const MAX_CHARS = 600;
-const SPEED = Math.min(1.2, Math.max(0.7, Number(process.env.ELEVENLABS_SPEED) || 0.94));
+const clampSpeed = v => Math.min(1.2, Math.max(0.7, v));
+const SPEED = clampSpeed(Number(process.env.ELEVENLABS_SPEED) || 1.04);
 
 async function run(req, res) {
   const ok = await allowAI(req, 'Voice replies', { count: false, key: 'ELEVENLABS_API_KEY' });
@@ -30,7 +31,7 @@ async function run(req, res) {
     body: JSON.stringify({
       text,
       model_id: process.env.ELEVENLABS_MODEL || 'eleven_multilingual_v2',
-      voice_settings: { stability: 0.45, similarity_boost: 0.8, style: 0.3, use_speaker_boost: true, speed: SPEED },
+      voice_settings: { stability: 0.38, similarity_boost: 0.8, style: 0.45, use_speaker_boost: true, speed: Number(body.speed) > 0 ? clampSpeed(Number(body.speed)) : SPEED },
     }),
   });
   if (!r.ok) {

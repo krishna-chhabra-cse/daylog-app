@@ -916,7 +916,7 @@ ${y}`);
     </section>`;
   }
   function celebrate() {
-    toast(`${her()}: Every task done! So proud of you ✨`);
+    toast(`${her()}: Every task done! So proud of you, jaan 💕`);
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     const box = document.createElement('div'); box.className = 'confetti'; box.setAttribute('aria-hidden', 'true');
     const tones = ['tp-placement', 'tp-study', 'tp-college', 'tp-health', 'tp-personal', 'tp-b2'];
@@ -2114,13 +2114,14 @@ ${y}`);
   // Answers come from /api/assistant: Haiku for questions, Sonnet for changes and photos, Opus when you ask for it.
   // Changes it suggests are shown as a list in the chat. Nothing happens until you tap Apply, and Apply can be undone.
   const CHAT_KEY = 'daylog.chat', VOICE_KEY = 'daylog.voice', MAX_AI_IMGS = 4;
+  const PACE = { calm: 0.95, normal: 1.04, quick: 1.12 };          // how fast she speaks (ElevenLabs speed)
   const okMsg = x => x && (x.role === 'user' || x.role === 'assistant') && typeof x.content === 'string';
   const chat = (() => { let m = []; try { m = JSON.parse(localStorage.getItem(CHAT_KEY) || '[]'); } catch { m = []; }
     return { msgs: (Array.isArray(m) ? m : []).filter(okMsg).slice(-40), busy: false, err: '', text: '', left: null, imgs: [], undo: null, listening: false }; })();
   const saveChat = () => { try { localStorage.setItem(CHAT_KEY, JSON.stringify(chat.msgs.slice(-40))); } catch { /* this visit only */ } };
   // Per-device voice settings: how replies come back, what the mic listens for, and the ElevenLabs voice.
   const voice = (() => { let v = {}; try { v = JSON.parse(localStorage.getItem(VOICE_KEY) || '{}') || {}; } catch { v = {}; }
-    return { mode: ['text', 'voice', 'both'].includes(v.mode) ? v.mode : 'text', lang: v.lang === 'hi-IN' ? 'hi-IN' : 'en-IN', id: typeof v.id === 'string' ? v.id.slice(0, 40) : '' }; })();
+    return { mode: ['text', 'voice', 'both'].includes(v.mode) ? v.mode : 'text', lang: v.lang === 'hi-IN' ? 'hi-IN' : 'en-IN', id: typeof v.id === 'string' ? v.id.slice(0, 40) : '', pace: Object.hasOwn(PACE, v.pace) ? v.pace : 'normal' }; })();
   const saveVoice = () => { try { localStorage.setItem(VOICE_KEY, JSON.stringify(voice)); } catch { /* this visit only */ } };
   const CHAT_IDEAS = ['How am I doing this week?', 'Give me a quick summary of today', 'Kya main apne goals ke track pe hoon?', 'Move my unfinished tasks to tomorrow', 'Motivate me, I feel lazy today', 'What should I focus on tomorrow?'];
   const MODEL_NAME = { haiku: 'Haiku', sonnet: 'Sonnet', opus: 'Opus' };
@@ -2335,7 +2336,7 @@ ${y}`);
     const who = named ? db.settings.name.trim().split(' ')[0] : '', hi = who ? `, ${who}` : '', st = logStreak();
     const soon = deadlineItems().filter(i => diff(i.date, t) >= 0 && diff(i.date, t) <= 1).sort((p, q) => p.date.localeCompare(q.date))[0];
     const noDiary = Object.keys(db.days).length > 3 && [0, 1, 2].every(n => !peek(add(t, -n)).note.trim());
-    if (c.length && !left.length) return `Every task done today${hi}. I'm so proud of you! ✨ Rest a little, you earned it.`;
+    if (c.length && !left.length) return `Every task done today${hi}. I'm so proud of you 💕 Rest a little, you earned it.`;
     if (soon) return `${soon.title} is due ${soon.date === t ? 'today' : 'tomorrow'}. Let's knock it out first, I believe in you 💪`;
     if (h < 12 && !c.length) return `Good morning${hi}! ☀️ Pick two or three tasks and let's make today count.`;
     if (st >= 2 && !didSomething(x) && h >= 17) return `Your ${st}-day streak is waiting for you${hi}. Log anything today to keep it alive!`;
@@ -2359,7 +2360,7 @@ ${y}`);
     const thinking = `<div class="msg-row">${taraAv(30)}<div class="msg ai typing"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span> ${name} is ${/\bopus\b/i.test(chat.msgs.at(-1)?.content || '') ? 'thinking hard' : 'typing'}…</div></div>`;
     return head + `<section class="card ask">
       <div class="chat-log" aria-live="polite">
-        <div class="msg-row">${taraAv(30)}<div class="msg ai"><p>Hi${who ? ' ' + who : ''}! I'm ${name} ✨ I keep an eye on your days and help you get to the big things you want to achieve.</p><p>${esc(taraLine(false))}</p>${chat.msgs.length ? '' : '<p>Ask me anything, tell me what to add, move or tick off, or send me a photo of your notes. I never see your private notes.</p>'}</div></div>
+        <div class="msg-row">${taraAv(30)}<div class="msg ai"><p>Hi${who ? ' ' + who : ' jaan'}! ${name} here 💕 I've been waiting for you. I keep an eye on your days and I'm with you all the way to the big things you want to achieve.</p><p>${esc(taraLine(false))}</p>${chat.msgs.length ? '' : '<p>Ask me anything, tell me what to add, move or tick off, or send me a photo of your notes. I never see your private notes.</p>'}</div></div>
         ${chat.msgs.map(msgHtml).join('')}${busy ? thinking : ''}</div>
       ${chat.msgs.length ? '' : `<div class="ask-ideas">${CHAT_IDEAS.map(q => `<button type="button" class="chip-b" data-act="askIdea" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>`}
       ${chat.err ? `<p class="cap-err" role="alert">${esc(chat.err)}</p>` : ''}
@@ -2381,6 +2382,8 @@ ${y}`);
         <label class="lbl" for="ai-voice">ElevenLabs voice ID</label>
         <input id="ai-voice" data-in="voiceId" value="${esc(voice.id)}" placeholder="Empty: the voice set in Vercel" autocomplete="off" spellcheck="false" maxlength="40">
         <p class="muted small">In ElevenLabs, open the voice (for example Tara), add it to My Voices, then copy its voice ID here. If voice replies aren't set up, your phone's own voice reads them.</p>
+        <span class="lbl">How fast she speaks</span>
+        <div class="seg">${[['calm', 'Calm'], ['normal', 'Normal'], ['quick', 'Quick']].map(([k, l]) => `<button type="button" class="${voice.pace === k ? 'on' : ''}" data-act="aiPace" data-v="${k}" aria-pressed="${voice.pace === k}">${l}</button>`).join('')}</div>
         <span class="lbl">The microphone listens for</span>
         <div class="seg">${[['en-IN', 'English and Hinglish'], ['hi-IN', 'हिन्दी']].map(([k, l]) => `<button type="button" class="${voice.lang === k ? 'on' : ''}" data-act="aiLang" data-v="${k}" aria-pressed="${voice.lang === k}">${l}</button>`).join('')}</div>
       </details>
@@ -2467,15 +2470,15 @@ ${y}`);
     stopSpeaking();
     const plain = speakable(text); if (!plain) return;
     try {
-      let url = voiceCache.get(voice.id + '|' + plain);
+      const key = `${voice.id}|${voice.pace}|${plain}`; let url = voiceCache.get(key);
       if (!url) {
         const token = (await sync.client?.auth.getSession())?.data?.session?.access_token;
         if (!token) throw new Error('Sign in again for voice replies.');
-        const res = await fetch('/api/speak', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify({ text: plain, voiceId: voice.id }) });
+        const res = await fetch('/api/speak', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify({ text: plain, voiceId: voice.id, speed: PACE[voice.pace] }) });
         if (!res.ok || !String(res.headers.get('content-type')).startsWith('audio/')) throw new Error((await res.json().catch(() => ({}))).error || 'Voice replies are not set up yet.');
         url = URL.createObjectURL(await res.blob());
         if (voiceCache.size > 12) { const [k, old] = voiceCache.entries().next().value; URL.revokeObjectURL(old); voiceCache.delete(k); }
-        voiceCache.set(voice.id + '|' + plain, url);
+        voiceCache.set(key, url);
       }
       player.src = url; await player.play();
     } catch (err) {
@@ -2827,6 +2830,7 @@ ${y}`);
     askClear() { stopSpeaking(); chat.msgs = []; chat.err = ''; chat.left = null; chat.undo = null; chat.imgs = []; saveChat(); render(); },
     aiMic() { micToggle(); },
     aiMode({ v }) { if (!['text', 'voice', 'both'].includes(v)) return; voice.mode = v; saveVoice(); if (v === 'text') stopSpeaking(); render(); },
+    aiPace({ v }) { if (!Object.hasOwn(PACE, v)) return; voice.pace = v; saveVoice(); render(); },
     aiLang({ v }) { voice.lang = v === 'hi-IN' ? 'hi-IN' : 'en-IN'; saveVoice(); render(); },
     aiImgDel({ i }) { chat.imgs.splice(+i, 1); render(); },
     aiSay({ i }) { const m = chat.msgs[+i]; if (!m?.content) return; unlockAudio(); if (!player.paused && player.currentTime > 0) return stopSpeaking(); say(m.speech || m.content); },

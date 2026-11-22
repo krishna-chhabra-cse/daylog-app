@@ -87,7 +87,7 @@
     review: { done: false, well: '', fix: '', rating: 0, grateful: '' },
   });
   const blankDb = () => ({
-    settings: { name: '', waterGoal: 8, glassMl: 250, followUrl: '', restAllowance: 4, off: [], budget: 6000, stepGoal: 8000, nudges: true },
+    settings: { name: '', waterGoal: 8, glassMl: 250, followUrl: '', restAllowance: 4, off: [], budget: 6000, stepGoal: 8000, nudges: true, morningAt: '08:00', nightAt: '22:00' },
     priv: {}, basics: DEFAULT_BASICS.map(b => ({ ...b })),
     plan: mealsOf({}),
     days: {}, events: [], routines: [], apps: [], topics: DEFAULT_TOPICS.map(t => ({ ...t })), weeks: {}, spend: [], diet: blankDiet(),
@@ -127,7 +127,9 @@
   const cleanSettings = v => {
     const b = blankDb().settings; v = obj(v);
     return { name: str(v.name).slice(0, 40), waterGoal: num(v.waterGoal, 1, 20, b.waterGoal), glassMl: num(v.glassMl, 50, 1000, b.glassMl), followUrl: cleanUrl(v.followUrl), restAllowance: num(v.restAllowance, 0, 31, b.restAllowance), budget: num(v.budget, 0, 1e7, b.budget),
-      stepGoal: num(v.stepGoal, 1000, 50000, b.stepGoal), nudges: v.nudges !== false, buddy: str(v.buddy).replace(/[^\p{L} ]/gu, '').trim().slice(0, 20),
+      stepGoal: num(v.stepGoal, 1000, 50000, b.stepGoal), nudges: v.nudges !== false,
+      // morning plan and night review times, synced so the reminder server can send them ('' = off)
+      morningAt: v.morningAt === '' ? '' : okClock(v.morningAt) ? v.morningAt : b.morningAt, nightAt: v.nightAt === '' ? '' : okClock(v.nightAt) ? v.nightAt : b.nightAt, buddy: str(v.buddy).replace(/[^\p{L} ]/gu, '').trim().slice(0, 20),
       off: [...new Set((Array.isArray(v.off) ? v.off : []).filter(k => pick(k, TRACK)))].sort() };
   };
   const cleanPlan = v => mealsOf(v);
@@ -815,6 +817,8 @@ ${y}`);
   const saveTimer = () => { try { timer ? localStorage.setItem(TIMER_KEY, JSON.stringify(timer)) : localStorage.removeItem(TIMER_KEY); } catch { /* still runs for this visit */ } serverTimer(); };
   // While a timer runs, the server knows when it ends, so "Time's up" reaches the phone even with Daylog in the
   // background (supabase/functions/daylog-push, action "timers"). Paused, stopped or finished: the row is removed.
+  // Buttons on a "Time's up" notification. Tapping one opens Daylog at #timer/<what>, which runs it (see the end of this file).
+  const timerButtons = brk => (brk ? [{ action: 'timer-stop', title: 'Back to work' }] : [{ action: 'timer-more', title: '+15 min' }, { action: 'timer-done', title: 'Done' }]);
   function serverTimer() {
     try {
       if (!sync.client || !sync.user) return;
@@ -860,7 +864,7 @@ ${y}`);
     const left = timeLeft();
     if (!timer.done && !timer.paused && left <= 0) {
       timer.done = true; timer.left = 0; creditTimer(); saveTimer(); chime();
-      if (document.hidden && canNotify() && Notification.permission === 'granted') notify(timer.brk ? 'Break over' : "Time's up", timer.brk ? 'Back to work.' : timer.text, '#today', 'daylog-timer', true);
+      if (document.hidden && canNotify() && Notification.permission === 'granted') notify(timer.brk ? 'Break over' : "Time's up", timer.brk ? 'Back to work.' : timer.text, '#today', 'daylog-timer', timerButtons(timer.brk));
       toast(`Time's up: ${timer.text}`); render();
     }
     const fr = Math.min(1, (timer.total - timeLeft()) / timer.total);
@@ -1802,9 +1806,17 @@ ${y}`);
   const REMIND_KEY = 'daylog.remind', FIRED_KEY = 'daylog.fired';
   let remind = (() => { try { return { on: false, morning: '08:00', night: '22:00', ...JSON.parse(localStorage.getItem(REMIND_KEY) || '{}') }; } catch { return { on: false, morning: '08:00', night: '22:00' }; } })();
   const saveRemind = () => { try { localStorage.setItem(REMIND_KEY, JSON.stringify(remind)); } catch { /* per visit */ } };
+  // The times used to be kept on each device; they now live in settings (synced). Carry over a custom time once.
+  if (!remind.moved) {
+    let moved = false;
+    if (okClock(remind.morning) && remind.morning !== '08:00' && db.settings.morningAt === '08:00') { db.settings.morningAt = remind.morning; moved = true; }
+    if (okClock(remind.night) && remind.night !== '22:00' && db.settings.nightAt === '22:00') { db.settings.nightAt = remind.night; moved = true; }
+    remind.moved = true; saveRemind(); if (moved) setTimeout(save, 0);
+  }
   const canNotify = () => 'Notification' in window;
+  // sticky: a list of buttons (focus timer alerts) — those buzz longer and stay until dismissed.
   async function notify(title, body, url, tag, sticky) {
-    const more = sticky ? { vibrate: [400, 150, 400, 150, 800], requireInteraction: true, renotify: true } : {};
+    const more = sticky ? { vibrate: [400, 150, 400, 150, 800], requireInteraction: true, renotify: true, actions: Array.isArray(sticky) ? sticky : [] } : {};
     try { const reg = await navigator.serviceWorker?.getRegistration(); if (reg) return await reg.showNotification(title, { body, tag, icon: 'icon-192.png', badge: 'icon-192.png', data: { url }, ...more }); } catch { /* fall through */ }
     try { const n = new Notification(title, { body, tag, icon: 'icon-192.png' }); n.onclick = () => { window.focus(); location.hash = url; }; } catch { /* not allowed here */ }
   }
@@ -1822,7 +1834,8 @@ ${y}`);
     if (fired.date !== t) fired = { date: t, keys: [] };
     const due = (key, at) => okClock(at) && !fired.keys.includes(key) && now >= toMin(at) && now < toMin(at) + 180;
     const mark = key => { fired.keys.push(key); try { localStorage.setItem(FIRED_KEY, JSON.stringify(fired)); } catch { /* may repeat */ } };
-    if (due('morning', remind.morning)) { mark('morning'); notify('Plan your day', morningBody(), '#today', 'daylog-morning'); }
+    // With phone reminders on, the server sends the morning and night ones (with the app closed too).
+    if (!push.sub && due('morning', db.settings.morningAt)) { mark('morning'); notify('Plan your day', morningBody(), '#today', 'daylog-morning'); }
     // Meal reminders from this device only when the reminder server isn't sending them here (same tag, so never twice).
     if (!push.sub && on('diet')) for (const k of Object.keys(MEALS)) {
       const tm = db.diet.times[k], food = planFor(t, k);
@@ -1837,7 +1850,7 @@ ${y}`);
       if (due('nudge-diary', '21:00') && [0, 1, 2].every(n => !peek(add(t, -n)).note.trim())) { mark('nudge-diary'); notify('No diary for 3 days', 'One line about today?', `#today/${t}`, `daylog-nudge-diary-${t}`); }
       if (on('steps') && due('nudge-logsteps', '22:00') && !stepsOf(t)) { mark('nudge-logsteps'); notify("Log today's steps", 'Check your pedometer and add the number. Takes 10 seconds.', `#today/${t}/steps`, `daylog-nudge-logsteps-${t}`); }
     }
-    if (due('night', remind.night)) { mark('night'); if (!peek(t).review.done) notify('Night review', `${counted(peek(t)).filter(k => k.done).length} of ${counted(peek(t)).length} tasks done. Two minutes to close the day.`, '#review', 'daylog-night'); }
+    if (!push.sub && due('night', db.settings.nightAt)) { mark('night'); if (!peek(t).review.done) notify('Night review', `${counted(peek(t)).filter(k => k.done).length} of ${counted(peek(t)).length} tasks done. Two minutes to close the day.`, '#review', 'daylog-night'); }
   }
   function appCard() {
     const perm = canNotify() ? Notification.permission : 'unsupported';
@@ -1846,7 +1859,7 @@ ${y}`);
       : isIOS() ? '<p class="muted">On iPhone or iPad: tap Share, then <b>Add to Home Screen</b>.</p>'
       : '<p class="muted">Use your browser menu and choose <b>Install app</b> or <b>Add to Home screen</b>.</p>';
     return `<section class="card">
-      <div class="card-head"><div><h2>App and reminders</h2><span class="muted">Daylog opens without internet once it has loaded here once. These settings are for this device.</span></div></div>
+      <div class="card-head"><div><h2>App and reminders</h2><span class="muted">Daylog opens without internet once it has loaded here once. Turning reminders on is per device; the times sync.</span></div></div>
       <div class="field"><span>Install</span>${install}</div>
       <div class="field"><span>Reminders</span>
         ${perm === 'unsupported' ? '<p class="muted">This browser cannot show notifications.' + (isIOS() && !standalone() ? ' Add Daylog to your Home Screen first, then open it from there.' : '') + '</p>'
@@ -1855,10 +1868,10 @@ ${y}`);
           : '<div class="row"><button class="btn" data-act="remindOn">Turn on reminders</button></div>'}
       </div>
       ${perm !== 'unsupported' ? `<div class="two">
-        <label class="field"><span>Plan your day at</span><input type="time" data-in="remind" data-k="morning" value="${remind.morning}"></label>
-        <label class="field"><span>Night review at</span><input type="time" data-in="remind" data-k="night" value="${remind.night}"></label>
+        <label class="field"><span>Plan your day at</span><input type="time" data-in="set" data-k="morningAt" value="${db.settings.morningAt}"></label>
+        <label class="field"><span>Night review at</span><input type="time" data-in="set" data-k="nightAt" value="${db.settings.nightAt}"></label>
       </div>
-      <p class="muted small">Morning note lists today's tasks, deadlines and placement steps. The night one only comes if you haven't reviewed yet. A reminder arrives while Daylog is open or running in the background; if the app has been fully closed, it shows up the next time you open it.</p>` : ''}
+      <p class="muted small">Morning note lists today's tasks, deadlines and placement steps. The night one only comes if you haven't reviewed yet. Clear a time to turn that one off. The times sync to all your devices. With phone reminders on (Settings → Diet), they arrive even when Daylog is closed.</p>` : ''}
     </section>`;
   }
 
@@ -2524,13 +2537,13 @@ ${y}`);
     if (!sync.on) return '';
     if (push.sub === undefined && canPush()) { push.sub = null; pushRefresh().then(() => { if (state.view === 'settings') render(); }); }
     const msg = push.msg ? `<p class="muted small" role="status">${esc(push.msg)}</p>` : '';
-    const head = '<span>Meal reminders on this device</span>';
+    const head = '<span>Phone reminders on this device</span>';
     if (!canPush()) return `<div class="field">${head}<p class="muted">This browser can't receive reminders.${isIOS() && !standalone() ? ' Add Daylog to your Home Screen first, then open it from there.' : ''}</p></div>`;
-    if (!sync.user) return `<div class="field">${head}<p class="muted">Sign in to get meal reminders on this device.</p></div>`;
+    if (!sync.user) return `<div class="field">${head}<p class="muted">Sign in to get phone reminders on this device.</p></div>`;
     if (Notification.permission === 'denied') return `<div class="field">${head}<p class="muted">Notifications are blocked for this site. Allow them in your browser's site settings, then come back.</p></div>`;
     return `<div class="field">${head}${push.sub
-      ? `<div class="row"><span class="okline">On: at each meal time, even when Daylog is closed.</span><button class="btn ghost" data-act="pushTest" ${push.busy ? 'disabled' : ''}>Send a test</button><button class="btn ghost" data-act="pushOff" ${push.busy ? 'disabled' : ''}>Turn off</button></div>`
-      : `<div class="row"><button class="btn" data-act="pushOn" ${push.busy ? 'disabled' : ''}>${push.busy ? 'Turning on…' : 'Turn on meal reminders'}</button></div>`}${msg}</div>`;
+      ? `<div class="row"><span class="okline">On: meals, morning plan, night review, water, timers and nudges, even when Daylog is closed.</span><button class="btn ghost" data-act="pushTest" ${push.busy ? 'disabled' : ''}>Send a test</button><button class="btn ghost" data-act="pushOff" ${push.busy ? 'disabled' : ''}>Turn off</button></div>`
+      : `<div class="row"><button class="btn" data-act="pushOn" ${push.busy ? 'disabled' : ''}>${push.busy ? 'Turning on…' : 'Turn on phone reminders'}</button></div>`}${msg}</div>`;
   }
 
   const VIEWS = { home: viewHome, day: viewDay, today: viewToday, review: viewReview, calendar: viewCalendar, jobs: viewJobs, dsa: viewDsa, stats: viewStats, week: viewWeek, settings: viewSettings, family: viewFamily, join: viewJoin, board: viewBoard, money: viewMoney, ask: viewAsk, goals: viewGoals, report: viewReport };
@@ -2847,13 +2860,13 @@ ${y}`);
         const { error } = await sync.client.from('daylog_push').upsert({ endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth,
           tz: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata' }, { onConflict: 'endpoint' });
         if (error) throw new Error('Could not save this device: ' + error.message);
-        push.sub = sub; push.msg = 'Meal reminders are on for this device.'; touch();
+        push.sub = sub; push.msg = 'Phone reminders are on for this device.'; touch();
       } catch (err) { push.msg = err?.message || 'Could not turn on reminders.'; }
       push.busy = false; render();
     },
     async pushOff() {
       push.busy = true; render();
-      try { const v = push.sub; if (v) { await sync.client.from('daylog_push').delete().eq('endpoint', v.endpoint); await v.unsubscribe(); } push.sub = null; push.msg = 'Meal reminders are off for this device.'; }
+      try { const v = push.sub; if (v) { await sync.client.from('daylog_push').delete().eq('endpoint', v.endpoint); await v.unsubscribe(); } push.sub = null; push.msg = 'Phone reminders are off for this device.'; }
       catch (err) { push.msg = err?.message || 'Could not turn reminders off.'; }
       push.busy = false; render();
     },
@@ -3146,7 +3159,6 @@ ${y}`);
     priv: (el, { d }) => { if (el.value.trim()) db.priv[d] = el.value.slice(0, 20000); else delete db.priv[d]; },
     wkwell: (el, { d }) => { db.weeks[d] = { well: el.value, change: db.weeks[d]?.change || '' }; },
     wkchange: (el, { d }) => { db.weeks[d] = { well: db.weeks[d]?.well || '', change: el.value }; },
-    remind: (el, { k }) => { if (k === 'morning' || k === 'night') { remind[k] = okClock(el.value) ? el.value : ''; saveRemind(); } return 'local'; },
     bed: (el, { d }) => { day(d).sleep.bed = okClock(el.value) ? el.value : ''; const o = document.getElementById('sleep-sum'); if (o) o.textContent = sleepText(peek(d)); },
     wake: (el, { d }) => { day(d).sleep.wake = okClock(el.value) ? el.value : ''; const o = document.getElementById('sleep-sum'); if (o) o.textContent = sleepText(peek(d)); },
     mins: (el, { d }) => { day(d).cardio.mins = Math.max(0, Math.min(300, +el.value || 0)); },
@@ -3164,6 +3176,7 @@ ${y}`);
       else if (k === 'budget') { db.settings.budget = num(el.value === '' ? 0 : el.value, 0, 1e7, 0); clearTimeout(budgetTimer); budgetTimer = setTimeout(render, 700); }
       else if (k === 'glassMl') db.settings.glassMl = Math.max(50, Math.min(1000, Math.round(+el.value) || 250));
       else if (k === 'stepGoal') db.settings.stepGoal = num(el.value === '' ? 8000 : el.value, 1000, 50000, 8000);
+      else if (k === 'morningAt' || k === 'nightAt') db.settings[k] = okClock(el.value) ? el.value : '';
     },
   };
 
@@ -3247,7 +3260,15 @@ ${y}`);
   document.addEventListener('keydown', e => { if (e.key === 'Escape') closeMore(); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && (state.edit || state.jedit || state.sedit || state.tedit)) { state.edit = state.jedit = state.sedit = state.tedit = null; render(); } });
   document.addEventListener('toggle', e => { if (e.target.matches?.('details.addjob')) state.jopen = e.target.open; if (e.target.matches?.('details.stats-more')) state.smore = e.target.open; }, true);
-  window.addEventListener('hashchange', () => { if (parseHash()) { state.edit = null; state.jedit = null; state.sedit = null; render(); app.classList.add('enter'); window.scrollTo(0, 0); } });
+  // A button on a timer notification: #timer/more, #timer/done, #timer/stop or #timer/break.
+  function timerHash() {
+    const m = /^#timer\/(more|done|stop|break)$/.exec(location.hash); if (!m) return false;
+    history.replaceState(null, '', '#today'); parseHash();
+    const run = { more: 'tMore', done: 'tDone', stop: 'tStop', break: 'tBreak' }[m[1]];
+    if (timer || m[1] === 'break') { A[run](); render(); } else { render(); toast('That timer has already ended'); }
+    return true;
+  }
+  window.addEventListener('hashchange', () => { if (timerHash()) return; if (parseHash()) { state.edit = null; state.jedit = null; state.sedit = null; render(); app.classList.add('enter'); window.scrollTo(0, 0); } });
 
   // ---------- sync (Supabase) ----------
   // Every day ("day:DATE"), every thumbnail ("thumb:DATE") and one "meta" doc (settings, diet plan, dates) is a row.
@@ -3704,6 +3725,7 @@ ${y}`);
   matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', paintChrome);
   // Sync only starts once thumbnails are loaded, otherwise they would look deleted and be removed from the server.
   // Home-screen shortcut "Log water": adds a glass to today and lands on Home.
+  timerHash();
   if (location.hash === '#do-water') { const x = day(today()); x.water = Math.min(40, x.water + 1); save(); history.replaceState(null, '', '#home'); state.view = 'home'; render(); setTimeout(() => toast(`Water: ${x.water} of ${db.settings.waterGoal} glasses`), 300); }
   idb.open().then(() => Promise.all([idb.all(), idb.all('photos')])).then(([t, p]) => { thumbs = t; photos = p; if (Object.keys(t).length || Object.keys(p).length) render(); startSync(); });
 })();

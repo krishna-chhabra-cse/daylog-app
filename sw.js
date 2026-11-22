@@ -41,24 +41,50 @@ self.addEventListener('fetch', e => {
   }
 });
 
-// A reminder from the server (meal times, the evening no-sugar check, focus timers). Works with the app closed.
+// A reminder from the server (meals, morning plan, night review, water, nudges, focus timers). Works with the app closed.
+// d.actions: up to two buttons. d.act: {url, u, d, sig} lets a button save its answer on the server without opening Daylog.
 self.addEventListener('push', e => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch { d = { body: e.data ? e.data.text() : '' }; }
   e.waitUntil(self.registration.showNotification(d.title || 'Daylog', {
-    body: d.body || '', tag: d.tag || 'daylog', renotify: true, icon: 'icon-192.png', badge: 'icon-192.png', data: { url: d.url || './' },
+    body: d.body || '', tag: d.tag || 'daylog', renotify: true, icon: 'icon-192.png', badge: 'icon-192.png',
+    data: { url: d.url || './', act: d.act || null },
+    actions: Array.isArray(d.actions) ? d.actions.slice(0, 2) : [],
     // Focus timer alerts buzz longer and stay until dismissed.
     vibrate: d.sticky ? [400, 150, 400, 150, 800] : [200, 100, 200], requireInteraction: !!d.sticky,
   }));
 });
 
-// Tapping a reminder opens (or focuses) the app on the right page.
-self.addEventListener('notificationclick', e => {
-  e.notification.close();
-  const target = new URL(e.notification.data?.url || './', self.registration.scope).href;
-  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
+function openApp(url) {
+  const target = new URL(url || './', self.registration.scope).href;
+  return self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
     const win = list.find(c => c.url.startsWith(self.registration.scope));
     if (win) { win.navigate(target).catch(() => {}); return win.focus(); }
     return self.clients.openWindow(target);
-  }));
+  });
+}
+
+// A button that saves an answer (water +1, no sugar yes/no, meal eaten/skipped): send it to the server, then
+// swap the notification for a quiet "Saved" line. If that fails, open Daylog on the right page instead.
+async function answer(n, what) {
+  const a = n.data?.act;
+  try {
+    if (!a?.url) throw new Error('no link');
+    const r = await fetch(a.url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'do', what, u: a.u, d: a.d, sig: a.sig }) });
+    const out = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(out.error || 'failed');
+    await self.registration.showNotification(out.title || 'Saved', { body: out.body || '', tag: n.tag, silent: true, renotify: false,
+      icon: 'icon-192.png', badge: 'icon-192.png', data: { url: n.data?.url || './' } });
+  } catch {
+    await openApp(n.data?.url);
+  }
+}
+
+// Tapping a reminder opens (or focuses) the app on the right page. Timer buttons open it at #timer/<what>.
+self.addEventListener('notificationclick', e => {
+  const n = e.notification; n.close();
+  if (e.action && e.action.startsWith('timer-')) return e.waitUntil(openApp('#timer/' + e.action.slice(6)));
+  if (e.action) return e.waitUntil(answer(n, e.action));
+  e.waitUntil(openApp(n.data?.url));
 });

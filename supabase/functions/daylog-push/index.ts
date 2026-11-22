@@ -5,10 +5,13 @@
 //                             Safe for anyone to call: it only sends what is due, and each reminder once a day.
 // POST {action: "timers"}  -> sends "Time's up" for focus timers that have ended (daylog_timers). Called every 30 s by pg_cron
 //                             only when one is due. Safe for anyone to call for the same reason.
+// POST {action: "do"}      -> a button on a notification (water +1, no sugar yes/no, meal eaten/skipped). Signed per person
+//                             and day by this function, so it needs no sign-in. Saves into that day and returns a short reply.
 // POST {action: "test"}    -> sends a test reminder to the signed-in caller's own phones (needs their sign-in token).
 //
 // Reminders: at each meal's start time, that weekday's menu from the diet plan plus the rule (e.g. "No sugar");
-// at the check-in time, "No sugar today?" if the day isn't ticked yet. Times follow each phone's time zone.
+// at the check-in time, "No sugar today?" if the day isn't ticked yet; the morning plan and night review at the times in
+// Settings; water every 2 hours (10 am-8 pm) until the goal; a streak saver at 9 pm. Times follow each phone's time zone.
 //
 // Secrets (Supabase -> Edge Functions -> Secrets): VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY. SUPABASE_URL and the
 // server key are provided by Supabase.
@@ -34,7 +37,8 @@ const CORS = {
 const reply = (status: number, body: unknown) => Response.json(body, { status, headers: CORS });
 
 type Sub = { endpoint: string; user_id: string; p256dh: string; auth: string; tz: string };
-type Note = { slot: string; title: string; body: string; url: string; sticky?: boolean };
+type Btn = { action: string; title: string };
+type Note = { slot: string; title: string; body: string; url: string; sticky?: boolean; actions?: Btn[] };
 
 const okClock = (v: unknown): v is string => typeof v === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
 const toMin = (c: string) => +c.slice(0, 2) * 60 + +c.slice(3);
@@ -58,7 +62,32 @@ const ruleOf = (meta: any) => (typeof meta?.diet?.rule === "string" ? meta.diet.
 function mealNote(meta: any, wd: number, k: string, from: string, to?: string): Note | null {
   const food = planFor(meta, wd, k); if (!food) return null;
   const rule = ruleOf(meta);
-  return { slot: "meal-" + k, title: `${MEALS[k]} · ${pretty(from)}${okClock(to) ? "–" + pretty(to) : ""}`, body: food + (rule ? ` · ${rule}` : ""), url: "#home" };
+  return { slot: "meal-" + k, title: `${MEALS[k]} · ${pretty(from)}${okClock(to) ? "–" + pretty(to) : ""}`, body: food + (rule ? ` · ${rule}` : ""), url: "#home",
+    actions: [{ action: "meal-ate-" + k, title: "Ate it" }, { action: "meal-skip-" + k, title: "Skipped" }] };
+}
+
+const didSomething = (x: any) => !!x && ((Array.isArray(x.tasks) && x.tasks.some((t: any) => t?.done)) || x.review?.done || str(x.note) || x.mood || x.water
+  || (x.sleep?.bed && x.sleep?.wake) || x.cardio?.status);
+const openTasks = (x: any) => (Array.isArray(x?.tasks) ? x.tasks : []).filter((t: any) => t && !t.dropped && !t.done && !t.moved);
+const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+
+// The morning note: what today holds (tasks, dated events, placement steps).
+function morningNote(meta: any, today: any, date: string, her: string): Note {
+  const open = openTasks(today).length;
+  const events = (Array.isArray(meta?.events) ? meta.events : []).filter((e: any) => e?.date === date && str(e.title)).map((e: any) => str(e.title));
+  const steps = (Array.isArray(meta?.apps) ? meta.apps : []).filter((a: any) => a?.nextDate === date).map((a: any) => `${str(a.company)}${a.next ? " " + str(a.next) : ""}`.trim());
+  const bits = [open ? `${plural(open, "task")} planned` : "", ...events.slice(0, 2), ...steps.slice(0, 2).map((x: string) => x + " today")].filter(Boolean);
+  return { slot: "morning", title: `${her}: good morning ☀️`, body: bits.length ? bits.join(" · ") : "Nothing planned yet. Two minutes to plan your day?", url: "#today" };
+}
+
+// Days in a row with something logged, counting back from yesterday (today is still open).
+async function streakBefore(userId: string, date: string) {
+  const { data } = await db.from("daylog_docs").select("key,tasks:data->tasks,review:data->review,note:data->note,mood:data->mood,water:data->water,sleep:data->sleep,cardio:data->cardio")
+    .eq("user_id", userId).gte("key", "day:" + shiftDay(date, -400)).lt("key", "day:" + date);
+  const did = new Set((data ?? []).filter((r: any) => didSomething(r)).map((r: any) => r.key.slice(4)));
+  let n = 0, d = shiftDay(date, -1);
+  while (did.has(d)) { n++; d = shiftDay(d, -1); }
+  return n;
 }
 
 // Reminders due now for one person.
@@ -75,10 +104,28 @@ async function dueFor(userId: string, meta: any, tz: string): Promise<{ date: st
   const at = meta?.diet?.checkAt;
   if (okClock(at) && now.mins >= toMin(at) && now.mins < toMin(at) + WINDOW_MIN) {
     const { data } = await db.from("daylog_docs").select("data").eq("user_id", userId).eq("key", "day:" + now.date).maybeSingle();
-    if (!data?.data?.nosugar) notes.push({ slot: "sugar", title: `${her}: ${ruleOf(meta).split("·")[0].trim() || "No sugar"} today? 🍬`, body: "Be honest with me 😄 Tap to tick it. Every clean day counts.", url: "#home" });
+    if (!data?.data?.nosugar) notes.push({ slot: "sugar", title: `${her}: ${ruleOf(meta).split("·")[0].trim() || "No sugar"} today? 🍬`, body: "Be honest with me 😄 Tap Yes or No. Every clean day counts.", url: "#home",
+      actions: [{ action: "sugar-yes", title: "Yes" }, { action: "sugar-no", title: "No" }] });
+  }
+  let todayDoc: any;   // read once, only if a reminder below needs it
+  const today = async () => {
+    if (todayDoc === undefined) todayDoc = (await db.from("daylog_docs").select("data").eq("user_id", userId).eq("key", "day:" + now.date).maybeSingle()).data?.data ?? null;
+    return todayDoc;
+  };
+  const dueAt = (c: unknown) => okClock(c) && now.mins >= toMin(c) && now.mins < toMin(c) + WINDOW_MIN;
+  const morningAt = meta?.settings?.morningAt === undefined ? "08:00" : meta.settings.morningAt;
+  const nightAt = meta?.settings?.nightAt === undefined ? "22:00" : meta.settings.nightAt;
+  if (dueAt(morningAt)) notes.push(morningNote(meta, await today(), now.date, her));
+  if (dueAt(nightAt)) {
+    const x = await today();
+    if (!x?.review?.done) {
+      const c = (Array.isArray(x?.tasks) ? x.tasks : []).filter((t: any) => t && !t.dropped);
+      notes.push({ slot: "night", title: `${her}: time to close the day 🌙`, url: "#review",
+        body: c.length ? `${c.filter((t: any) => t.done).length} of ${c.length} tasks done. Two minutes for your night review?` : "Two minutes for your night review?" });
+    }
   }
   // Nudges (Settings -> Nudges): low steps at 6 pm, a deadline in 1-2 days at 8 pm, no diary for 3 days at 9 pm,
-  // and "log today's steps" at 10 pm if none are saved yet.
+  // "log today's steps" at 10 pm if none are saved yet, water every 2 hours until the goal, and a streak saver at 9 pm.
   if (meta?.settings?.nudges !== false) {
     const off: string[] = Array.isArray(meta?.settings?.off) ? meta.settings.off : [];
     const nearly = (min: number) => now.mins >= min && now.mins < min + WINDOW_MIN;
@@ -104,6 +151,22 @@ async function dueFor(userId: string, meta: any, tz: string): Promise<{ date: st
       const { data: rows } = await db.from("daylog_docs").select("key,data").eq("user_id", userId).in("key", keys);
       if (!(rows ?? []).some((r: any) => typeof r.data?.note === "string" && r.data.note.trim())) notes.push({ slot: "nudge-diary", title: `${her}: no diary for 3 days 🥺`, body: "I miss hearing about your day. Just one line?", url: "#today" });
     }
+    if (!off.includes("water")) {
+      const h = [10, 12, 14, 16, 18, 20].find((hr) => nearly(hr * 60));
+      if (h) {
+        const goal = Number(meta?.settings?.waterGoal) || 8, w = Number((await today())?.water) || 0;
+        if (w < goal) notes.push({ slot: "water-" + h, title: `${her}: water break 💧`, body: `${w} of ${goal} glasses so far. One more?`, url: "#today",
+          actions: [{ action: "water", title: "+1 glass" }] });
+      }
+    }
+    if (nearly(21 * 60)) {
+      const x = await today();
+      if (!didSomething(x)) {
+        const n = await streakBefore(userId, now.date), left = openTasks(x).length;
+        if (n >= 2) notes.push({ slot: "streak", title: `${her}: your ${n}-day streak ends tonight 🔥`, url: "#today",
+          body: left ? `${plural(left, "task")} left. Tick one off, or log anything to keep it alive.` : "Log anything to keep it alive: a task, water, your mood or one diary line." });
+      }
+    }
     if (!off.includes("steps") && nearly(22 * 60)) {
       const [{ data: srow }, { data: drow }] = await Promise.all([
         db.from("daylog_steps").select("steps").eq("user_id", userId).eq("day", now.date).maybeSingle(),
@@ -115,10 +178,22 @@ async function dueFor(userId: string, meta: any, tz: string): Promise<{ date: st
   return { date: now.date, notes };
 }
 
+// Buttons that save an answer carry a signature for this person and day, so the phone can send it with no sign-in.
+const enc = new TextEncoder();
+let hmacKey: Promise<CryptoKey> | null = null;
+async function sign(u: string, d: string) {
+  hmacKey ??= crypto.subtle.importKey("raw", enc.encode("daylog-act:" + VAPID_PRIVATE), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", await hmacKey, enc.encode(`${u}|${d}`)));
+  return btoa(String.fromCharCode(...mac)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
 async function send(sub: Sub, note: Note, date: string): Promise<boolean> {
   try {
+    const saves = (note.actions ?? []).some((b) => !b.action.startsWith("timer-"));
+    const act = saves && date ? { url: SUPABASE_URL + "/functions/v1/daylog-push", u: sub.user_id, d: date, sig: await sign(sub.user_id, date) } : undefined;
     await webpush.sendNotification({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
-      JSON.stringify({ title: note.title, body: note.body, url: note.url, tag: note.sticky ? `daylog-${note.slot}` : `daylog-${note.slot}-${date}`, sticky: !!note.sticky }),
+      JSON.stringify({ title: note.title, body: note.body, url: note.url, tag: note.sticky ? `daylog-${note.slot}` : `daylog-${note.slot}-${date}`, sticky: !!note.sticky,
+        actions: note.actions ?? [], act }),
       { TTL: note.sticky ? 600 : 3600, urgency: "high" });
     return true;
   } catch (e) {
@@ -164,10 +239,46 @@ async function timers() {
   const { data: subs } = await db.from("daylog_push").select("endpoint,user_id,p256dh,auth,tz").in("user_id", due.map((t) => t.user_id));
   let sent = 0;
   for (const t of due) {
-    const note: Note = { slot: "timer", title: str(t.title) || "Time's up", body: str(t.body), url: "#today", sticky: true };
+    const brk = str(t.title) === "Break over";
+    const note: Note = { slot: "timer", title: str(t.title) || "Time's up", body: str(t.body), url: "#today", sticky: true,
+      actions: brk ? [{ action: "timer-stop", title: "Back to work" }] : [{ action: "timer-more", title: "+15 min" }, { action: "timer-done", title: "Done" }] };
     for (const s of (subs ?? []) as Sub[]) if (s.user_id === t.user_id && await send(s, note, "")) sent++;
   }
   return { timers: due.length, sent };
+}
+
+// A button on a notification: check the signature, then save the answer into that day (the app merges it on its next sync).
+async function act(b: any) {
+  const u = str(b?.u), d = str(b?.d), what = str(b?.what), sig = str(b?.sig);
+  if (!/^[0-9a-f-]{36}$/.test(u) || !/^\d{4}-\d\d-\d\d$/.test(d) || !sig) return reply(400, { error: "Bad request" });
+  const good = await sign(u, d);
+  if (good.length !== sig.length || [...good].reduce((x, c, i) => x | (c.charCodeAt(0) ^ sig.charCodeAt(i)), 0)) return reply(403, { error: "Not allowed" });
+  if (Math.abs(daysBetween(new Date().toISOString().slice(0, 10), d)) > 2) return reply(410, { error: "That reminder is too old" });
+  const m = /^(water|sugar-yes|sugar-no|meal-(ate|skip)-([blsdn]))$/.exec(what);
+  if (!m) return reply(400, { error: "Unknown button" });
+  const key = "day:" + d;
+  const [{ data: row }, meta] = await Promise.all([
+    db.from("daylog_docs").select("data").eq("user_id", u).eq("key", key).maybeSingle(),
+    metasFor([u]).then((x) => x.get(u)),
+  ]);
+  const x: any = row?.data && typeof row.data === "object" ? { ...row.data } : {};
+  let title = "Saved", body = "";
+  if (what === "water") {
+    x.water = Math.min(40, (Number(x.water) || 0) + 1);
+    const goal = Number(meta?.settings?.waterGoal) || 8;
+    title = x.water >= goal ? "Water goal reached 🎉" : "Water +1 💧"; body = `${x.water} of ${goal} glasses today.`;
+  } else if (what.startsWith("sugar-")) {
+    x.nosugar = what === "sugar-yes" ? "yes" : "no";
+    title = x.nosugar === "yes" ? "Nice, no sugar today ✅" : "Noted. Tomorrow is a fresh start 💪";
+  } else {
+    const k = m[3], wd = new Date(d + "T12:00:00Z").getUTCDay();
+    x.meals = { ...(x.meals && typeof x.meals === "object" ? x.meals : {}) };
+    x.meals[k] = m[2] === "ate" ? (str(x.meals[k]) || planFor(meta, wd, k) || "Ate it") : "Skipped";
+    title = `${MEALS[k]}: ${m[2] === "ate" ? "eaten ✅" : "skipped"}`; body = m[2] === "ate" ? x.meals[k].slice(0, 120) : "";
+  }
+  const { error } = await db.from("daylog_docs").upsert({ user_id: u, key, data: x, updated_at: new Date().toISOString() }, { onConflict: "user_id,key" });
+  if (error) { console.error("act save failed", error.message); return reply(500, { error: "Could not save" }); }
+  return reply(200, { title, body });
 }
 
 // A test reminder for the caller: the next meal on today's plan, or a plain line if the plan is empty.
@@ -175,7 +286,7 @@ async function test(token: string) {
   const { data: u } = await db.auth.getUser(token);
   if (!u?.user) return reply(401, { error: "Sign in again to send a test reminder." });
   const { data: subs } = await db.from("daylog_push").select("endpoint,user_id,p256dh,auth,tz").eq("user_id", u.user.id);
-  if (!subs?.length) return reply(404, { error: "Turn on meal reminders on this phone first." });
+  if (!subs?.length) return reply(404, { error: "Turn on phone reminders on this phone first." });
   const meta = (await metasFor([u.user.id])).get(u.user.id);
   const now = localNow(subs[0].tz), times = meta?.diet?.times ?? {};
   const next = Object.keys(MEALS).filter((k) => okClock(times[k]?.from) && planFor(meta, now.wd, k))
@@ -194,11 +305,12 @@ Deno.serve(async (req) => {
   webpush.setVapidDetails("https://www.krishnagoat.cv", VAPID_PUBLIC, VAPID_PRIVATE);
   if (req.method === "GET") return reply(200, { publicKey: VAPID_PUBLIC });
   if (req.method !== "POST") return reply(405, { error: "Use GET or POST" });
-  let body: { action?: string } = {};
+  let body: { action?: string; [k: string]: unknown } = {};
   try { body = await req.json(); } catch { /* empty body */ }
   try {
     if (body.action === "tick") return reply(200, await tick());
     if (body.action === "timers") return reply(200, await timers());
+    if (body.action === "do") return await act(body);
     if (body.action === "test") return await test((req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, ""));
     return reply(400, { error: "Unknown action" });
   } catch (e) {

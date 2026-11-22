@@ -1,13 +1,18 @@
 // Voice replies: turns the assistant's answer into speech with ElevenLabs and returns an MP3.
 //
 // Setup in Vercel: ELEVENLABS_API_KEY (required) and ELEVENLABS_VOICE_ID (the default voice). A voice ID typed in the
-// app's settings is used instead when given. ELEVENLABS_MODEL is optional (default eleven_flash_v2_5: fast, cheap,
-// speaks Hindi and English). If this isn't set up or fails, the app falls back to the phone's own voice.
+// app's settings is used instead when given. ELEVENLABS_MODEL is optional: the default eleven_multilingual_v2 sounds
+// the most natural in Hindi and English (1 credit per character); eleven_flash_v2_5 is faster and half the credits
+// but flatter. If this isn't set up or fails, the app falls back to the phone's own voice.
+//
+// The voice is tuned to sound soft and unhurried: a little expressive, slightly slower than normal. Override with
+// ELEVENLABS_SPEED (0.7 to 1.2) if it feels too slow or fast.
 //
 // Same people as the assistant (see _auth.mjs), but it does not use up one of the day's AI requests.
 import { allowAI, json, send } from './_auth.mjs';
 
 const MAX_CHARS = 600;
+const SPEED = Math.min(1.2, Math.max(0.7, Number(process.env.ELEVENLABS_SPEED) || 0.94));
 
 async function run(req, res) {
   const ok = await allowAI(req, 'Voice replies', { count: false, key: 'ELEVENLABS_API_KEY' });
@@ -19,10 +24,14 @@ async function run(req, res) {
   const voice = /^[A-Za-z0-9]{10,40}$/.test(asked) ? asked : process.env.ELEVENLABS_VOICE_ID;
   if (!voice) return json(503, { error: 'Add a voice ID in Settings or ELEVENLABS_VOICE_ID in Vercel.' });
 
-  const r = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voice}?output_format=mp3_44100_64`, {
+  const r = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voice}?output_format=mp3_44100_128`, {
     method: 'POST',
     headers: { 'xi-api-key': process.env.ELEVENLABS_API_KEY, 'Content-Type': 'application/json', Accept: 'audio/mpeg' },
-    body: JSON.stringify({ text, model_id: process.env.ELEVENLABS_MODEL || 'eleven_flash_v2_5' }),
+    body: JSON.stringify({
+      text,
+      model_id: process.env.ELEVENLABS_MODEL || 'eleven_multilingual_v2',
+      voice_settings: { stability: 0.45, similarity_boost: 0.8, style: 0.3, use_speaker_boost: true, speed: SPEED },
+    }),
   });
   if (!r.ok) {
     console.error('speak failed:', r.status, (await r.text().catch(() => '')).slice(0, 300));

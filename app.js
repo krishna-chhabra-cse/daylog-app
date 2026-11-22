@@ -47,7 +47,7 @@
     board: '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8.5 21l1.5-4M15.5 21 14 17M7.5 9h5M7.5 12.5h8.5"/>',
     dsa: '<path d="m8 8-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14"/>',
     goals: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1" fill="currentColor"/>',
-    ask: '<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.5 4v-4h0A2.5 2.5 0 0 1 4 13.5z"/><path d="M8.5 8.5h7M8.5 11.5h4.5"/>',
+    ask: '<path d="M12 3.5l1.8 4.7 4.7 1.8-4.7 1.8L12 16.5l-1.8-4.7L5.5 10l4.7-1.8z"/><path d="M18.5 15.5l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6z"/><path d="M6 17.5v3M4.5 19h3"/>',
     capture: '<path d="M5 4h9a2 2 0 0 1 2 2v14H7a2 2 0 0 1-2-2z"/><path d="M8 8.5h5M8 12h3"/><path d="M19 3.5l.7 1.6 1.6.7-1.6.7-.7 1.6-.7-1.6-1.6-.7 1.6-.7z"/>',
     money: '<circle cx="12" cy="12" r="9"/><path d="M8.5 7.5h7M8.5 10.5h7M9 7.5c4 0 4 6 0 6h-.5l4.5 4"/>',
     more: '<circle cx="5.5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18.5" cy="12" r="1.6"/>',
@@ -127,7 +127,7 @@
   const cleanSettings = v => {
     const b = blankDb().settings; v = obj(v);
     return { name: str(v.name).slice(0, 40), waterGoal: num(v.waterGoal, 1, 20, b.waterGoal), glassMl: num(v.glassMl, 50, 1000, b.glassMl), followUrl: cleanUrl(v.followUrl), restAllowance: num(v.restAllowance, 0, 31, b.restAllowance), budget: num(v.budget, 0, 1e7, b.budget),
-      stepGoal: num(v.stepGoal, 1000, 50000, b.stepGoal), nudges: v.nudges !== false,
+      stepGoal: num(v.stepGoal, 1000, 50000, b.stepGoal), nudges: v.nudges !== false, buddy: str(v.buddy).replace(/[^\p{L} ]/gu, '').trim().slice(0, 20),
       off: [...new Set((Array.isArray(v.off) ? v.off : []).filter(k => pick(k, TRACK)))].sort() };
   };
   const cleanPlan = v => mealsOf(v);
@@ -912,7 +912,7 @@ ${y}`);
     </section>`;
   }
   function celebrate() {
-    toast('Every task done. Enjoy the rest of your day.');
+    toast(`${her()}: Every task done! So proud of you ✨`);
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     const box = document.createElement('div'); box.className = 'confetti'; box.setAttribute('aria-hidden', 'true');
     const tones = ['tp-placement', 'tp-study', 'tp-college', 'tp-health', 'tp-personal', 'tp-b2'];
@@ -955,6 +955,7 @@ ${y}`);
     ${signedOutCard()}
     ${briefingCard()}
     ${hero()}
+    ${taraCard()}
     ${focusLine()}
     ${letterCard()}
     ${goalsTodayCard()}
@@ -963,7 +964,6 @@ ${y}`);
     ${quickSpend(today())}
     ${cardioQuick(today())}
     ${nudge()}
-    ${assistantLink()}
     <div class="chips" role="tablist">${Object.entries(CHIPS).filter(([k]) => k !== 'cardio' || on('cardio')).map(([k, v]) => `<button class="${state.chip === k ? 'on' : ''}" data-act="chip" data-v="${k}" role="tab" aria-selected="${state.chip === k}">${v}</button>`).join('')}</div>
     <div class="grid-feed" id="grid">${gridHtml()}</div>`;
   }
@@ -1362,7 +1362,7 @@ ${y}`);
     if (ranked.length >= 4 && ranked[0][1] - ranked[ranked.length - 1][1] >= 0.25) out.push([ranked[0][1] - ranked[ranked.length - 1][1], `${WEEKDAY[ranked[0][0]]} is your best day for tasks; ${WEEKDAY[ranked[ranked.length - 1][0]]} is the hardest.`]);
     out.sort((a, b) => b[0] - a[0]);
     const text = out[0]?.[1] || 'Keep logging. A pattern from your own days shows up here after a couple of weeks.';
-    return `<section class="card insight"><span class="ins-ico" aria-hidden="true">${ico('review')}</span><p>${esc(text)}${sync.on ? ' <a class="link" href="#ask">Ask Daylog</a>' : ''}</p></section>`;
+    return `<section class="card insight"><span class="ins-ico" aria-hidden="true">${ico('review')}</span><p>${esc(text)}${sync.on ? ` <a class="link" href="#ask">Ask ${esc(her())}</a>` : ''}</p></section>`;
   }
 
   function viewStats() {
@@ -1914,8 +1914,8 @@ ${y}`);
     const soon = deadlineItems().filter(i => diff(i.date, t) >= 0 && diff(i.date, t) <= 3);
     const meals = on('diet') ? Object.keys(MEALS).filter(k => planFor(t, k)) : [];
     return `<section class="card brief">
-      <div class="card-head"><div><h2>Your morning briefing</h2><span class="muted">${nice(t, LONG)}${st ? ` · 🔥 ${st} day streak` : ''}</span></div></div>
-      <label class="field"><span>The one thing that makes today a win</span><input type="text" data-in="focus" data-d="${t}" value="${esc(x.focus)}" maxlength="200" placeholder="Finish the DBMS file"></label>
+      <div class="card-head"><div><h2>Good morning from ${esc(her())} ✨</h2><span class="muted">${nice(t, LONG)}${st ? ` · 🔥 ${st} day streak` : ''}</span></div></div>
+      <label class="field"><span>${esc(her())} asks: what's the one thing that makes today a win?</span><input type="text" data-in="focus" data-d="${t}" value="${esc(x.focus)}" maxlength="200" placeholder="Finish the DBMS file"></label>
       <div class="brief-grid">
         <div><h3>Yesterday</h3><p>${yDone.length ? `${yDone.length} task${yDone.length === 1 ? '' : 's'} done${yDone.length ? ': ' + esc(yDone.slice(0, 2).map(k => k.text).join(', ')) + (yDone.length > 2 ? '…' : '') : ''}` : 'No tasks ticked.'}${yx.review.rating ? ` · ★ ${yx.review.rating}` : ''}${on('steps') && stepsOf(y) ? ` · ${fmtSteps(stepsOf(y))} steps` : ''}</p></div>
         <div><h3>Due in the next 3 days</h3>${soon.length ? `<ul class="bdue">${soon.slice(0, 4).map(i => `<li>${esc(i.title)} <span class="muted">· ${rel(i.date).toLowerCase()}</span></li>`).join('')}</ul>` : '<p>Nothing due. Good time to get ahead.</p>'}</div>
@@ -1933,9 +1933,9 @@ ${y}`);
     if (viewing || !sync.on || !sync.user) return '';
     const wk = letterWeek(), t = today(), wd = wdOf(t), h = new Date().getHours();
     if (db.letters[wk] || !((wd === 0 && h >= 17) || wd === 1 || wd === 2)) return '';
-    return `<section class="card letter-cta"><div class="card-head"><div><h2>Your weekly letter</h2><span class="muted">A short note from your week (${nice(wk, { day: 'numeric', month: 'short' })} – ${nice(add(wk, 6), { day: 'numeric', month: 'short' })}): what went well, what slipped, one experiment for next week.</span></div></div>
+    return `<section class="card letter-cta"><div class="card-head"><div><h2>${esc(her())} has a letter for you</h2><span class="muted">About your week (${nice(wk, { day: 'numeric', month: 'short' })} – ${nice(add(wk, 6), { day: 'numeric', month: 'short' })}): what went well, what slipped, one experiment for next week.</span></div></div>
       ${coach.err ? `<p class="cap-err" role="alert">${esc(coach.err)}</p>` : ''}
-      <div class="row end"><button class="btn" data-act="writeLetter" data-w="${wk}" ${coach.busy ? 'disabled' : ''}>${coach.busy ? '<span class="spin" aria-hidden="true"></span> Writing…' : 'Write my letter'}</button></div></section>`;
+      <div class="row end"><button class="btn" data-act="writeLetter" data-w="${wk}" ${coach.busy ? 'disabled' : ''}>${coach.busy ? `<span class="spin" aria-hidden="true"></span> ${esc(her())} is writing…` : 'Read my letter'}</button></div></section>`;
   }
   async function writeLetter(wk) {
     if (coach.busy || !okDate(wk)) return;
@@ -1944,7 +1944,7 @@ ${y}`);
     coach.busy = true; coach.err = ''; render();
     try {
       const res = await fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-        body: JSON.stringify({ mode: 'coach', week: wk, messages: [{ role: 'user', content: `Write my weekly letter for ${wk} to ${add(wk, 6)}.` }], data: chatData(), today: today(), weekday: WEEKDAY[wdOf(today())] }) });
+        body: JSON.stringify({ mode: 'coach', buddy: her(), week: wk, messages: [{ role: 'user', content: `Write my weekly letter for ${wk} to ${add(wk, 6)}.` }], data: chatData(), today: today(), weekday: WEEKDAY[wdOf(today())] }) });
       const out = await res.json().catch(() => ({}));
       if (!res.ok || !out.reply) throw new Error(out.error || 'Could not write the letter. Try again.');
       db.letters[wk] = { text: out.reply, at: new Date().toISOString() }; commit(); go('goals');
@@ -1995,7 +1995,7 @@ ${y}`);
         <label class="field"><span>Name (for "something else")</span><input name="title" maxlength="80" placeholder="2 DSA problems a day"></label></div>
         <div class="row end"><button class="btn">Start 30 days</button></div></form>
     </section>
-    <section class="card"><div class="card-head"><div><h2>Weekly letters</h2><span class="muted">From your coach, every week. Reread them to see how far you've come.</span></div></div>
+    <section class="card"><div class="card-head"><div><h2>Letters from ${esc(her())}</h2><span class="muted">She writes you one every week. Reread them to see how far you've come.</span></div></div>
       ${letterCard()}
       ${letters.length ? letters.map(([wk, l], i) => `<details class="letter"${i === 0 ? ' open' : ''}><summary>Week of ${nice(wk, { day: 'numeric', month: 'short', year: 'numeric' })}</summary><div class="letter-body">${md(l.text)}</div></details>`).join('')
         : `<p class="empty">Your first letter comes after a week of logging (Sunday evening to Tuesday).</p>${sync.user ? `<div class="row end"><button class="btn ghost" data-act="writeLetter" data-w="${letterWeek()}" ${coach.busy ? 'disabled' : ''}>${coach.busy ? 'Writing…' : 'Write one now'}</button></div>` : ''}`}
@@ -2109,8 +2109,10 @@ ${y}`);
   const voice = (() => { let v = {}; try { v = JSON.parse(localStorage.getItem(VOICE_KEY) || '{}') || {}; } catch { v = {}; }
     return { mode: ['text', 'voice', 'both'].includes(v.mode) ? v.mode : 'text', lang: v.lang === 'hi-IN' ? 'hi-IN' : 'en-IN', id: typeof v.id === 'string' ? v.id.slice(0, 40) : '' }; })();
   const saveVoice = () => { try { localStorage.setItem(VOICE_KEY, JSON.stringify(voice)); } catch { /* this visit only */ } };
-  const CHAT_IDEAS = ['Give me a quick summary of today', 'How did this week go?', 'Move my unfinished tasks to tomorrow', 'What is due this week?', 'Kal ke liye kya focus karu?', 'How many days did I stay off sugar this month?'];
+  const CHAT_IDEAS = ['How am I doing this week?', 'Give me a quick summary of today', 'Kya main apne goals ke track pe hoon?', 'Move my unfinished tasks to tomorrow', 'Motivate me, I feel lazy today', 'What should I focus on tomorrow?'];
   const MODEL_NAME = { haiku: 'Haiku', sonnet: 'Sonnet', opus: 'Opus' };
+  // Her name: Tara unless renamed in her settings (synced with your other devices).
+  function her() { return db.settings.buddy || 'Tara'; }
   const MIC_ICO = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>';
   const SPEAK_ICO = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></svg>';
   const headless = h => `<div class="card-head"><div><h2>${h}</h2></div></div>`;
@@ -2303,7 +2305,7 @@ ${y}`);
     const text = m.content ? md(m.content) : '';
     const body = text && voice.mode === 'voice' ? `<details class="msg-text"><summary>Show text</summary>${text}</details>` : text;
     const play = m.content ? `<button type="button" class="msg-play" data-act="aiSay" data-i="${i}" aria-label="Play this reply out loud">${SPEAK_ICO}<span>${voice.mode === 'voice' ? 'Play' : ''}</span></button>` : '';
-    return `<div class="msg ai">${body}${m.ops?.length ? opsCard(m, i) : ''}<div class="msg-foot">${play}${m.model ? `<span>${MODEL_NAME[m.model] || ''}</span>` : ''}</div></div>`;
+    return `<div class="msg-row">${taraAv(30)}<div class="msg ai">${body}${m.ops?.length ? opsCard(m, i) : ''}<div class="msg-foot">${play}${m.model ? `<span>${MODEL_NAME[m.model] || ''}</span>` : ''}</div></div></div>`;
   }
 
   // Puts everything back as it was before the last Apply (this visit only).
@@ -2314,27 +2316,43 @@ ${y}`);
     saveChat(); commit(); toast('Undone');
   }
 
-  // Home: a way in to the assistant.
-  const assistantLink = () => (viewing || !sync.on ? '' : `<a class="card weeklink cap-link" href="#ask"><span class="wl-ico" aria-hidden="true">${ico('capture')}</span>
-    <span><b>Assistant</b><span class="muted">Ask, get a quick summary, or say what to add or move. Photos of notes work too</span></span><span class="wl-go" aria-hidden="true">›</span></a>`);
+  // Tara's check-in: one line from her about today, worked out on this device (no AI call).
+  function taraLine(named = true) {
+    const t = today(), x = peek(t), c = counted(x), left = c.filter(k => !k.done && !k.moved), h = new Date().getHours();
+    const who = named ? db.settings.name.trim().split(' ')[0] : '', hi = who ? `, ${who}` : '', st = logStreak();
+    const soon = deadlineItems().filter(i => diff(i.date, t) >= 0 && diff(i.date, t) <= 1).sort((p, q) => p.date.localeCompare(q.date))[0];
+    const noDiary = Object.keys(db.days).length > 3 && [0, 1, 2].every(n => !peek(add(t, -n)).note.trim());
+    if (c.length && !left.length) return `Every task done today${hi}. I'm so proud of you! ✨ Rest a little, you earned it.`;
+    if (soon) return `${soon.title} is due ${soon.date === t ? 'today' : 'tomorrow'}. Let's knock it out first, I believe in you 💪`;
+    if (h < 12 && !c.length) return `Good morning${hi}! ☀️ Pick two or three tasks and let's make today count.`;
+    if (st >= 2 && !didSomething(x) && h >= 17) return `Your ${st}-day streak is waiting for you${hi}. Log anything today to keep it alive!`;
+    if (on('steps') && h >= 18 && stepsOf(t) < db.settings.stepGoal / 2) return `Only ${fmtSteps(stepsOf(t))} steps so far 👀 A 20-minute walk? I'll wait.`;
+    if (noDiary && h >= 20) return 'Three days without a diary entry 🥺 Tell me one line about today?';
+    if (left.length && h >= 18) return `${left.length} task${left.length === 1 ? '' : 's'} still open. Pick one and finish it before dinner, you've got this.`;
+    if (left.length) return `Next up${hi}: ${left[0].text}. Finish it and tell me, I'm keeping an eye on you 👀`;
+    return `Hi${hi}! Tell me what you want to get done today and I'll keep you on track ✨`;
+  }
+  const taraAv = (px = 40) => `<span class="tara-av" style="--s:${px}px" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3.5l1.9 5 5 1.9-5 1.9-1.9 5-1.9-5-5-1.9 5-1.9z"/><circle cx="18.6" cy="17.6" r="1.3"/><circle cx="5.8" cy="18.2" r=".9"/></svg></span>`;
+  const taraCard = () => (viewing ? '' : `<a class="card tara-card" href="#ask">${taraAv(46)}<span class="tc-body"><b>${esc(her())}</b><span>${esc(taraLine())}</span></span><span class="wl-go" aria-hidden="true">›</span></a>`);
 
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   function viewAsk() {
-    const head = `<div class="datebar"><div class="datebar-mid"><h1>Assistant</h1><span class="muted">Ask, plan or change things. Type or talk, in English or Hinglish</span></div></div>`;
-    if (!sync.on) return head + '<section class="card"><p class="empty">The assistant needs sync to be set up on this site.</p></section>';
-    if (!sync.user) return head + `<section class="card">${headless('Sign in to use the assistant')}${authForm()}</section>`;
+    const name = esc(her()), who = esc(db.settings.name.trim().split(' ')[0]);
+    const head = `<div class="tara-head">${taraAv(56)}<div><h1>${name}</h1><span class="muted">Keeps an eye on your days and cheers you on to your goals</span></div></div>`;
+    if (!sync.on) return head + `<section class="card"><p class="empty">${name} needs sync to be set up on this site.</p></section>`;
+    if (!sync.user) return head + `<section class="card">${headless(`Sign in to talk to ${name}`)}${authForm()}</section>`;
     const busy = chat.busy, dis = busy ? 'disabled' : '';
     const imgs = chat.imgs.map((src, i) => `<span class="cap-img"><img src="${esc(src)}" alt="Photo ${i + 1}"><button type="button" class="cap-x" data-act="aiImgDel" data-i="${i}" aria-label="Remove photo ${i + 1}">×</button></span>`).join('');
-    const thinking = `<div class="msg ai typing"><span class="spin" aria-hidden="true"></span> ${chat.imgs.length || /\bopus\b/i.test(chat.msgs.at(-1)?.content || '') ? 'Working on it…' : 'Thinking…'}</div>`;
+    const thinking = `<div class="msg-row">${taraAv(30)}<div class="msg ai typing"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span> ${name} is ${/\bopus\b/i.test(chat.msgs.at(-1)?.content || '') ? 'thinking hard' : 'typing'}…</div></div>`;
     return head + `<section class="card ask">
-      ${chat.msgs.length ? `<div class="chat-log" aria-live="polite">${chat.msgs.map(msgHtml).join('')}${busy ? thinking : ''}</div>`
-        : `<div class="ask-empty"><p class="muted">Ask about your tasks, deadlines, health, meals, money or placements, get a quick summary, or tell it what to add, move or tick off. You can also send a photo of a diary page, a to-do list or a diet chart. Your private notes are never shared with it.</p>
-          <div class="ask-ideas">${CHAT_IDEAS.map(q => `<button type="button" class="chip-b" data-act="askIdea" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>
-          ${busy ? `<p class="muted"><span class="spin" aria-hidden="true"></span> Thinking…</p>` : ''}</div>`}
+      <div class="chat-log" aria-live="polite">
+        <div class="msg-row">${taraAv(30)}<div class="msg ai"><p>Hi${who ? ' ' + who : ''}! I'm ${name} ✨ I keep an eye on your days and help you get to the big things you want to achieve.</p><p>${esc(taraLine(false))}</p>${chat.msgs.length ? '' : '<p>Ask me anything, tell me what to add, move or tick off, or send me a photo of your notes. I never see your private notes.</p>'}</div></div>
+        ${chat.msgs.map(msgHtml).join('')}${busy ? thinking : ''}</div>
+      ${chat.msgs.length ? '' : `<div class="ask-ideas">${CHAT_IDEAS.map(q => `<button type="button" class="chip-b" data-act="askIdea" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>`}
       ${chat.err ? `<p class="cap-err" role="alert">${esc(chat.err)}</p>` : ''}
       <form class="ask-form" data-form="ask">
         ${imgs ? `<div class="cap-imgs">${imgs}</div>` : ''}
-        <textarea name="q" rows="2" data-in="askText" placeholder="${chat.listening ? 'Listening…' : 'e.g. Move DBMS to Friday, or how did I sleep this week?'}" maxlength="2000" ${dis}>${esc(chat.text)}</textarea>
+        <textarea name="q" rows="2" data-in="askText" placeholder="${chat.listening ? `${name} is listening…` : `Talk to ${name}… e.g. move DBMS to Friday`}" maxlength="2000" ${dis}>${esc(chat.text)}</textarea>
         <div class="ask-tools">
           ${SR ? `<button type="button" class="ask-ico${chat.listening ? ' on' : ''}" data-act="aiMic" aria-pressed="${chat.listening}" aria-label="${chat.listening ? 'Stop listening' : 'Speak instead of typing'}" title="Speak" ${dis}>${MIC_ICO}</button>` : ''}
           ${chat.imgs.length < MAX_AI_IMGS ? `<label class="ask-ico${busy ? ' off' : ''}" title="Add a photo of notes, a diary page or a diet chart"><span class="sr">Add a photo</span>${CAM_ICO}<input type="file" accept="image/*" multiple data-aiimg hidden ${dis}></label>` : ''}
@@ -2344,14 +2362,16 @@ ${y}`);
           <button class="btn" ${dis}>Send</button>
         </div>
       </form>
-      <details class="ask-set"><summary>Voice settings</summary>
+      <details class="ask-set"><summary>${name}'s settings</summary>
+        <label class="lbl" for="ai-name">Her name</label>
+        <input id="ai-name" data-in="buddy" value="${esc(db.settings.buddy)}" placeholder="Tara" autocomplete="off" maxlength="20">
         <label class="lbl" for="ai-voice">ElevenLabs voice ID</label>
         <input id="ai-voice" data-in="voiceId" value="${esc(voice.id)}" placeholder="Empty: the voice set in Vercel" autocomplete="off" spellcheck="false" maxlength="40">
         <p class="muted small">In ElevenLabs, open the voice (for example Tara), add it to My Voices, then copy its voice ID here. If voice replies aren't set up, your phone's own voice reads them.</p>
         <span class="lbl">The microphone listens for</span>
         <div class="seg">${[['en-IN', 'English and Hinglish'], ['hi-IN', 'हिन्दी']].map(([k, l]) => `<button type="button" class="${voice.lang === k ? 'on' : ''}" data-act="aiLang" data-v="${k}" aria-pressed="${voice.lang === k}">${l}</button>`).join('')}</div>
       </details>
-      <p class="muted small">Answers come from Claude using your Daylog data (not your private notes) and can be wrong, so double-check anything important. Nothing changes until you tap Apply.${chat.left != null ? ` ${chat.left} AI requests left today.` : ''}</p>
+      <p class="muted small">${name} runs on Claude and uses your Daylog data (never your private notes). She can get things wrong, so double-check anything important. Nothing changes until you tap Apply.${chat.left != null ? ` ${chat.left} AI requests left today.` : ''}</p>
     </section>`;
   }
 
@@ -2365,24 +2385,25 @@ ${y}`);
     if ((!q && !imgs.length) || chat.busy) return;
     if (!q) q = 'Read this and add what belongs in Daylog.';
     const token = (await sync.client?.auth.getSession())?.data?.session?.access_token;
-    if (!token) { chat.err = 'Sign in again to use the assistant.'; return render(); }
+    if (!token) { chat.err = `Sign in again to talk to ${her()}.`; return render(); }
     unlockAudio(); stopSpeaking();
     chat.msgs.push({ role: 'user', content: q.slice(0, 2000), ...(imgs.length ? { photos: imgs.length } : {}) });
     chat.text = ''; chat.imgs = []; chat.err = ''; chat.busy = true; chat.undo = null; saveChat(); render(); scrollChat();
     try {
       const res = await fetch('/api/assistant', {
         method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-        body: JSON.stringify({ messages: chatHistory(), data: chatData(), today: today(), weekday: WEEKDAY[wdOf(today())], voice: voice.mode !== 'text',
+        body: JSON.stringify({ messages: chatHistory(), data: chatData(), buddy: her(), today: today(), weekday: WEEKDAY[wdOf(today())], voice: voice.mode !== 'text',
           spendCats: [...new Set([...Object.keys(SPEND), ...db.spend.map(e => e.cat)])],
           images: imgs.map(u => ({ media_type: 'image/jpeg', data: u.split(',')[1] || '' })) }),
       });
       const out = await res.json().catch(() => ({}));
       const ops = (Array.isArray(out.ops) ? out.ops : []).filter(o => o && typeof o.action === 'string').slice(0, 60);
-      if (!res.ok || (!out.reply && !ops.length)) throw new Error(out.error || (res.status === 404 ? 'The assistant is not set up on this site yet.' : 'Could not get an answer. Try again.'));
+      if (!res.ok || (!out.reply && !ops.length)) throw new Error(out.error || (res.status === 404 ? `${her()} is not set up on this site yet.` : 'Could not get an answer. Try again.'));
       const reply = out.reply || "Here's what I'd change. Tap Apply to save it.";
-      chat.msgs.push({ role: 'assistant', content: reply, ...(MODEL_NAME[out.model] ? { model: out.model } : {}), ...(ops.length ? { ops, off: [], state: 'open' } : {}) });
+      const speech = typeof out.speech === 'string' ? out.speech.slice(0, 600) : '';    // the same reply, written to be read aloud
+      chat.msgs.push({ role: 'assistant', content: reply, ...(speech ? { speech } : {}), ...(MODEL_NAME[out.model] ? { model: out.model } : {}), ...(ops.length ? { ops, off: [], state: 'open' } : {}) });
       chat.left = Number.isFinite(out.left) ? out.left : null; saveChat();
-      if (voice.mode !== 'text') say(reply);
+      if (voice.mode !== 'text') say(speech || reply);
     } catch (err) {
       chat.err = navigator.onLine === false ? 'You are offline.' : err.message;
       chat.text = chat.msgs.pop()?.content || q; chat.imgs = imgs; saveChat();      // give the message back so it can be sent again
@@ -2469,7 +2490,7 @@ ${y}`);
     return `<section class="card meals-today">
       <div class="card-head"><div><h2>${d === today() ? "Today's meals" : 'Meals'}</h2><span class="muted">${WEEKDAY[wdOf(d)]}${rule ? ' · ' + esc(rule) : ''}</span></div><a class="link" href="#settings">Edit plan</a></div>
       ${ks.length ? `<ul class="mt-list">${ks.map(k => `<li class="${k === next ? 'next' : ''}"><span class="mt-when"><b>${MEALS[k]}</b>${mealTime(k) ? `<small>${mealTime(k)}</small>` : ''}${k === next ? '<em>Next</em>' : ''}</span><span class="mt-food">${esc(planFor(d, k))}</span></li>`).join('')}</ul>`
-        : '<p class="empty">No plan for today yet. Add one in Settings, or send a photo of your diet chart to the <a href="#ask">assistant</a>.</p>'}
+        : `<p class="empty">No plan for today yet. Add one in Settings, or send a photo of your diet chart to <a href="#ask">${esc(her())}</a>.</p>`}
       ${rule ? `<div class="sugar-row"><span>${esc(checkRule())} today?</span>${seg('sugar', d, SUGAR, x.nosugar)}${st ? `<span class="streak-chip">${st} day${st === 1 ? '' : 's'} in a row</span>` : ''}</div>` : ''}
     </section>`;
   }
@@ -2478,7 +2499,7 @@ ${y}`);
     if (!on('diet')) return '';
     const w = Number.isInteger(state.dw) ? state.dw : wdOf(today()), wk = db.diet.week[w] || {};
     return `<section class="card diet-set">
-      <div class="card-head"><div><h2>Diet plan</h2><span class="muted">What to eat each day and when. Have a diet chart? Send a photo of it to the <a href="#ask">assistant</a>.</span></div></div>
+      <div class="card-head"><div><h2>Diet plan</h2><span class="muted">What to eat each day and when. Have a diet chart? Send a photo of it to <a href="#ask">${esc(her())}</a>.</span></div></div>
       <div class="seg wk" role="group" aria-label="Day of the week">${WEEKDAY.map((n, i) => `<button type="button" class="${i === w ? 'on' : ''}" data-act="dietDay" data-v="${i}" aria-pressed="${i === w}">${n.slice(0, 3)}</button>`).join('')}</div>
       ${Object.entries(MEALS).map(([k, v]) => { const t = db.diet.times[k] || {}; return `<div class="dmeal">
         <div class="dmeal-h"><b>${v}</b><span class="dtime"><input type="time" data-in="dietTime" data-k="${k}" data-f="from" value="${t.from || ''}" aria-label="${v} starts"><span>to</span><input type="time" data-in="dietTime" data-k="${k}" data-f="to" value="${t.to || ''}" aria-label="${v} ends"></span></div>
@@ -2513,19 +2534,19 @@ ${y}`);
   }
 
   const VIEWS = { home: viewHome, day: viewDay, today: viewToday, review: viewReview, calendar: viewCalendar, jobs: viewJobs, dsa: viewDsa, stats: viewStats, week: viewWeek, settings: viewSettings, family: viewFamily, join: viewJoin, board: viewBoard, money: viewMoney, ask: viewAsk, goals: viewGoals, report: viewReport };
-  const NAV = [['home', 'Home'], ['today', 'Today'], ['board', 'Board'], ['goals', 'Goals'], ['ask', 'Assistant'], ['review', 'Review'], ['calendar', 'Calendar'], ['jobs', 'Placements'], ['money', 'Expenses'], ['stats', 'Stats'], ['settings', 'Settings']];
-  // On a phone the bar keeps these four; everything else sits in the More sheet.
+  const NAV = [['home', 'Home'], ['today', 'Today'], ['board', 'Board'], ['goals', 'Goals'], ['ask', 'Tara'], ['review', 'Review'], ['calendar', 'Calendar'], ['jobs', 'Placements'], ['money', 'Expenses'], ['stats', 'Stats'], ['settings', 'Settings']];
+  // On a phone the bar keeps these four (Tara is always one tap away); everything else sits in the More sheet.
   // When someone has shared their days with you, their tab takes Board's place so it is never hidden in More.
   // Mom's view: signed in, follows someone, and has never logged a day herself. Then the app is only their days.
   const viewerMode = () => !!(sync.user && fam.owners.length && !postDates().length && !viewing);
-  const phoneSet = () => new Set(fam.owners.length ? ['home', 'family', 'today', 'calendar'] : ['home', 'today', 'board', 'calendar']);
-  let PHONE = new Set(['home', 'today', 'board', 'calendar']);
+  const phoneSet = () => new Set(fam.owners.length ? ['home', 'family', 'today', 'ask'] : ['home', 'today', 'board', 'ask']);
+  let PHONE = new Set(['home', 'today', 'board', 'ask']);
   const app = document.getElementById('app'), nav = document.getElementById('nav');
   // A family item appears once someone has shared their days with you, labelled with their name.
   let navSig = '';
   function paintNav() {
     const o = fam.owners[0], extra = o ? [['family', fam.owners.length > 1 ? 'Family' : (o.db.settings.name.split(' ')[0] || 'Family')]] : [];
-    const items = [...NAV.slice(0, 1), ...extra, ...NAV.slice(1)], sig = JSON.stringify(items);
+    const items = [...NAV.slice(0, 1), ...extra, ...NAV.slice(1)].map(([v, l]) => [v, v === 'ask' ? her() : l]), sig = JSON.stringify(items);
     if (sig === navSig) return;
     navSig = sig; nav.classList.toggle('has-fam', !!o); PHONE = phoneSet();
     nav.innerHTML = items.map(([v, label]) => `<a href="#${v}" data-v="${v}"${PHONE.has(v) ? ' data-phone' : ''}>${ico(v)}<span>${esc(label)}</span></a>`).join('')
@@ -2536,7 +2557,7 @@ ${y}`);
   function openMore() {
     closeMore();
     const el = document.createElement('div'); el.className = 'sheet-wrap'; el.id = 'more';
-    const sub = { board: "Today's board and every deadline", review: 'Close the day and plan tomorrow', jobs: 'Companies and DSA topics', money: 'What you spent and on what', ask: 'Ask, plan and change things by voice or text', goals: 'Goals, challenges, letters, books', stats: 'Trends and week by week', settings: 'Name, basics, family, sync', family: 'Days shared with you' };
+    const sub = { board: "Today's board and every deadline", review: 'Close the day and plan tomorrow', jobs: 'Companies and DSA topics', money: 'What you spent and on what', ask: 'Checks on you, plans with you, cheers you on', goals: 'Goals, challenges, letters, books', stats: 'Trends and week by week', settings: 'Name, basics, family, sync', family: 'Days shared with you' };
     el.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-label="More sections"><span class="sheet-grip" aria-hidden="true"></span>
       ${sheetItems.map(([v, label]) => `<a href="#${v}" class="sheet-i${v === state.view || ({ dsa: 'jobs', week: 'stats' }[state.view] === v) ? ' on' : ''}">${ico(v)}<span><b>${esc(label)}</b><small>${sub[v] || ''}</small></span></a>`).join('')}</div>`;
     el.addEventListener('click', e => { if (e.target === el || e.target.closest('a')) closeMore(); });
@@ -2795,7 +2816,7 @@ ${y}`);
     aiMode({ v }) { if (!['text', 'voice', 'both'].includes(v)) return; voice.mode = v; saveVoice(); if (v === 'text') stopSpeaking(); render(); },
     aiLang({ v }) { voice.lang = v === 'hi-IN' ? 'hi-IN' : 'en-IN'; saveVoice(); render(); },
     aiImgDel({ i }) { chat.imgs.splice(+i, 1); render(); },
-    aiSay({ i }) { const m = chat.msgs[+i]; if (!m?.content) return; unlockAudio(); if (!player.paused && player.currentTime > 0) return stopSpeaking(); say(m.content); },
+    aiSay({ i }) { const m = chat.msgs[+i]; if (!m?.content) return; unlockAudio(); if (!player.paused && player.currentTime > 0) return stopSpeaking(); say(m.speech || m.content); },
     opKeep({ i, j }) { const m = chat.msgs[+i]; if (!m || m.state !== 'open') return; const off = new Set(m.off || []); if (off.has(+j)) off.delete(+j); else off.add(+j); m.off = [...off]; saveChat(); render(); },
     opPriv({ i, j }) { const op = chat.msgs[+i]?.ops?.[+j]; if (!op || chat.msgs[+i].state !== 'open') return; op.private = !op.private; saveChat(); render(); },
     opSkip({ i }) { const m = chat.msgs[+i]; if (!m || m.state !== 'open') return; m.state = 'dismissed'; saveChat(); render(); },
@@ -3120,6 +3141,7 @@ ${y}`);
     weight: (el, { d }) => { const w = parseFloat(el.value); day(d).weight = w > 0 && w < 400 ? Math.round(w * 10) / 10 : 0; },
     grateful: (el, { d }) => { day(d).review.grateful = el.value.slice(0, 500); },
     askText: el => { chat.text = el.value; return 'local'; },
+    buddy: el => { db.settings.buddy = el.value.replace(/[^\p{L} ]/gu, '').slice(0, 20).trim(); },
     voiceId: el => { voice.id = el.value.trim().slice(0, 40); saveVoice(); return 'local'; },
     priv: (el, { d }) => { if (el.value.trim()) db.priv[d] = el.value.slice(0, 20000); else delete db.priv[d]; },
     wkwell: (el, { d }) => { db.weeks[d] = { well: el.value, change: db.weeks[d]?.change || '' }; },
@@ -3174,6 +3196,7 @@ ${y}`);
       return;
     }
     if (el.name === 'cat' && el.form?.matches('.spform')) { el.form.toggleAttribute('data-new', el.value === '__new'); if (el.value === '__new') el.form.newcat.focus(); return; }
+    if (el.matches('[data-in="buddy"]')) { render(); return; }          // her new name shows everywhere once typed
     if (el.matches('[data-pday]')) { if (okDate(el.value)) { state.pday = el.value; render(); } return; }
     if (el.matches('[data-jstatus]')) {
       const a = db.apps.find(k => k.id === el.dataset.id); if (!a || !(el.value in JOB)) return;

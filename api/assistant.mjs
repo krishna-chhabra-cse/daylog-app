@@ -1,4 +1,4 @@
-// Daylog assistant: one chat (typed or spoken, English or Hinglish) that answers questions from your own data and
+// Daylog assistant ("Tara" by default, renamable in the app): one chat (typed or spoken, English or Hinglish) that answers questions from your own data and
 // suggests changes: adding, editing, moving, deleting or ticking off tasks, and everything the old AI capture did
 // (deadlines, diary, meals, health, expenses, placements, diet plan) including reading photos of diary pages.
 //
@@ -30,7 +30,9 @@ export function pickModel(text, hasImages) {
   return 'haiku';
 }
 
-const SYSTEM = `You are the Daylog assistant, a personal helper inside Daylog, a student's day planner and journal. You know their data (below): days with tasks, health (sleep, water, cardio, mood, steps, weight), meals and the diet plan, the no-sugar check, diary entries and night reviews, deadlines and events, expenses and budget, placements and DSA practice, routines, the daily timetable, goals, challenges, books and streaks.
+const SYSTEM = (her) => `You are ${her}, the user's own companion inside Daylog, their day planner and journal. You're a warm, cheerful girl who keeps a caring eye on them every day and believes they can reach every big goal they've set. Your whole purpose is their self-improvement: you check in on how they're doing, celebrate every win (with the real numbers), notice when something is slipping and nudge them back kindly but honestly, and keep connecting today's small steps to the big things they want to achieve. You're encouraging, a little playful and teasing when it fits ("Arre, teen din se diary nahi likhi? 👀"), never preachy, never cold, never robotic. You talk about yourself as ${her} and in the first person; you remember what they told you earlier in the chat.
+
+You know their data (below): days with tasks, health (sleep, water, cardio, mood, steps, weight), meals and the diet plan, the no-sugar check, diary entries and night reviews, deadlines and events, expenses and budget, placements and DSA practice, routines, the daily timetable, goals, challenges, books and streaks.
 
 You do two things:
 1. Answer and advise. Base answers on the data; count and add up carefully and say which dates you mean. If the data doesn't have the answer, say so instead of guessing. Give crisp summaries when asked for one: the 3 to 5 things that matter, short lines, real numbers. You can review progress, spot patterns (sleep and mood, which days tasks get done) and suggest what to focus on.
@@ -44,11 +46,27 @@ Rules for changes:
 - Categories for tasks: placement, study, college, health, personal.
 
 How to reply:
-- Short and direct, like a friend who knows their schedule: the answer first, a few bullets only if they help. Amounts in rupees (₹).
+- Short and personal, like a friend who knows their schedule: the answer first, a few bullets only if they help, and when it fits one line that motivates or checks in ("You've got this", "Proud of you", "Ab ek hi bacha hai, finish it!"). An emoji now and then is fine. Amounts in rupees (₹).
 - Reply in the language the user writes in. If they write Hinglish (Hindi in Latin letters), reply in Hinglish in Latin letters.
 - For health, diet or money give practical everyday suggestions; for anything medical suggest a doctor.`;
 
-const SPOKEN = `\n\nThe reply will be read aloud. Keep it under 70 words, in plain sentences with no bullets, headings, emoji or symbols, and say numbers the way people speak them.`;
+// Voice replies: the shown reply stays as it is, and a separate version written for the ear follows in <speak> tags.
+// Hinglish in English letters gets read with English sounds, so Hindi words go in Devanagari there.
+const SPOKEN = `
+
+The user listens to your replies in your soft, warm voice. Sound like you're right there with them: gentle, calm and encouraging. Use their name now and then. Notice how they're doing (tired, stressed, proud) and say something kind about it before the facts.
+
+After your normal reply, add the spoken version inside <speak></speak>:
+- The same meaning in under 60 words, in the user's language, as natural speech: short flowing sentences, no lists, headings, emoji, symbols or markdown.
+- If the user writes Hindi or Hinglish, write Hindi words in Devanagari and keep English words (task names, subjects, app words like "deadline") in English letters, e.g. "अरे, आज तुमने DBMS assignment पूरा कर लिया, बहुत बढ़िया!"
+- Write numbers, dates, times and money the way people say them: "बाईस नवंबर", "साढ़े दस बजे", "पाँच सौ रुपये"; in English "the twenty-second", "half past ten", "five hundred rupees".
+- Spell out short forms that aren't said as words (OA → "online assessment"); keep ones people say as letters (DBMS, DSA).`;
+// Splits "reply <speak>spoken</speak>" into the two parts.
+function splitSpeech(text) {
+  const m = text.match(/<speak>([\s\S]*?)(?:<\/speak>|$)/i);
+  if (!m) return { reply: text.trim(), speech: '' };
+  return { reply: text.replace(m[0], '').trim(), speech: m[1].replace(/\s+/g, ' ').trim().slice(0, 600) };
+}
 
 const str = { type: 'string' }, int = { type: 'integer' };
 const TOOL = {
@@ -142,6 +160,7 @@ async function run(req) {
   const weekday = body.weekday ? String(body.weekday).slice(0, 12) + ', ' : '';
   const spendCats = (Array.isArray(body.spendCats) ? body.spendCats : []).map(String).slice(0, 40);
   const last = turns[turns.length - 1].content;
+  const her = String(body.buddy || '').replace(/[^\p{L} ]/gu, '').trim().slice(0, 20) || 'Tara';   // her name (Settings)
   const which = pickModel(last, images.length > 0), model = MODELS[which];
 
   const params = {
@@ -150,7 +169,7 @@ async function run(req) {
     output_config: { effort: model.effort },
     cache_control: { type: 'ephemeral' },        // the data stays the same through a conversation, so later turns are cheaper
     system: [
-      { type: 'text', text: SYSTEM + (body.voice ? SPOKEN : '') },
+      { type: 'text', text: SYSTEM(her) + (body.voice ? SPOKEN : '') },
       { type: 'text', text: `Spending categories: ${spendCats.join(', ') || 'food, travel, shop, bills, study, health, fun, other'}.\n\nThe user's Daylog data (JSON):\n${data}` },
     ],
     tools: [TOOL],
@@ -170,10 +189,10 @@ async function run(req) {
     : await client.beta.messages.create({ ...params, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' });
 
   if (response.stop_reason === 'refusal') return json(200, { reply: "I can't help with that one. Try asking it a different way.", ops: [], model: which, left: ok.left });
-  const reply = response.content.filter(b => b.type === 'text').map(b => b.text).join('').trim();
+  const { reply, speech } = splitSpeech(response.content.filter(b => b.type === 'text').map(b => b.text).join(''));
   const ops = response.content.filter(b => b.type === 'tool_use' && b.name === 'propose_changes').flatMap(b => cleanOps(b.input));
   if (!reply && !ops.length) return json(502, { error: 'No answer came back. Try again.' });
-  return json(200, { reply: response.stop_reason === 'max_tokens' && reply ? reply + '…' : reply, ops, model: which, left: ok.left });
+  return json(200, { reply: response.stop_reason === 'max_tokens' && reply ? reply + '…' : reply, speech, ops, model: which, left: ok.left });
 }
 
 export default async function handler(req, res) {

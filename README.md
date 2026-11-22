@@ -23,7 +23,7 @@ No framework, no build step: one HTML file, one script and one stylesheet.
 | **Calendar & Week** | Month view with events and holidays, and a weekly summary. |
 | **Placements** | Track job applications from *to apply* through OA, interview and offer, and DSA practice by topic. |
 | **Stats** | A LeetCode-style streak heatmap of the last year (darker squares mean more got done) with your current and longest streak, plus task completion, cardio and water. |
-| **Assistant** | One chat you can type or talk to, in English or Hinglish. It answers questions from your own data (what's due, how the week went, sleep, meals, money), gives quick summaries and progress reviews, and suggests changes: add, edit, move, delete or tick off tasks, plus deadlines, diary, meals, health, expenses, placements and the diet plan. Send a photo of a diary page or diet chart and it sorts each thing into place. Every change is shown first and only applied when you tap Apply (and Apply can be undone). Replies can be text, voice (ElevenLabs, or the phone's own voice) or both. Private notes are never sent to it. |
+| **Tara** | Your companion inside Daylog: she checks in on your day (on Home and in phone reminders), cheers your wins, nudges you when something slips, and writes your weekly letter. Rename her in her settings. She's one chat you can type or talk to, in English or Hinglish. It answers questions from your own data (what's due, how the week went, sleep, meals, money), gives quick summaries and progress reviews, and suggests changes: add, edit, move, delete or tick off tasks, plus deadlines, diary, meals, health, expenses, placements and the diet plan. Send a photo of a diary page or diet chart and it sorts each thing into place. Every change is shown first and only applied when you tap Apply (and Apply can be undone). Replies can be text, voice (ElevenLabs, or the phone's own voice) or both. Private notes are never sent to it. |
 | **Family** | Invite someone with a link. They get a simple read-only feed of your days, built for a phone. Expenses and private notes are never shared. |
 | **Settings** | Turn any tracker off, light or dark theme, reminders, and a full backup to a JSON file (and restore from it). |
 
@@ -72,9 +72,9 @@ Without sync settings Daylog runs fully local: everything stays in that browser.
 
 4. Reload the app, create an account in Settings, and sign in with the same email on your other devices.
 
-## Set up the assistant (optional)
+## Set up Tara (optional)
 
-The assistant and the weekly coach letters run in Vercel functions ([`api/assistant.mjs`](api/assistant.mjs), [`api/chat.mjs`](api/chat.mjs)) that call Claude, so the API key never reaches the browser or this repository. Questions and chat use Claude Haiku 5.5; changes and photos use Claude Sonnet 5.5; Claude Opus 5.5 is used only when you ask for it ("use opus").
+Tara's chat and weekly letters run in Vercel functions ([`api/assistant.mjs`](api/assistant.mjs), [`api/chat.mjs`](api/chat.mjs)) that call Claude, so the API key never reaches the browser or this repository. Questions and chat use Claude Haiku 5.5; changes and photos use Claude Sonnet 5.5; Claude Opus 5.5 is used only when you ask for it ("use opus").
 
 1. Create an API key at [console.anthropic.com](https://console.anthropic.com) and set a monthly spend limit there.
 2. In your Vercel project, add these environment variables:

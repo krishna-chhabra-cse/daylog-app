@@ -65,6 +65,8 @@ function mealNote(meta: any, wd: number, k: string, from: string, to?: string): 
 async function dueFor(userId: string, meta: any, tz: string): Promise<{ date: string; notes: Note[] }> {
   const now = localNow(tz), notes: Note[] = [];
   const times = meta?.diet?.times ?? {};
+  // Check-ins come from Tara (or whatever she's been renamed to in the app), in her voice.
+  const her = str(meta?.settings?.buddy).replace(/[^\p{L} ]/gu, "").trim().slice(0, 20) || "Tara";
   for (const k of Object.keys(MEALS)) {
     const t = times[k]; if (!t || !okClock(t.from)) continue;
     const start = toMin(t.from);
@@ -73,7 +75,7 @@ async function dueFor(userId: string, meta: any, tz: string): Promise<{ date: st
   const at = meta?.diet?.checkAt;
   if (okClock(at) && now.mins >= toMin(at) && now.mins < toMin(at) + WINDOW_MIN) {
     const { data } = await db.from("daylog_docs").select("data").eq("user_id", userId).eq("key", "day:" + now.date).maybeSingle();
-    if (!data?.data?.nosugar) notes.push({ slot: "sugar", title: `${ruleOf(meta).split("·")[0].trim() || "No sugar"} today?`, body: "Tap to tick it in Daylog.", url: "#home" });
+    if (!data?.data?.nosugar) notes.push({ slot: "sugar", title: `${her}: ${ruleOf(meta).split("·")[0].trim() || "No sugar"} today? 🍬`, body: "Be honest with me 😄 Tap to tick it. Every clean day counts.", url: "#home" });
   }
   // Nudges (Settings -> Nudges): low steps at 6 pm, a deadline in 1-2 days at 8 pm, no diary for 3 days at 9 pm,
   // and "log today's steps" at 10 pm if none are saved yet.
@@ -87,27 +89,27 @@ async function dueFor(userId: string, meta: any, tz: string): Promise<{ date: st
         db.from("daylog_docs").select("data").eq("user_id", userId).eq("key", "day:" + now.date).maybeSingle(),
       ]);
       const n = Math.max(srow?.steps ?? 0, Number(drow?.data?.steps) || 0);
-      if (n < goal / 2) notes.push({ slot: "nudge-steps", title: `${n.toLocaleString("en-IN")} steps so far`, body: "A 20-minute walk adds about 2,000. Go for it.", url: "#today" });
+      if (n < goal / 2) notes.push({ slot: "nudge-steps", title: `${her}: only ${n.toLocaleString("en-IN")} steps so far 👀`, body: "Chalo, a 20-minute walk adds about 2,000. I'll be counting!", url: "#today" });
     }
     if (nearly(20 * 60)) {
       const items = [
         ...(Array.isArray(meta?.events) ? meta.events : []).filter((e: any) => e?.type === "deadline" || e?.type === "eval").map((e: any) => ({ date: e.date, title: str(e.title) })),
         ...(Array.isArray(meta?.apps) ? meta.apps : []).filter((a: any) => a?.nextDate).map((a: any) => ({ date: a.nextDate, title: `${str(a.company)}${a.next ? " " + str(a.next) : ""}` })),
       ].filter((i) => typeof i.date === "string" && i.title).map((i) => ({ ...i, in: daysBetween(now.date, i.date) })).filter((i) => i.in >= 1 && i.in <= 2).sort((a, b) => a.in - b.in);
-      if (items.length) notes.push({ slot: "nudge-deadline", title: `${items[0].title} ${items[0].in === 1 ? "tomorrow" : "in 2 days"}`,
-        body: items.length > 1 ? `And ${items.length - 1} more coming up. An hour tonight helps.` : "An hour tonight makes it easier.", url: "#board" });
+      if (items.length) notes.push({ slot: "nudge-deadline", title: `${her}: ${items[0].title} is ${items[0].in === 1 ? "tomorrow" : "in 2 days"} ⏰`,
+        body: items.length > 1 ? `And ${items.length - 1} more coming up. Give it one focused hour tonight, you've got this 💪` : "Give it one focused hour tonight and tomorrow-you will thank you 💪", url: "#board" });
     }
     if (nearly(21 * 60)) {
       const keys = [0, 1, 2].map((n) => "day:" + shiftDay(now.date, -n));
       const { data: rows } = await db.from("daylog_docs").select("key,data").eq("user_id", userId).in("key", keys);
-      if (!(rows ?? []).some((r: any) => typeof r.data?.note === "string" && r.data.note.trim())) notes.push({ slot: "nudge-diary", title: "No diary for 3 days", body: "One line about today?", url: "#today" });
+      if (!(rows ?? []).some((r: any) => typeof r.data?.note === "string" && r.data.note.trim())) notes.push({ slot: "nudge-diary", title: `${her}: no diary for 3 days 🥺`, body: "I miss hearing about your day. Just one line?", url: "#today" });
     }
     if (!off.includes("steps") && nearly(22 * 60)) {
       const [{ data: srow }, { data: drow }] = await Promise.all([
         db.from("daylog_steps").select("steps").eq("user_id", userId).eq("day", now.date).maybeSingle(),
         db.from("daylog_docs").select("data").eq("user_id", userId).eq("key", "day:" + now.date).maybeSingle(),
       ]);
-      if (!(srow?.steps > 0) && !(Number(drow?.data?.steps) > 0)) notes.push({ slot: "nudge-logsteps", title: "Log today's steps", body: "Check your pedometer and add the number. Takes 10 seconds.", url: `#today/${now.date}/steps` });
+      if (!(srow?.steps > 0) && !(Number(drow?.data?.steps) > 0)) notes.push({ slot: "nudge-logsteps", title: `${her}: how many steps today? 🚶`, body: "Check your pedometer and tell me before bed. Takes 10 seconds.", url: `#today/${now.date}/steps` });
     }
   }
   return { date: now.date, notes };

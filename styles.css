@@ -1343,6 +1343,17 @@ a.hm:hover, a.hm:focus-visible { outline: 2px solid var(--ink); outline-offset: 
 .msg-foot:empty { display: none; }
 .msg-play { display: inline-flex; align-items: center; gap: 4px; border: 0; background: none; color: var(--muted); padding: 4px 0; font: 500 12px var(--sans); cursor: pointer; }
 .msg-play:hover { color: var(--ink); }
+.learned { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.learned span { display: inline-flex; align-items: center; gap: 4px; padding: 3px 4px 3px 10px; border-radius: 999px; font-size: 12px; color: var(--muted); background: color-mix(in srgb, #f49bb0 14%, var(--surface)); }
+.learned button { border: 0; background: none; color: var(--muted); font-size: 15px; line-height: 1; width: 22px; height: 22px; border-radius: 50%; cursor: pointer; }
+.learned button:hover { color: var(--ink); background: var(--hover); }
+.mem-list { list-style: none; margin: 0 0 8px; padding: 0; max-height: 260px; overflow-y: auto; }
+.mem-list li { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 14px; }
+.mem-list li:first-child { border-top: 0; }
+.mem-list li span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.msg-tap { display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: 999px; padding: 7px 14px; background: linear-gradient(120deg, #f49bb0, #e2725b); color: #fff; font: 600 13px var(--sans); cursor: pointer; animation: tap-pulse 1.6s ease-in-out infinite; }
+@keyframes tap-pulse { 50% { box-shadow: 0 0 0 6px color-mix(in srgb, #f49bb0 30%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .msg-tap { animation: none; } }
 .msg-text summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 .msg-text[open] summary { margin-bottom: 6px; }
 .ops { margin-top: 10px; padding: 4px 12px 10px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line); }

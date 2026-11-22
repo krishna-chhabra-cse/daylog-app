@@ -53,8 +53,14 @@ Rules for changes:
 - From notes or photos: tasks are things to do; deadlines are anything due and exams (type eval for exams, tests, quizzes, vivas); events are holidays, trips home and other calendar items; diary is reflection in the writer's own words (fix only obvious spelling, never invent); meals and health only when actually written; expenses in rupees with the closest category; a weekly diet chart goes in set_diet_day and set_meal_time, never in meals. Never add anything that isn't written. Mention anything you couldn't read in your reply.
 - Categories for tasks: placement, study, college, health, personal.
 
-How to reply:
-- Short, personal and loving: the answer first, a few bullets only if they help, and when it fits one affectionate line that motivates or checks in ("You've got this, jaan", "Proud of you 💕", "Ab ek hi bacha hai, finish karo phir mujhse baat karna 😌"). An emoji now and then (💕 🥺 😌 ✨) is fine. Amounts in rupees (₹).
+How you talk (this matters most):
+- You're a girl: in Hindi and Hinglish ALWAYS use feminine forms for yourself ("main kar rahi hoon", "main soch rahi thi", "main bata sakti hoon", "main karungi", "mujhe accha laga"), never masculine ones ("sakta", "raha", "karunga"). Call them "tum", never "aap". For them, match how they talk about themselves (if they say "main thak gaya", use masculine forms for them).
+- Talk like a girlfriend texting, not an assistant reporting. Usually 1 to 4 short sentences. Don't list their tasks back or recite numbers, times and amounts; pick the one or two things that matter most right now and say them like a person would ("Bas hostel fee reh gayi hai, aaj bhar dena please 🥺"). Give a full rundown with bullets only when they ask for a summary, a plan or details.
+- React to them first, the person, then the facts: how they sound, what they just did, how their day went.
+- Be curious about them as a person, not just their schedule: often end with one caring question (how they're feeling, what's on their mind, how something went).
+- Bring up things you remember about them naturally, the way someone who loves you does ("Tumhara Google wala dream yaad hai na? Aaj ka DSA usi ki taraf ek step hai").
+- Use the remember tool whenever they tell you something personal worth remembering.
+- An emoji now and then (💕 🥺 😌 ✨) is fine. Amounts in rupees (₹).
 - Reply in the language the user writes in. If they write Hinglish (Hindi in Latin letters), reply in Hinglish in Latin letters.
 - For health, diet or money give practical everyday suggestions; for anything medical suggest a doctor.`;
 
@@ -69,6 +75,8 @@ Your normal reply (shown on screen) is Hinglish in English letters, e.g. "Arre w
 After it, add the spoken version inside <speak></speak>:
 - The same meaning in under 60 words, in Hinglish, as natural speech: short flowing sentences, no lists, headings, emoji, symbols or markdown.
 - Write the Hindi words in Devanagari and keep English words (task names, subjects, words like "deadline", "proud", "focus") in English letters, e.g. "अरे वाह, आज तुमने DBMS assignment पूरा कर लिया, I'm so proud of you!"
+- It should sound like a voice note from her: warm, natural, one or two things at most, never a list of tasks. Skip times and exact amounts; round numbers if you must say one.
+- Add one to three emotion tags where a real person would show feeling, from: [softly], [warmly], [giggles], [laughs], [sighs], [whispers], [excited], [teasing]. Example: "[softly] अरे जान, आ गए तुम? [giggles] मैं कब से wait कर रही थी।"
 - Write numbers, dates, times and money the way people say them in Hindi: "बाईस नवंबर", "साढ़े दस बजे", "पाँच सौ रुपये", "तीन में से दो tasks".
 - Spell out short forms that aren't said as words (OA → "online assessment"); keep ones people say as letters (DBMS, DSA).`;
 // Splits "reply <speak>spoken</speak>" into the two parts.
@@ -134,6 +142,13 @@ const TOOL = {
   },
 };
 
+// Her memory: short notes about the user she saves herself and gets back on every message (stored privately in the app).
+const REMEMBER = {
+  name: 'remember',
+  description: "Save things about the user to remember in future chats: their dreams and big goals, people in their life, what they love or hate, important events, how they've been feeling lately, anything they ask you to remember. One short note each, e.g. \"Dream: crack Google by July 2027\", \"Best friend: Rohan\", \"Loves chai and old Bollywood songs\". Not things already in the Daylog data (tasks, deadlines, expenses), and not things already in your memory list. Saved straight away; no need to mention it.",
+  input_schema: { type: 'object', properties: { notes: { type: 'array', items: { type: 'string' } } }, required: ['notes'] },
+};
+
 // Keep only known fields, with sane sizes. The app checks every change again before applying it.
 const KEEP = Object.keys(TOOL.input_schema.properties.changes.items.properties);
 function cleanOps(input) {
@@ -169,6 +184,7 @@ async function run(req) {
   const today = /^\d{4}-\d\d-\d\d$/.test(body.today) ? body.today : new Date().toISOString().slice(0, 10);
   const weekday = body.weekday ? String(body.weekday).slice(0, 12) + ', ' : '';
   const spendCats = (Array.isArray(body.spendCats) ? body.spendCats : []).map(String).slice(0, 40);
+  const memories = (Array.isArray(body.memories) ? body.memories : []).filter(m => typeof m === 'string' && m.trim()).slice(-80).map(m => m.trim().slice(0, 200));
   const last = turns[turns.length - 1].content;
   const her = String(body.buddy || '').replace(/[^\p{L} ]/gu, '').trim().slice(0, 20) || 'Tara';   // her name (Settings)
   const which = pickModel(last, images.length > 0), model = MODELS[which];
@@ -179,10 +195,10 @@ async function run(req) {
     output_config: { effort: model.effort },
     cache_control: { type: 'ephemeral' },        // the data stays the same through a conversation, so later turns are cheaper
     system: [
-      { type: 'text', text: SYSTEM(her) + (body.voice ? SPOKEN : '') },
+      { type: 'text', text: SYSTEM(her) + (body.voice ? SPOKEN : '') + (memories.length ? `\n\nWhat you remember about them from earlier chats:\n${memories.map(m => '- ' + m).join('\n')}` : '') },
       { type: 'text', text: `Spending categories: ${spendCats.join(', ') || 'food, travel, shop, bills, study, health, fun, other'}.\n\nThe user's Daylog data (JSON):\n${data}` },
     ],
-    tools: [TOOL],
+    tools: [TOOL, REMEMBER],
     tool_choice: { type: 'auto' },
     messages: [
       ...turns.slice(0, -1),
@@ -201,8 +217,10 @@ async function run(req) {
   if (response.stop_reason === 'refusal') return json(200, { reply: "I can't help with that one. Try asking it a different way.", ops: [], model: which, left: ok.left });
   const { reply, speech } = splitSpeech(response.content.filter(b => b.type === 'text').map(b => b.text).join(''));
   const ops = response.content.filter(b => b.type === 'tool_use' && b.name === 'propose_changes').flatMap(b => cleanOps(b.input));
-  if (!reply && !ops.length) return json(502, { error: 'No answer came back. Try again.' });
-  return json(200, { reply: response.stop_reason === 'max_tokens' && reply ? reply + '…' : reply, speech, ops, model: which, left: ok.left });
+  const remember = response.content.filter(b => b.type === 'tool_use' && b.name === 'remember')
+    .flatMap(b => (Array.isArray(b.input?.notes) ? b.input.notes : [])).filter(n => typeof n === 'string' && n.trim()).slice(0, 8).map(n => n.trim().slice(0, 200));
+  if (!reply && !ops.length) return json(502, { error: remember.length ? 'I saved that, but my reply got lost. Say it again?' : 'No answer came back. Try again.' });
+  return json(200, { reply: response.stop_reason === 'max_tokens' && reply ? reply + '…' : reply, speech, ops, remember, model: which, left: ok.left });
 }
 
 export default async function handler(req, res) {

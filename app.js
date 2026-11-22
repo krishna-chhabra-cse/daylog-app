@@ -90,7 +90,7 @@
     settings: { name: '', waterGoal: 8, glassMl: 250, followUrl: '', restAllowance: 4, off: [], budget: 6000, stepGoal: 8000, nudges: true, morningAt: '08:00', nightAt: '22:00' },
     priv: {}, basics: DEFAULT_BASICS.map(b => ({ ...b })),
     plan: mealsOf({}),
-    days: {}, events: [], routines: [], apps: [], topics: DEFAULT_TOPICS.map(t => ({ ...t })), weeks: {}, spend: [], diet: blankDiet(),
+    days: {}, events: [], routines: [], apps: [], topics: DEFAULT_TOPICS.map(t => ({ ...t })), weeks: {}, spend: [], diet: blankDiet(), memories: [],
     goals: [], challenges: [], letters: {}, books: [], future: [],
   });
 
@@ -198,11 +198,13 @@
   const BOOK = { want: 'Want to read', reading: 'Reading', done: 'Finished' };
   const cleanBooks = v => listOf(v, (b, i) => (b && typeof b.title === 'string' && b.title.trim() ? { id: safeId(b.id, 'b' + i), title: b.title.trim().slice(0, 120), status: pick(b.status, BOOK) || 'want', ...(okDate(b.done) ? { done: b.done } : {}) } : null)).slice(0, 200);
   const cleanFuture = v => listOf(v, (f, i) => (f && typeof f.text === 'string' && f.text.trim() && okDate(f.openOn) ? { id: safeId(f.id, 'f' + i), text: f.text.slice(0, 6000), openOn: f.openOn, written: okDate(f.written) ? f.written : '' } : null)).slice(0, 50);
+  // Tara's memory: short notes she saves about you. Synced in its own private row, never shown to family.
+  const cleanMemories = v => listOf(v, (m, i) => (m && typeof m.text === 'string' && m.text.trim() ? { id: safeId(m.id, 'm' + i), text: m.text.trim().slice(0, 200), at: okDate(m.at) ? m.at : '' } : null)).slice(-80);
   const cleanDb = raw => {
     raw = obj(raw); const days = {};
     for (const [d, x] of Object.entries(obj(raw.days))) if (okDate(d) && x && typeof x === 'object') days[d] = x;
     return { settings: cleanSettings(raw.settings), plan: cleanPlan(raw.plan), days, events: cleanEvents(raw.events), routines: cleanRoutines(raw.routines), apps: cleanApps(raw.apps), topics: cleanTopics(raw.topics), weeks: cleanWeeks(raw.weeks), priv: cleanPriv(raw.priv), basics: cleanBasics(raw.basics), spend: cleanSpend(raw.spend), diet: cleanDiet(raw.diet),
-      goals: cleanGoals(raw.goals), challenges: cleanChallenges(raw.challenges), letters: cleanLetters(raw.letters), books: cleanBooks(raw.books), future: cleanFuture(raw.future) };
+      goals: cleanGoals(raw.goals), challenges: cleanChallenges(raw.challenges), letters: cleanLetters(raw.letters), books: cleanBooks(raw.books), future: cleanFuture(raw.future), memories: cleanMemories(raw.memories) };
   };
 
   function load() {
@@ -2117,7 +2119,7 @@ ${y}`);
   const PACE = { calm: 0.95, normal: 1.04, quick: 1.12 };          // how fast she speaks (ElevenLabs speed)
   const okMsg = x => x && (x.role === 'user' || x.role === 'assistant') && typeof x.content === 'string';
   const chat = (() => { let m = []; try { m = JSON.parse(localStorage.getItem(CHAT_KEY) || '[]'); } catch { m = []; }
-    return { msgs: (Array.isArray(m) ? m : []).filter(okMsg).slice(-40), busy: false, err: '', text: '', left: null, imgs: [], undo: null, listening: false }; })();
+    return { msgs: (Array.isArray(m) ? m : []).filter(okMsg).slice(-40), busy: false, err: '', text: '', left: null, imgs: [], undo: null, listening: false, tap: null, phone: new Set() }; })();
   const saveChat = () => { try { localStorage.setItem(CHAT_KEY, JSON.stringify(chat.msgs.slice(-40))); } catch { /* this visit only */ } };
   // Per-device voice settings: how replies come back, what the mic listens for, and the ElevenLabs voice.
   const voice = (() => { let v = {}; try { v = JSON.parse(localStorage.getItem(VOICE_KEY) || '{}') || {}; } catch { v = {}; }
@@ -2298,6 +2300,18 @@ ${y}`);
     }
   }
 
+  // Saves the notes she chose to remember (skipping ones she already has). Returns the new notes as { id, text }.
+  function remember(notes) {
+    const have = new Set(db.memories.map(m => m.text.toLowerCase())), added = [];
+    for (const n of Array.isArray(notes) ? notes : []) {
+      const text = str(n).trim().slice(0, 200); if (!text || have.has(text.toLowerCase())) continue;
+      const m = { id: uid(), text, at: today() }; db.memories.push(m); added.push({ id: m.id, text }); have.add(text.toLowerCase());
+    }
+    if (added.length) { db.memories = cleanMemories(db.memories); save(); }
+    return added;
+  }
+  const learnedHtml = m => (m.learned?.length ? `<div class="learned">${m.learned.filter(l => db.memories.some(x => x.id === l.id)).map(l => `<span>💭 ${esc(l.text)}<button type="button" data-act="memForget" data-id="${esc(l.id)}" aria-label="Forget this">×</button></span>`).join('')}</div>` : '');
+
   // The list of suggested changes under a reply: tick boxes and Apply while open, a summary once applied.
   function opsCard(m, i) {
     const open = m.state === 'open', off = new Set(m.off || []);
@@ -2318,8 +2332,9 @@ ${y}`);
     if (m.role === 'user') return `<div class="msg me">${esc(m.content).replace(/\n/g, '<br>')}${m.photos ? `<span class="msg-ph">${CAM_ICO} ${m.photos} photo${m.photos === 1 ? '' : 's'}</span>` : ''}</div>`;
     const text = m.content ? md(m.content) : '';
     const body = text && voice.mode === 'voice' ? `<details class="msg-text"><summary>Show text</summary>${text}</details>` : text;
-    const play = m.content ? `<button type="button" class="msg-play" data-act="aiSay" data-i="${i}" aria-label="Play this reply out loud">${SPEAK_ICO}<span>${voice.mode === 'voice' ? 'Play' : ''}</span></button>` : '';
-    return `<div class="msg-row">${taraAv(30)}<div class="msg ai">${body}${m.ops?.length ? opsCard(m, i) : ''}<div class="msg-foot">${play}${m.model ? `<span>${MODEL_NAME[m.model] || ''}</span>` : ''}</div></div></div>`;
+    const play = !m.content ? '' : chat.tap === i ? `<button type="button" class="msg-tap" data-act="aiSay" data-i="${i}">${SPEAK_ICO} Tap to hear ${esc(her())}</button>`
+      : `<button type="button" class="msg-play" data-act="aiSay" data-i="${i}" aria-label="Play this reply out loud">${SPEAK_ICO}<span>${voice.mode === 'voice' ? 'Play' : ''}</span></button>${chat.phone.has(i) ? '<span>phone voice</span>' : ''}`;
+    return `<div class="msg-row">${taraAv(30)}<div class="msg ai">${body}${m.ops?.length ? opsCard(m, i) : ''}${learnedHtml(m)}<div class="msg-foot">${play}${m.model ? `<span>${MODEL_NAME[m.model] || ''}</span>` : ''}</div></div></div>`;
   }
 
   // Puts everything back as it was before the last Apply (this visit only).
@@ -2340,7 +2355,7 @@ ${y}`);
     if (soon) return `${soon.title} is due ${soon.date === t ? 'today' : 'tomorrow'}. Let's knock it out first, I believe in you 💪`;
     if (h < 12 && !c.length) return `Good morning${hi}! ☀️ Pick two or three tasks and let's make today count.`;
     if (st >= 2 && !didSomething(x) && h >= 17) return `Your ${st}-day streak is waiting for you${hi}. Log anything today to keep it alive!`;
-    if (on('steps') && h >= 18 && stepsOf(t) < db.settings.stepGoal / 2) return `Only ${fmtSteps(stepsOf(t))} steps so far 👀 A 20-minute walk? I'll wait.`;
+    if (on('steps') && h >= 18 && stepsOf(t) > 0 && stepsOf(t) < db.settings.stepGoal / 2) return `Only ${fmtSteps(stepsOf(t))} steps so far 👀 A 20-minute walk? I'll wait.`;
     if (noDiary && h >= 20) return 'Three days without a diary entry 🥺 Tell me one line about today?';
     if (left.length && h >= 18) return `${left.length} task${left.length === 1 ? '' : 's'} still open. Pick one and finish it before dinner, you've got this.`;
     if (left.length) return `Next up${hi}: ${left[0].text}. Finish it and tell me, I'm keeping an eye on you 👀`;
@@ -2379,6 +2394,10 @@ ${y}`);
       <details class="ask-set"><summary>${name}'s settings</summary>
         <label class="lbl" for="ai-name">Her name</label>
         <input id="ai-name" data-in="buddy" value="${esc(db.settings.buddy)}" placeholder="Tara" autocomplete="off" maxlength="20">
+        <span class="lbl">What ${name} remembers about you</span>
+        ${db.memories.length ? `<ul class="mem-list">${db.memories.slice().reverse().map(m => `<li><span>${esc(m.text)}</span><button type="button" class="x" data-act="memForget" data-id="${esc(m.id)}" aria-label="Forget: ${esc(m.text)}">×</button></li>`).join('')}</ul>
+          <div class="row end"><button type="button" class="btn ghost" data-act="memClear">Forget everything</button></div>`
+          : `<p class="muted small">Nothing yet. Tell her about your dreams, your people and what you love, and she'll remember. Only you can see this.</p>`}
         <label class="lbl" for="ai-voice">ElevenLabs voice ID</label>
         <input id="ai-voice" data-in="voiceId" value="${esc(voice.id)}" placeholder="Empty: the voice set in Vercel" autocomplete="off" spellcheck="false" maxlength="40">
         <p class="muted small">In ElevenLabs, open the voice (for example Tara), add it to My Voices, then copy its voice ID here. If voice replies aren't set up, your phone's own voice reads them.</p>
@@ -2408,7 +2427,7 @@ ${y}`);
     try {
       const res = await fetch('/api/assistant', {
         method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-        body: JSON.stringify({ messages: chatHistory(), data: chatData(), buddy: her(), today: today(), weekday: WEEKDAY[wdOf(today())], voice: voice.mode !== 'text',
+        body: JSON.stringify({ messages: chatHistory(), data: chatData(), buddy: her(), memories: db.memories.map(m => m.text), today: today(), weekday: WEEKDAY[wdOf(today())], voice: voice.mode !== 'text',
           spendCats: [...new Set([...Object.keys(SPEND), ...db.spend.map(e => e.cat)])],
           images: imgs.map(u => ({ media_type: 'image/jpeg', data: u.split(',')[1] || '' })) }),
       });
@@ -2416,10 +2435,11 @@ ${y}`);
       const ops = (Array.isArray(out.ops) ? out.ops : []).filter(o => o && typeof o.action === 'string').slice(0, 60);
       if (!res.ok || (!out.reply && !ops.length)) throw new Error(out.error || (res.status === 404 ? `${her()} is not set up on this site yet.` : 'Could not get an answer. Try again.'));
       const reply = out.reply || "Here's what I'd change. Tap Apply to save it.";
-      const speech = typeof out.speech === 'string' ? out.speech.slice(0, 600) : '';    // the same reply, written to be read aloud
-      chat.msgs.push({ role: 'assistant', content: reply, ...(speech ? { speech } : {}), ...(MODEL_NAME[out.model] ? { model: out.model } : {}), ...(ops.length ? { ops, off: [], state: 'open' } : {}) });
+      const speech = typeof out.speech === 'string' ? out.speech.slice(0, 700) : '';    // the same reply, written to be read aloud
+      const learned = remember(out.remember);
+      chat.msgs.push({ role: 'assistant', content: reply, ...(speech ? { speech } : {}), ...(learned.length ? { learned } : {}), ...(MODEL_NAME[out.model] ? { model: out.model } : {}), ...(ops.length ? { ops, off: [], state: 'open' } : {}) });
       chat.left = Number.isFinite(out.left) ? out.left : null; saveChat();
-      if (voice.mode !== 'text') say(speech || reply);
+      if (voice.mode !== 'text') say(speech || reply, chat.msgs.length - 1);
     } catch (err) {
       chat.err = navigator.onLine === false ? 'You are offline.' : err.message;
       chat.text = chat.msgs.pop()?.content || q; chat.imgs = imgs; saveChat();      // give the message back so it can be sent again
@@ -2459,18 +2479,23 @@ ${y}`);
     try { player.src = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA='; player.play().catch(() => {}); } catch { /* not needed on this browser */ }
   };
   const stopSpeaking = () => { try { player.pause(); } catch { /* nothing playing */ } if ('speechSynthesis' in window) speechSynthesis.cancel(); };
-  const speakable = t => String(t || '').replace(/\*\*/g, '').replace(/^\s*([-*•]|\d+\.)\s+/gm, '').replace(/[#_`>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 600);
+  const speakable = t => String(t || '').replace(/\*\*/g, '').replace(/^\s*([-*•]|\d+\.)\s+/gm, '').replace(/[#_`>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 700);
   const phoneSay = t => {
     if (!('speechSynthesis' in window)) return;
+    t = t.replace(/\[[^\]]{1,30}\]\s*/g, '');            // emotion tags are for her voice only
     const u = new SpeechSynthesisUtterance(t); u.lang = /[ऀ-ॿ]/.test(t) ? 'hi-IN' : 'en-IN';
     const v = speechSynthesis.getVoices().find(x => x.lang.replace('_', '-') === u.lang); if (v) u.voice = v;
     speechSynthesis.speak(u);
   };
-  async function say(text) {
+  // Plays a reply in her voice. If the phone blocks sound that arrives a few seconds after the tap, the reply gets a
+  // "Tap to hear" button (a tap always works) instead of the phone's robotic voice. The phone's voice is used only
+  // when her voice can't be fetched at all, and that reply is marked so it's clear which voice spoke.
+  async function say(text, i) {
     stopSpeaking();
     const plain = speakable(text); if (!plain) return;
+    let url;
     try {
-      const key = `${voice.id}|${voice.pace}|${plain}`; let url = voiceCache.get(key);
+      const key = `${voice.id}|${voice.pace}|${plain}`; url = voiceCache.get(key);
       if (!url) {
         const token = (await sync.client?.auth.getSession())?.data?.session?.access_token;
         if (!token) throw new Error('Sign in again for voice replies.');
@@ -2480,12 +2505,16 @@ ${y}`);
         if (voiceCache.size > 12) { const [k, old] = voiceCache.entries().next().value; URL.revokeObjectURL(old); voiceCache.delete(k); }
         voiceCache.set(key, url);
       }
-      player.src = url; await player.play();
     } catch (err) {
-      phoneSay(plain);
-      if (!voiceWarned) { voiceWarned = true; toast(`Using your phone's voice. ${err?.message || ''}`.trim()); }
+      phoneSay(plain); if (i != null) { chat.phone.add(+i); render(); }
+      if (!voiceWarned) { voiceWarned = true; toast(`${her()}'s voice didn't load, so your phone's voice read it. ${err?.message || ''}`.trim()); }
+      return;
     }
+    player.src = url;
+    try { await player.play(); if (chat.tap != null) { chat.tap = null; render(); } }
+    catch { if (i != null) { chat.tap = +i; render(); } }
   }
+
 
   // ---------- diet plan, today's meals, no-sugar check and meal reminders ----------
   const wdOf = d => parse(d).getDay();
@@ -2827,13 +2856,15 @@ ${y}`);
     nudgeToggle() { db.settings.nudges = !db.settings.nudges; commit(); },
     trendPick({ v }) { state.tm = v; render(); },
     askIdea({ q }) { askSend(q); },
-    askClear() { stopSpeaking(); chat.msgs = []; chat.err = ''; chat.left = null; chat.undo = null; chat.imgs = []; saveChat(); render(); },
+    askClear() { stopSpeaking(); chat.tap = null; chat.phone = new Set(); chat.msgs = []; chat.err = ''; chat.left = null; chat.undo = null; chat.imgs = []; saveChat(); render(); },
     aiMic() { micToggle(); },
     aiMode({ v }) { if (!['text', 'voice', 'both'].includes(v)) return; voice.mode = v; saveVoice(); if (v === 'text') stopSpeaking(); render(); },
+    memForget({ id }) { db.memories = db.memories.filter(m => m.id !== id); commit(); },
+    memClear() { if (confirm(`Make ${her()} forget everything she remembers about you?`)) { db.memories = []; commit(); toast('Done. She starts fresh.'); } },
     aiPace({ v }) { if (!Object.hasOwn(PACE, v)) return; voice.pace = v; saveVoice(); render(); },
     aiLang({ v }) { voice.lang = v === 'hi-IN' ? 'hi-IN' : 'en-IN'; saveVoice(); render(); },
     aiImgDel({ i }) { chat.imgs.splice(+i, 1); render(); },
-    aiSay({ i }) { const m = chat.msgs[+i]; if (!m?.content) return; unlockAudio(); if (!player.paused && player.currentTime > 0) return stopSpeaking(); say(m.speech || m.content); },
+    aiSay({ i }) { const m = chat.msgs[+i]; if (!m?.content) return; unlockAudio(); if (!player.paused && player.currentTime > 0) return stopSpeaking(); if (chat.tap != null) { chat.tap = null; render(); } say(m.speech || m.content, +i); },
     opKeep({ i, j }) { const m = chat.msgs[+i]; if (!m || m.state !== 'open') return; const off = new Set(m.off || []); if (off.has(+j)) off.delete(+j); else off.add(+j); m.off = [...off]; saveChat(); render(); },
     opPriv({ i, j }) { const op = chat.msgs[+i]?.ops?.[+j]; if (!op || chat.msgs[+i].state !== 'open') return; op.private = !op.private; saveChat(); render(); },
     opSkip({ i }) { const m = chat.msgs[+i]; if (!m || m.state !== 'open') return; m.state = 'dismissed'; saveChat(); render(); },
@@ -3299,7 +3330,7 @@ ${y}`);
     goals: x.goals, challenges: x.challenges, letters: x.letters, books: x.books, future: x.future });
   const BLANK_META = hash(metaDoc(blankDb()));
   // Rows: meta, day:DATE, thumb:DATE, photo:DATE:ID, private:DATE (private rows are never readable by family).
-  const isThumb = k => k.startsWith('thumb:'), isPhoto = k => k.startsWith('photo:'), isSpend = k => k.startsWith('private:spend:'), isPriv = k => k.startsWith('private:') && !isSpend(k);
+  const isThumb = k => k.startsWith('thumb:'), isPhoto = k => k.startsWith('photo:'), isSpend = k => k.startsWith('private:spend:'), TARA_KEY = 'private:tara', isTara = k => k === TARA_KEY, isPriv = k => k.startsWith('private:') && !isSpend(k) && !isTara(k);
   // Expenses: one row per month ("private:spend:2026-11"). A month that has synced once keeps its row even when emptied,
   // so a row missing from the server never means "deleted" and is simply uploaded again.
   const okMonth = m => /^\d{4}-(0[1-9]|1[0-2])$/.test(m);
@@ -3308,22 +3339,24 @@ ${y}`);
   const setSpend = (m, items) => { if (okMonth(m)) db.spend = [...db.spend.filter(e => !e.date.startsWith(m + '-')), ...cleanSpend(items).filter(e => e.date.startsWith(m + '-'))]; };
   const syncable = k => (!isThumb(k) && !isPhoto(k)) || !!idb.db;          // without IndexedDB we never touch images on the server
   const docKeys = () => ['meta', ...Object.keys(db.days).map(d => 'day:' + d), ...Object.keys(thumbs).map(d => 'thumb:' + d),
-    ...Object.keys(photos).map(k => 'photo:' + k), ...Object.keys(db.priv).map(d => 'private:' + d), ...spendKeys()].filter(syncable);
+    ...Object.keys(photos).map(k => 'photo:' + k), ...Object.keys(db.priv).map(d => 'private:' + d), ...spendKeys(), ...(db.memories.length || meta.shadow[TARA_KEY] != null ? [TARA_KEY] : [])].filter(syncable);
   const getDoc = k => (k === 'meta' ? metaDoc(db) : isThumb(k) ? (thumbs[k.slice(6)] ? { img: thumbs[k.slice(6)] } : undefined)
     : isPhoto(k) ? (photos[k.slice(6)] ? { img: photos[k.slice(6)] } : undefined)
     : isSpend(k) ? (spendIn(k.slice(14)).length || meta.shadow[k] != null ? spendDoc(k.slice(14)) : undefined)
+    : isTara(k) ? (db.memories.length || meta.shadow[k] != null ? { items: db.memories } : undefined)
     : isPriv(k) ? (db.priv[k.slice(8)] ? { text: db.priv[k.slice(8)] } : undefined) : db.days[k.slice(4)]);
   const setDoc = (k, v) => {
     if (isThumb(k)) return setThumb(k.slice(6), v?.img);
     if (isPhoto(k)) return setPhoto(k.slice(6), v?.img);
     if (isSpend(k)) return setSpend(k.slice(14), v?.items);
+    if (isTara(k)) { db.memories = cleanMemories(v?.items); return; }
     if (isPriv(k)) { const d = k.slice(8), t = v?.text; if (okDate(d)) { if (typeof t === 'string' && t.trim()) db.priv[d] = t.slice(0, 20000); else delete db.priv[d]; } return; }
     if (k !== 'meta') { if (okDate(k.slice(4)) && v && typeof v === 'object') db.days[k.slice(4)] = v; return; }
     v = obj(v); db.settings = cleanSettings(v.settings); db.plan = cleanPlan(v.plan); db.events = cleanEvents(v.events);
     db.routines = cleanRoutines(v.routines); db.apps = cleanApps(v.apps); db.topics = cleanTopics(v.topics); db.weeks = cleanWeeks(v.weeks); db.basics = cleanBasics(v.basics); db.diet = cleanDiet(v.diet);
     db.goals = cleanGoals(v.goals); db.challenges = cleanChallenges(v.challenges); db.letters = cleanLetters(v.letters); db.books = cleanBooks(v.books); db.future = cleanFuture(v.future);
   };
-  const delDoc = k => { if (isThumb(k)) setThumb(k.slice(6), null); else if (isPhoto(k)) setPhoto(k.slice(6), null); else if (isSpend(k)) setSpend(k.slice(14), []); else if (isPriv(k)) delete db.priv[k.slice(8)]; else if (k !== 'meta') delete db.days[k.slice(4)]; };
+  const delDoc = k => { if (isThumb(k)) setThumb(k.slice(6), null); else if (isPhoto(k)) setPhoto(k.slice(6), null); else if (isSpend(k)) setSpend(k.slice(14), []); else if (isTara(k)) db.memories = []; else if (isPriv(k)) delete db.priv[k.slice(8)]; else if (k !== 'meta') delete db.days[k.slice(4)]; };
 
   const STATUS = { off: 'Sync is off', out: 'Not signed in', syncing: 'Syncing…', ok: 'Synced', error: 'Sync failed', offline: 'Offline — changes will sync when you are back online' };
   const statusText = () => STATUS[sync.status] + (sync.status === 'error' && sync.msg ? `: ${sync.msg}` : '')
@@ -3412,12 +3445,16 @@ ${y}`);
             const ids = new Set(loc.items.map(e => e.id));
             setSpend(k.slice(14), [...loc.items, ...cleanSpend(r?.items).filter(e => !ids.has(e.id))]); sh[k] = rh; changed = true;
           }
+          else if (isTara(k) && remote.has(k) && sh[k] !== rh && loc !== undefined) {   // both devices learned something: keep every note
+            const ids = new Set(db.memories.map(m => m.id));
+            db.memories = cleanMemories([...db.memories, ...cleanMemories(r?.items).filter(m => !ids.has(m.id))]); sh[k] = rh; changed = true;
+          }
           else if (isPriv(k) && remote.has(k) && sh[k] !== rh && loc !== undefined) {
             const t = both(loc.text, r?.text); if (t) db.priv[k.slice(8)] = t.slice(0, 20000); sh[k] = rh; changed = true;
           }
           seen[k] = at.get(k);
         } else if (sh[k] != null) {                                   // was synced before, now gone from the server
-          if (!dirty && !isSpend(k)) { delDoc(k); changed = true; }
+          if (!dirty && !isSpend(k) && !isTara(k)) { delDoc(k); changed = true; }
           delete sh[k]; delete seen[k];
         }
       }

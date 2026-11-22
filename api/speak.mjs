@@ -1,17 +1,19 @@
 // Voice replies: turns the assistant's answer into speech with ElevenLabs and returns an MP3.
 //
 // Setup in Vercel: ELEVENLABS_API_KEY (required) and ELEVENLABS_VOICE_ID (the default voice). A voice ID typed in the
-// app's settings is used instead when given. ELEVENLABS_MODEL is optional: the default eleven_multilingual_v2 sounds
-// the most natural in Hindi and English (1 credit per character); eleven_flash_v2_5 is faster and half the credits
-// but flatter. If this isn't set up or fails, the app falls back to the phone's own voice.
+// app's settings is used instead when given. ELEVENLABS_MODEL is optional: the default eleven_v4 switches between
+// Hindi and English most naturally and follows emotion tags like [softly] or [giggles] (1 credit per character).
+// Older models (eleven_multilingual_v2, eleven_flash_v2_5) work too; tags are removed for them. If this isn't set up
+// or fails, the app says so and falls back to the phone's own voice.
 //
-// The voice is tuned to sound warm and expressive. Speed comes from the pace picked in Tara's settings (0.7 to 1.2);
-// without one, ELEVENLABS_SPEED or a natural 1.04.
+// Speed comes from the pace picked in Tara's settings (0.7 to 1.2); without one, ELEVENLABS_SPEED or a natural 1.04.
 //
 // Same people as the assistant (see _auth.mjs), but it does not use up one of the day's AI requests.
 import { allowAI, json, send } from './_auth.mjs';
 
-const MAX_CHARS = 600;
+const MAX_CHARS = 700;
+const MODEL = process.env.ELEVENLABS_MODEL || 'eleven_v4';
+const TAGS = /^eleven_v[34]/.test(MODEL);          // models that act on [softly], [giggles]… instead of reading them
 const clampSpeed = v => Math.min(1.2, Math.max(0.7, v));
 const SPEED = clampSpeed(Number(process.env.ELEVENLABS_SPEED) || 1.04);
 
@@ -19,7 +21,8 @@ async function run(req, res) {
   const ok = await allowAI(req, 'Voice replies', { count: false, key: 'ELEVENLABS_API_KEY' });
   if (ok.error) return ok.error;
   const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body || {};
-  const text = String(body.text || '').replace(/\s+/g, ' ').trim().slice(0, MAX_CHARS);
+  let text = String(body.text || '').replace(/\s+/g, ' ').trim().slice(0, MAX_CHARS);
+  if (!TAGS) text = text.replace(/\[[^\]]{1,30}\]\s*/g, '').trim();
   if (!text) return json(400, { error: 'Nothing to say.' });
   const asked = String(body.voiceId || '').trim();
   const voice = /^[A-Za-z0-9]{10,40}$/.test(asked) ? asked : process.env.ELEVENLABS_VOICE_ID;
@@ -30,8 +33,11 @@ async function run(req, res) {
     headers: { 'xi-api-key': process.env.ELEVENLABS_API_KEY, 'Content-Type': 'application/json', Accept: 'audio/mpeg' },
     body: JSON.stringify({
       text,
-      model_id: process.env.ELEVENLABS_MODEL || 'eleven_multilingual_v2',
-      voice_settings: { stability: 0.38, similarity_boost: 0.8, style: 0.45, use_speaker_boost: true, speed: Number(body.speed) > 0 ? clampSpeed(Number(body.speed)) : SPEED },
+      model_id: MODEL,
+      voice_settings: {
+        ...(TAGS ? { stability: 0.5 } : { stability: 0.38, style: 0.45, use_speaker_boost: true }),
+        similarity_boost: 0.8, speed: Number(body.speed) > 0 ? clampSpeed(Number(body.speed)) : SPEED,
+      },
     }),
   });
   if (!r.ok) {

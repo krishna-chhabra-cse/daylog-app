@@ -28,7 +28,7 @@
   const SPEND = { food: 'Food', travel: 'Travel', shop: 'Shopping', bills: 'Bills & recharge', study: 'Study', health: 'Health', fun: 'Fun', other: 'Other' };
   // Things you can log every day. Any of them can be switched off in Settings; what was already logged is kept.
   const TRACK = { sleep: ['Sleep', 'Bed and wake-up times'], water: ['Water', 'Glasses a day'], cardio: ['Cardio', 'Sessions, trainer and holidays'], diet: ['Diet', 'Meals and whether you stayed on plan'],
-    mood: ['Mood', 'How the day felt'], photos: ['Photos', 'Pictures in the diary'], time: ['Time chart', 'Where the 24 hours went'], spend: ['Quick expense box', 'Add an expense from Home and Today'] };
+    mood: ['Mood', 'How the day felt'], steps: ['Steps', 'Daily steps and your goal'], weight: ['Weight', 'Body weight, with a trend'], photos: ['Photos', 'Pictures in the diary'], time: ['Time chart', 'Where the 24 hours went'], spend: ['Quick expense box', 'Add an expense from Home and Today'] };
   const WORTH = { yes: 'Worth it', ok: 'Okay', no: 'Not worth it' };
   // Diet plan: what to eat on each weekday (0 = Sunday), the meal times reminders follow, and one rule repeated with
   // every reminder. "nosugar" on a day is the evening check: yes = stayed off sugar.
@@ -46,6 +46,7 @@
     stats: '<path d="M5 20V10M12 20V4M19 20v-7"/>',
     board: '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8.5 21l1.5-4M15.5 21 14 17M7.5 9h5M7.5 12.5h8.5"/>',
     dsa: '<path d="m8 8-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14"/>',
+    goals: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1" fill="currentColor"/>',
     ask: '<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.5 4v-4h0A2.5 2.5 0 0 1 4 13.5z"/><path d="M8.5 8.5h7M8.5 11.5h4.5"/>',
     capture: '<path d="M5 4h9a2 2 0 0 1 2 2v14H7a2 2 0 0 1-2-2z"/><path d="M8 8.5h5M8 12h3"/><path d="M19 3.5l.7 1.6 1.6.7-1.6.7-.7 1.6-.7-1.6-1.6-.7 1.6-.7z"/>',
     money: '<circle cx="12" cy="12" r="9"/><path d="M8.5 7.5h7M8.5 10.5h7M9 7.5c4 0 4 6 0 6h-.5l4.5 4"/>',
@@ -82,13 +83,15 @@
     cardio: { status: '', mins: 60, makeup: false },
     meals: mealsOf({}), dietOk: '',
     note: '', mood: 0, nosugar: '', life: {}, at: {}, blocks: [],
-    review: { done: false, well: '', fix: '', rating: 0 },
+    steps: 0, weight: 0, focus: '', briefed: false,
+    review: { done: false, well: '', fix: '', rating: 0, grateful: '' },
   });
   const blankDb = () => ({
-    settings: { name: '', waterGoal: 8, glassMl: 250, followUrl: '', restAllowance: 4, off: [], budget: 6000 },
+    settings: { name: '', waterGoal: 8, glassMl: 250, followUrl: '', restAllowance: 4, off: [], budget: 6000, stepGoal: 8000, nudges: true },
     priv: {}, basics: DEFAULT_BASICS.map(b => ({ ...b })),
     plan: mealsOf({}),
     days: {}, events: [], routines: [], apps: [], topics: DEFAULT_TOPICS.map(t => ({ ...t })), weeks: {}, spend: [], diet: blankDiet(),
+    goals: [], challenges: [], letters: {}, books: [], future: [],
   });
 
   // Everything read from storage, a backup file or the server goes through these, so a damaged or
@@ -124,6 +127,7 @@
   const cleanSettings = v => {
     const b = blankDb().settings; v = obj(v);
     return { name: str(v.name).slice(0, 40), waterGoal: num(v.waterGoal, 1, 20, b.waterGoal), glassMl: num(v.glassMl, 50, 1000, b.glassMl), followUrl: cleanUrl(v.followUrl), restAllowance: num(v.restAllowance, 0, 31, b.restAllowance), budget: num(v.budget, 0, 1e7, b.budget),
+      stepGoal: num(v.stepGoal, 1000, 50000, b.stepGoal), nudges: v.nudges !== false,
       off: [...new Set((Array.isArray(v.off) ? v.off : []).filter(k => pick(k, TRACK)))].sort() };
   };
   const cleanPlan = v => mealsOf(v);
@@ -180,10 +184,23 @@
     for (const [k, t] of Object.entries(obj(v.times))) { const t2 = obj(t); if (Object.hasOwn(MEALS, k) && okClock(t2.from)) times[k] = { from: t2.from, ...(okClock(t2.to) && t2.to !== t2.from ? { to: t2.to } : {}) }; }
     return { week, times, rule: typeof v.rule === 'string' ? v.rule.slice(0, 120) : 'No sugar', checkAt: okClock(v.checkAt) ? v.checkAt : '' };
   };
+  // Growth: goals linked to habits, 30-day challenges, weekly coach letters, a reading list and letters to future you.
+  const listOf = (v, f) => (Array.isArray(v) ? v : []).map(f).filter(Boolean);
+  const cleanGoals = v => listOf(v, (g, i) => (g && typeof g.title === 'string' && g.title.trim() ? { id: safeId(g.id, 'g' + i), title: g.title.trim().slice(0, 80),
+    by: okDate(g.by) ? g.by : '', habits: [...new Set((Array.isArray(g.habits) ? g.habits : []).filter(k => typeof k === 'string' && /^[a-z]{2,12}$/.test(k)))].slice(0, 6),
+    done: okDate(g.done) ? g.done : '', start: okDate(g.start) ? g.start : '' } : null)).slice(0, 12);
+  const cleanChallenges = v => listOf(v, (c, i) => (c && okDate(c.start) && typeof c.title === 'string' && c.title.trim() ? { id: safeId(c.id, 'c' + i), title: c.title.trim().slice(0, 80),
+    habit: typeof c.habit === 'string' && /^[a-z]{2,12}$/.test(c.habit) ? c.habit : 'custom', start: c.start, len: num(c.len, 7, 100, 30),
+    ticks: [...new Set((Array.isArray(c.ticks) ? c.ticks : []).filter(okDate))].sort().slice(-120) } : null)).slice(0, 20);
+  const cleanLetters = v => { const out = {}; for (const [k, l] of Object.entries(obj(v))) if (okDate(k) && l && typeof l.text === 'string' && l.text.trim()) out[k] = { text: l.text.slice(0, 6000), at: str(l.at).slice(0, 40) }; return out; };
+  const BOOK = { want: 'Want to read', reading: 'Reading', done: 'Finished' };
+  const cleanBooks = v => listOf(v, (b, i) => (b && typeof b.title === 'string' && b.title.trim() ? { id: safeId(b.id, 'b' + i), title: b.title.trim().slice(0, 120), status: pick(b.status, BOOK) || 'want', ...(okDate(b.done) ? { done: b.done } : {}) } : null)).slice(0, 200);
+  const cleanFuture = v => listOf(v, (f, i) => (f && typeof f.text === 'string' && f.text.trim() && okDate(f.openOn) ? { id: safeId(f.id, 'f' + i), text: f.text.slice(0, 6000), openOn: f.openOn, written: okDate(f.written) ? f.written : '' } : null)).slice(0, 50);
   const cleanDb = raw => {
     raw = obj(raw); const days = {};
     for (const [d, x] of Object.entries(obj(raw.days))) if (okDate(d) && x && typeof x === 'object') days[d] = x;
-    return { settings: cleanSettings(raw.settings), plan: cleanPlan(raw.plan), days, events: cleanEvents(raw.events), routines: cleanRoutines(raw.routines), apps: cleanApps(raw.apps), topics: cleanTopics(raw.topics), weeks: cleanWeeks(raw.weeks), priv: cleanPriv(raw.priv), basics: cleanBasics(raw.basics), spend: cleanSpend(raw.spend), diet: cleanDiet(raw.diet) };
+    return { settings: cleanSettings(raw.settings), plan: cleanPlan(raw.plan), days, events: cleanEvents(raw.events), routines: cleanRoutines(raw.routines), apps: cleanApps(raw.apps), topics: cleanTopics(raw.topics), weeks: cleanWeeks(raw.weeks), priv: cleanPriv(raw.priv), basics: cleanBasics(raw.basics), spend: cleanSpend(raw.spend), diet: cleanDiet(raw.diet),
+      goals: cleanGoals(raw.goals), challenges: cleanChallenges(raw.challenges), letters: cleanLetters(raw.letters), books: cleanBooks(raw.books), future: cleanFuture(raw.future) };
   };
 
   function load() {
@@ -235,7 +252,7 @@
 
   const fill = x => {
     x = obj(x); const c = obj(x.cardio), m = obj(x.meals), r = obj(x.review);
-    const review = { done: !!r.done, well: str(r.well), fix: str(r.fix), rating: num(r.rating, 0, 5, 0) };
+    const review = { done: !!r.done, well: str(r.well), fix: str(r.fix), rating: num(r.rating, 0, 5, 0), grateful: str(r.grateful).slice(0, 500) };
     if (typeof r.at === 'string') review.at = r.at.slice(0, 40);
     return {
       title: str(x.title), desc: str(x.desc),
@@ -245,6 +262,8 @@
       cardio: { status: pick(c.status, CARDIO), mins: num(c.mins ?? 60, 0, 300, 60), makeup: !!c.makeup },
       meals: mealsOf(m), dietOk: pick(x.dietOk, DIET),
       note: str(x.note), mood: num(x.mood, 0, 5, 0), nosugar: pick(x.nosugar, SUGAR), review,
+      steps: num(x.steps, 0, 200000, 0), weight: (w => (Number.isFinite(w) && w > 0 && w < 400 ? Math.round(w * 10) / 10 : 0))(Number(x.weight)),
+      focus: str(x.focus).slice(0, 200), briefed: !!x.briefed,
       life: Object.fromEntries(Object.entries(obj(x.life)).map(([k, v]) => [safeId(k, ''), num(v, 0, DAY_MIN, 0)]).filter(([k]) => k)),
       // from–to times for a basic on this day, e.g. classes 09:00 to 12:00
       // things that happen on this day only, e.g. Gym 18:00 to 19:00
@@ -270,9 +289,10 @@ ${y}`);
       applied: [...new Set([...a.applied, ...b.applied])],
       water: Math.max(a.water, b.water), cardio: a.cardio.status ? a.cardio : b.cardio,
       meals: Object.fromEntries(Object.keys(MEALS).map(k => [k, a.meals[k] || b.meals[k]])),
-      dietOk: a.dietOk || b.dietOk, nosugar: a.nosugar || b.nosugar, sleep: a.sleep.wake ? a.sleep : b.sleep, mood: a.mood || b.mood,
+      dietOk: a.dietOk || b.dietOk, nosugar: a.nosugar || b.nosugar, steps: Math.max(a.steps, b.steps), weight: a.weight || b.weight,
+      focus: a.focus || b.focus, briefed: a.briefed || b.briefed, sleep: a.sleep.wake ? a.sleep : b.sleep, mood: a.mood || b.mood,
       review: a.review.done ? a.review : b.review.done ? b.review
-        : { done: false, well: a.review.well || b.review.well, fix: a.review.fix || b.review.fix, rating: a.review.rating || b.review.rating },
+        : { done: false, well: a.review.well || b.review.well, fix: a.review.fix || b.review.fix, rating: a.review.rating || b.review.rating, grateful: a.review.grateful || b.review.grateful },
     };
   };
   const peek = d => (db.days[d] ? fill(db.days[d]) : blankDay());           // read only
@@ -298,7 +318,7 @@ ${y}`);
   const upcoming = () => db.events.filter(e => (e.end || e.date) >= today()).sort((a, b) => a.date.localeCompare(b.date));
 
   // ---------- state + routing ----------
-  const VIEWS_LIST = ['home', 'day', 'today', 'review', 'calendar', 'jobs', 'dsa', 'stats', 'week', 'settings', 'family', 'join', 'board', 'money', 'capture', 'ask'];
+  const VIEWS_LIST = ['home', 'day', 'today', 'review', 'calendar', 'jobs', 'dsa', 'stats', 'week', 'settings', 'family', 'join', 'board', 'money', 'capture', 'ask', 'goals', 'report'];
   const state = { edit: null, jedit: null, sedit: null, tedit: null, smonth: today().slice(0, 7), sdate: '', sall: false, pday: '', pscope: 'day', jfilter: 'active', view: 'home', date: today(), month: today().slice(0, 7), cmonth: today().slice(0, 7), sel: today(), focus: null, q: '', chip: 'all' };
   function parseHash() {
     const [v, d] = location.hash.slice(1).split('/');
@@ -306,6 +326,7 @@ ${y}`);
     state.view = v;
     if (v === 'join') { if (/^[0-9a-f]{32}$/.test(d || '')) { state.join = d; try { localStorage.setItem(JOIN_KEY, d); } catch { /* used this visit */ } } return true; }
     if (v === 'family') { state.fday = okDate(d) ? d : null; return true; }
+    if (v === 'report') { state.rmonth = /^\d{4}-\d\d$/.test(d || '') ? d : today().slice(0, 7); return true; }
     if (okDate(d)) state.date = d;
     else if (v === 'today' || v === 'review' || v === 'day' || v === 'week' || v === 'board') state.date = today();
     return true;
@@ -829,12 +850,12 @@ ${y}`);
     const fr = Math.min(1, (timer.total - timeLeft()) / timer.total);
     bar.className = timer.done ? 'is-done' : timer.paused ? 'is-paused' : '';
     bar.innerHTML = `<span class="tprog"><i style="width:${fr * 100}%"></i></span>
-      <div class="tmain"><span class="tlabel">${timer.done ? "Time's up" : timer.paused ? 'Paused' : 'Focus'}</span><b class="ttask">${esc(timer.text)}</b></div>
+      <div class="tmain"><span class="tlabel">${timer.done ? (timer.brk ? 'Break over' : "Time's up") : timer.paused ? 'Paused' : timer.brk ? 'Break' : 'Focus'}</span><b class="ttask">${esc(timer.text)}</b></div>
       <span class="ttime" aria-live="off">${hms(timeLeft())}</span>
       <div class="tbtns">${timer.done
-        ? '<button class="mini ghost" data-act="tMore">+15 min</button><button class="mini" data-act="tDone">Mark done</button>'
+        ? (timer.brk ? '<button class="mini" data-act="tStop">Back to work</button>' : '<button class="mini ghost" data-act="tBreak">5 min break</button><button class="mini ghost" data-act="tMore">+15 min</button><button class="mini" data-act="tDone">Mark done</button>')
         : `<button class="x" data-act="${timer.paused ? 'tResume' : 'tPause'}" aria-label="${timer.paused ? 'Resume' : 'Pause'}" title="${timer.paused ? 'Resume' : 'Pause'}">${timer.paused ? PLAY_ICO : '<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>'}</button>
-           <button class="mini" data-act="tDone">Done</button>`}
+           ${timer.brk ? '' : '<button class="mini" data-act="tDone">Done</button>'}`}
         <button class="x" data-act="tStop" aria-label="Stop timer" title="Stop">×</button></div>`;
     document.title = timer.done ? "Time's up · Daylog" : `${hms(timeLeft())} · ${timer.text}`;
     if (!timer.done && !timer.paused) tick = setInterval(() => {
@@ -916,7 +937,11 @@ ${y}`);
   function viewHome() {
     return `
     ${signedOutCard()}
+    ${briefingCard()}
     ${hero()}
+    ${focusLine()}
+    ${letterCard()}
+    ${goalsTodayCard()}
     ${boardHtml(today())}
     ${mealsCard(today())}
     ${quickSpend(today())}
@@ -1043,6 +1068,15 @@ ${y}`);
 
     ${tab === 'time' ? timeCard(d, x, true) : ''}
 
+    <section class="card"${hid('health', 'steps')}>
+      ${(() => { const n = stepsOf(d), g = db.settings.stepGoal, ph = Number(stepsLog[d]) || 0; return `<div class="card-head"><div><h2>Steps</h2><span class="muted">${n.toLocaleString('en-IN')} of ${g.toLocaleString('en-IN')}${ph ? ` · ${ph.toLocaleString('en-IN')} from your phone` : ''}</span></div>
+        <label class="mins"><input type="number" min="0" max="200000" step="100" value="${x.steps || ''}" placeholder="${ph || 0}" data-in="steps" data-d="${d}" aria-label="Steps"></label></div>
+        <div class="bbar"><i style="width:${Math.min(100, n / g * 100)}%"></i></div>`; })()}
+    </section>
+    <section class="card"${hid('health', 'weight')}>
+      <div class="card-head"><div><h2>Weight</h2><span class="muted">${(() => { const prev = Object.keys(db.days).filter(k => k < d && peek(k).weight).sort().pop(); return prev ? `Last: ${peek(prev).weight} kg on ${nice(prev)}` : 'Log it in the morning for a fair trend'; })()}</span></div>
+        <label class="mins"><input type="number" min="20" max="300" step="0.1" value="${x.weight || ''}" data-in="weight" data-d="${d}" aria-label="Weight in kg"> kg</label></div>
+    </section>
     <section class="card"${hid('health', 'water')}>
       <div class="card-head"><div><h2>Water</h2><span class="muted">${x.water} of ${s.waterGoal} glasses · ${litres(x.water)} L of ${litres(s.waterGoal)} L</span></div>
         <div class="stepper"><button class="icon" data-act="waterAdd" data-d="${d}" data-n="-1" aria-label="One less glass">−</button><button class="icon solid" data-act="waterAdd" data-d="${d}" data-n="1" aria-label="One more glass">+</button></div></div>
@@ -1123,6 +1157,7 @@ ${y}`);
       <div class="card-head"><div><h2>4 · Reflect</h2></div></div>
       <label class="field"><span>What went well</span><textarea rows="2" data-in="well" data-d="${d}">${esc(x.review.well)}</textarea></label>
       <label class="field"><span>What to fix tomorrow</span><textarea rows="2" data-in="fix" data-d="${d}">${esc(x.review.fix)}</textarea></label>
+      <label class="field"><span>One thing I'm grateful for</span><input type="text" data-in="grateful" data-d="${d}" value="${esc(x.review.grateful)}" maxlength="500" placeholder="A good talk with mom"></label>
       <div class="field"><span>Rate the day</span><div class="stars">${[1, 2, 3, 4, 5].map(n =>
         `<button class="${n <= x.review.rating ? 'on' : ''}" data-act="rate" data-d="${d}" data-n="${n}" aria-label="${n} of 5">★</button>`).join('')}</div></div>
     </section>
@@ -1242,7 +1277,7 @@ ${y}`);
 
   // ---------- Stats: streak on top, one period for everything, four habit tiles, one trend chart, one insight ----------
   const STAT_PERIOD = { week: ['Week', 7], month: ['Month', 30] };
-  const TREND = { tasks: 'Tasks', sleep: 'Sleep', mood: 'Mood', water: 'Water' };
+  const TREND = { tasks: 'Tasks', steps: 'Steps', sleep: 'Sleep', mood: 'Mood', water: 'Water', weight: 'Weight' };
   const lastN = (n, endAt = today()) => Array.from({ length: n }, (_, i) => add(endAt, i - n + 1));
   const avgOf = a => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
 
@@ -1256,6 +1291,10 @@ ${y}`);
       show: (v, n) => `${v} of ${n}`, delta: d => `${Math.abs(d)} day${Math.abs(d) === 1 ? '' : 's'}` },
     cardio: { label: 'Cardio', ok: () => on('cardio'), val: ds => { const n = ds.filter(d => peek(d).cardio.status === 'done').length; return ds.some(d => peek(d).cardio.status) ? n : null; },
       show: v => `${v} session${v === 1 ? '' : 's'}`, delta: d => `${Math.abs(d)}` },
+    steps: { label: 'Steps', ok: () => on('steps'), val: ds => { const v = avgOf(ds.map(stepsOf).filter(Boolean)); return v == null ? null : Math.round(v); },
+      show: v => v.toLocaleString('en-IN') + ' a day', delta: d => Math.round(Math.abs(d)).toLocaleString('en-IN') },
+    focus: { label: 'Focus time', ok: () => true, val: ds => { const m = ds.reduce((a, d) => a + peek(d).tasks.reduce((b, t) => b + (t.spent || 0), 0), 0); return m || null; },
+      show: v => fmtHM(v), delta: d => fmtHM(Math.round(Math.abs(d))) },
     water: { label: 'Water', ok: () => on('water'), val: ds => { const v = avgOf(ds.map(d => peek(d).water).filter(Boolean)); return v == null ? null : Math.round(v * 10) / 10; },
       show: v => `${v} glasses`, delta: d => `${Math.round(Math.abs(d) * 10) / 10}` },
     mood: { label: 'Mood', ok: () => on('mood'), val: ds => { const v = avgOf(ds.map(d => peek(d).mood).filter(Boolean)); return v == null ? null : Math.round(v * 10) / 10; },
@@ -1264,7 +1303,7 @@ ${y}`);
 
   function habitTiles(n) {
     const now = lastN(n), before = lastN(n, add(today(), -n));
-    const picks = ['tasks', 'sleep', 'sugar', 'cardio', 'water', 'mood'].filter(k => HABITS[k].ok()).slice(0, 4);
+    const picks = ['tasks', 'steps', 'sleep', 'sugar', 'cardio', 'focus', 'water', 'mood'].filter(k => HABITS[k].ok()).slice(0, 6);
     return `<div class="stiles">${picks.map(k => {
       const h = HABITS[k], v = h.val(now), p = h.val(before), d = v != null && p != null ? Math.round((v - p) * 10) / 10 : null;
       const ch = d == null ? '<span class="sd">no data before</span>' : d === 0 ? '<span class="sd">same</span>'
@@ -1276,16 +1315,21 @@ ${y}`);
   function trendCard(n) {
     const keys = Object.keys(TREND).filter(k => k === 'tasks' || on(k));
     const m = keys.includes(state.tm) ? state.tm : 'tasks', days = lastN(n === 7 ? 14 : 30);
-    const val = d => { const x = peek(d); return m === 'tasks' ? (pct(x) == null ? null : pct(x) * 100) : m === 'sleep' ? (sleepMins(x) || null) : m === 'mood' ? (x.mood || null) : (x.water || null); };
-    const top = m === 'tasks' ? 100 : m === 'sleep' ? 600 : m === 'mood' ? 5 : Math.max(db.settings.waterGoal, ...days.map(d => peek(d).water || 0));
-    const label = (d, v) => v == null ? 'nothing logged' : m === 'tasks' ? Math.round(v) + '% done' : m === 'sleep' ? fmtHM(v) + ' sleep' : m === 'mood' ? MOOD[v] : v + ' glasses';
+    const val = d => { const x = peek(d); return m === 'tasks' ? (pct(x) == null ? null : pct(x) * 100) : m === 'sleep' ? (sleepMins(x) || null) : m === 'mood' ? (x.mood || null)
+      : m === 'steps' ? (stepsOf(d) || null) : m === 'weight' ? (x.weight || null) : (x.water || null); };
+    const wts = days.map(d => peek(d).weight).filter(Boolean), wMin = wts.length ? Math.min(...wts) - 1 : 0;
+    const top = m === 'tasks' ? 100 : m === 'sleep' ? 600 : m === 'mood' ? 5 : m === 'steps' ? Math.max(db.settings.stepGoal, ...days.map(stepsOf))
+      : m === 'weight' ? Math.max(...wts, 1) - wMin : Math.max(db.settings.waterGoal, ...days.map(d => peek(d).water || 0));
+    const label = (d, v) => v == null ? 'nothing logged' : m === 'tasks' ? Math.round(v) + '% done' : m === 'sleep' ? fmtHM(v) + ' sleep' : m === 'mood' ? MOOD[v]
+      : m === 'steps' ? v.toLocaleString('en-IN') + ' steps' : m === 'weight' ? v + ' kg' : v + ' glasses';
     const vs = days.map(val), got = vs.filter(v => v != null);
-    const avg = avgOf(got), avgText = avg == null ? 'nothing logged yet' : 'average ' + (m === 'tasks' ? Math.round(avg) + '%' : m === 'sleep' ? fmtHM(Math.round(avg)) : m === 'mood' ? (MOOD[Math.round(avg)] || '') : Math.round(avg * 10) / 10 + ' glasses');
+    const avg = avgOf(got), avgText = avg == null ? 'nothing logged yet' : m === 'weight' ? `${got[0]} → ${got[got.length - 1]} kg` : 'average ' + (m === 'tasks' ? Math.round(avg) + '%' : m === 'sleep' ? fmtHM(Math.round(avg)) : m === 'mood' ? (MOOD[Math.round(avg)] || '')
+      : m === 'steps' ? Math.round(avg).toLocaleString('en-IN') + ' steps' : Math.round(avg * 10) / 10 + ' glasses');
     return `<section class="card trend">
       <div class="card-head"><div><h2>Trend</h2><span class="muted">Last ${days.length} days · ${avgText}</span></div></div>
       <div class="tchips" role="group" aria-label="What to show">${keys.map(k => `<button type="button" class="${k === m ? 'on' : ''}" data-act="trendPick" data-v="${k}" aria-pressed="${k === m}">${TREND[k]}</button>`).join('')}</div>
       <div class="tbars${days.length > 14 ? ' many' : ''}">${days.map((d, i) => { const v = vs[i];
-        return `<a href="#day/${d}" title="${nice(d)}: ${label(d, v)}" aria-label="${nice(d)}: ${label(d, v)}"><i class="${v == null ? 'none' : ''}" style="height:${v == null ? 3 : Math.max(6, Math.min(100, v / top * 100))}%"></i><span class="${d === today() ? 'now' : ''}">${days.length > 14 && i % 5 !== 4 && d !== today() ? '' : parse(d).getDate()}</span></a>`; }).join('')}</div>
+        return `<a href="#day/${d}" title="${nice(d)}: ${label(d, v)}" aria-label="${nice(d)}: ${label(d, v)}"><i class="${v == null ? 'none' : ''}" style="height:${v == null ? 3 : Math.max(6, Math.min(100, (m === 'weight' ? v - wMin : v) / top * 100))}%"></i><span class="${d === today() ? 'now' : ''}">${days.length > 14 && i % 5 !== 4 && d !== today() ? '' : parse(d).getDate()}</span></a>`; }).join('')}</div>
     </section>`;
   }
 
@@ -1294,6 +1338,7 @@ ${y}`);
     const ds = lastN(60).filter(d => db.days[d]).map(d => ({ d, x: peek(d), wd: wdOf(d) })), out = [];
     const split = (yes, f) => { const a = ds.filter(o => yes(o)).map(f).filter(v => v != null && v !== 0), b = ds.filter(o => !yes(o)).map(f).filter(v => v != null && v !== 0); return a.length >= 3 && b.length >= 3 ? [avgOf(a), avgOf(b)] : null; };
     if (on('sleep') && on('cardio')) { const r = split(o => o.x.cardio.status === 'done', o => sleepMins(o.x)); if (r && Math.abs(r[0] - r[1]) >= 20) out.push([Math.abs(r[0] - r[1]) / 60, `You sleep ${fmtHM(Math.round(Math.abs(r[0] - r[1])))} ${r[0] > r[1] ? 'more' : 'less'} on days you do cardio.`]); }
+    if (on('steps') && on('sleep')) { const r = split(o => stepsOf(o.d) >= db.settings.stepGoal, o => sleepMins(o.x)); if (r && Math.abs(r[0] - r[1]) >= 20) out.push([Math.abs(r[0] - r[1]) / 60, `You sleep ${fmtHM(Math.round(Math.abs(r[0] - r[1])))} ${r[0] > r[1] ? 'more' : 'less'} on days you hit your step goal.`]); }
     if (on('mood') && on('sleep')) { const r = split(o => sleepMins(o.x) >= 420, o => o.x.mood); if (r && Math.abs(r[0] - r[1]) >= 0.5) out.push([Math.abs(r[0] - r[1]), `Your mood is ${r[0] > r[1] ? 'better' : 'lower'} on days you sleep 7 hours or more.`]); }
     if (checkRule()) { const r = split(o => o.wd === 0 || o.wd === 6, o => (o.x.nosugar ? (o.x.nosugar === 'yes' ? 1 : -1) : null)); if (r && Math.abs(r[0] - r[1]) >= 0.4) out.push([Math.abs(r[0] - r[1]), `You stay off sugar ${r[0] > r[1] ? 'more' : 'less'} on weekends than on weekdays.`]); }
     const byWd = Array.from({ length: 7 }, (_, w) => ds.filter(o => o.wd === w).map(o => pct(o.x)).filter(p => p != null));
@@ -1315,6 +1360,7 @@ ${y}`);
     ${habitTiles(n)}
     ${trendCard(n)}
     ${insight()}
+    <a class="card weeklink" href="#report"><span class="wl-ico" aria-hidden="true">${ico('stats')}</span><span><b>Monthly report card</b><span class="muted">This month on one page, ready to share</span></span><span class="wl-go" aria-hidden="true">›</span></a>
     <details class="stats-more"${state.smore ? ' open' : ''}><summary>More: time chart, mood, sleep, cardio${on('cardio') ? ' history' : ''}</summary>
       ${more || '<p class="empty">Nothing more to show yet.</p>'}
       <a class="card weeklink" href="#week"><span class="wl-ico" aria-hidden="true">${ico('week')}</span><span><b>Week by week</b><span class="muted">Each week's numbers and notes</span></span><span class="wl-go" aria-hidden="true">›</span></a>
@@ -1359,6 +1405,9 @@ ${y}`);
       <label class="field"><span>Your profile link</span><input type="url" inputmode="url" data-in="set" data-k="followUrl" value="${esc(s.followUrl)}" placeholder="instagram.com/yourname" maxlength="300" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
     </section>
     ${dietSettings()}
+    ${inboxCard()}
+    <section class="card"><div class="card-head"><div><h2>Nudges</h2><span class="muted">Gentle reminders when they help: low steps by 6 pm, a deadline in 2 days, no diary for 3 days.</span></div>
+      <button class="tog${db.settings.nudges ? ' on' : ''}" role="switch" aria-checked="${db.settings.nudges}" aria-label="Nudges" data-act="nudgeToggle"><i></i></button></div></section>
     ${syncCard()}
     ${familyCard()}
     <section class="card">
@@ -1764,6 +1813,12 @@ ${y}`);
         mark('meal-' + k); notify(`${MEALS[k]} · ${mealTime(k)}`, food + (db.diet.rule.trim() ? ' · ' + db.diet.rule.trim() : ''), '#home', `daylog-meal-${k}-${t}`);
       }
     }
+    if (!push.sub && db.settings.nudges) {
+      if (on('steps') && due('nudge-steps', '18:00') && stepsOf(t) < db.settings.stepGoal / 2) { mark('nudge-steps'); notify(`${stepsOf(t).toLocaleString('en-IN')} steps so far`, 'A 20-minute walk adds about 2,000. Go for it.', '#today', `daylog-nudge-steps-${t}`); }
+      const soon = deadlineItems().filter(i => diff(i.date, t) >= 1 && diff(i.date, t) <= 2);
+      if (soon.length && due('nudge-deadline', '20:00')) { mark('nudge-deadline'); notify(`${soon[0].title} ${rel(soon[0].date).toLowerCase()}`, soon.length > 1 ? `And ${soon.length - 1} more coming up. An hour tonight helps.` : 'An hour tonight makes it easier.', '#board', `daylog-nudge-deadline-${t}`); }
+      if (due('nudge-diary', '21:00') && [0, 1, 2].every(n => !peek(add(t, -n)).note.trim())) { mark('nudge-diary'); notify('No diary for 3 days', 'One line about today?', `#today/${t}`, `daylog-nudge-diary-${t}`); }
+    }
     if (due('night', remind.night)) { mark('night'); if (!peek(t).review.done) notify('Night review', `${counted(peek(t)).filter(k => k.done).length} of ${counted(peek(t)).length} tasks done. Two minutes to close the day.`, '#review', 'daylog-night'); }
   }
   function appCard() {
@@ -1790,6 +1845,209 @@ ${y}`);
   }
 
   // ---------- render ----------
+  // ---------- steps: typed in, or sent by a phone automation to your private inbox (daylog_steps) ----------
+  const STEPS_KEY = 'daylog.stepslog';
+  let stepsLog = (() => { try { const v = JSON.parse(localStorage.getItem(STEPS_KEY) || '{}'); return v && typeof v === 'object' ? v : {}; } catch { return {}; } })();
+  const stepsOf = d => Math.max(peek(d).steps || 0, Number(stepsLog[d]) || 0);
+  const fmtSteps = n => n >= 1000 ? (Math.round(n / 100) / 10).toString().replace(/\.0$/, '') + 'k' : String(n);
+  async function pullSteps() {
+    if (!sync.client || !sync.user) return;
+    try {
+      const { data, error } = await sync.client.from('daylog_steps').select('day,steps').gte('day', add(today(), -400));
+      if (error) return;
+      let changed = false;
+      for (const r of data || []) if (okDate(r.day) && Number(stepsLog[r.day]) !== r.steps) { stepsLog[r.day] = r.steps; changed = true; }
+      if (changed) { try { localStorage.setItem(STEPS_KEY, JSON.stringify(stepsLog)); } catch { /* this visit only */ } render(); }
+    } catch { /* table not set up yet */ }
+  }
+
+  // ---------- habits that goals and challenges can track: did the day hit it? ----------
+  const spentOn = d => db.spend.filter(e => e.date === d).reduce((a, e) => a + e.amt, 0);
+  const HABIT = {
+    steps: { label: () => `Walk ${fmtSteps(db.settings.stepGoal)} steps`, ok: () => on('steps'), hit: d => stepsOf(d) >= db.settings.stepGoal },
+    nosugar: { label: () => 'No sugar', ok: () => true, hit: d => peek(d).nosugar === 'yes' },
+    cardio: { label: () => 'Cardio done', ok: () => on('cardio'), hit: d => peek(d).cardio.status === 'done' },
+    dsa: { label: () => 'DSA practice', ok: () => true, hit: d => peek(d).tasks.some(t => t.done && (t.topic || t.cat === 'placement')) },
+    tasks: { label: () => '80% of tasks', ok: () => true, hit: d => (pct(peek(d)) ?? 0) >= 0.8 },
+    sleep: { label: () => 'Sleep 7 hours', ok: () => on('sleep'), hit: d => sleepMins(peek(d)) >= 420 },
+    water: { label: () => `${db.settings.waterGoal} glasses of water`, ok: () => on('water'), hit: d => peek(d).water >= db.settings.waterGoal },
+    budget: { label: () => 'Spend within budget', ok: () => on('spend'), hit: d => spentOn(d) <= db.settings.budget / 30 },
+    diary: { label: () => 'Write the diary', ok: () => true, hit: d => !!peek(d).note.trim() },
+    review: { label: () => 'Night review', ok: () => true, hit: d => peek(d).review.done },
+    weight: { label: () => 'Log weight', ok: () => on('weight'), hit: d => peek(d).weight > 0 },
+  };
+  const habitName = k => (HABIT[k] ? HABIT[k].label() : k);
+  const hitOn = (k, d) => !!HABIT[k]?.hit(d);
+  const activeGoals = () => db.goals.filter(g => !g.done);
+
+  function goalsTodayCard() {
+    const gs = activeGoals(); if (viewing || !gs.length) return '';
+    const ks = [...new Set(gs.flatMap(g => g.habits))].filter(k => HABIT[k]); if (!ks.length) return '';
+    const t = today(), got = ks.filter(k => hitOn(k, t)).length;
+    return `<a class="card goals-today" href="#goals">${ring(got / ks.length, 52)}
+      <span><b>Goals today: ${got} of ${ks.length}</b><span class="gt-chips">${ks.map(k => `<span class="${hitOn(k, t) ? 'on' : ''}">${hitOn(k, t) ? '✓ ' : ''}${esc(habitName(k))}</span>`).join('')}</span></span></a>`;
+  }
+
+  // ---------- morning briefing: one screen to start the day ----------
+  function briefingCard() {
+    const t = today(), x = peek(t), h = new Date().getHours();
+    if (viewing || x.briefed || h >= 12 || h < 4) return '';
+    const y = add(t, -1), yx = peek(y), yDone = yx.tasks.filter(k => k.done), st = logStreak();
+    const soon = deadlineItems().filter(i => diff(i.date, t) >= 0 && diff(i.date, t) <= 3);
+    const meals = on('diet') ? Object.keys(MEALS).filter(k => planFor(t, k)) : [];
+    const gs = [...new Set(activeGoals().flatMap(g => g.habits))].filter(k => HABIT[k]);
+    const name = db.settings.name.split(' ')[0];
+    return `<section class="card brief">
+      <div class="card-head"><div><h2>Good morning${name ? ', ' + esc(name) : ''}</h2><span class="muted">${nice(t, LONG)}${st ? ` · 🔥 ${st} day streak` : ''}</span></div></div>
+      <label class="field"><span>The one thing that makes today a win</span><input type="text" data-in="focus" data-d="${t}" value="${esc(x.focus)}" maxlength="200" placeholder="Finish the DBMS file"></label>
+      <div class="brief-grid">
+        <div><h3>Yesterday</h3><p>${yDone.length ? `${yDone.length} task${yDone.length === 1 ? '' : 's'} done${yDone.length ? ': ' + esc(yDone.slice(0, 2).map(k => k.text).join(', ')) + (yDone.length > 2 ? '…' : '') : ''}` : 'No tasks ticked.'}${yx.review.rating ? ` · ★ ${yx.review.rating}` : ''}${on('steps') && stepsOf(y) ? ` · ${fmtSteps(stepsOf(y))} steps` : ''}</p></div>
+        <div><h3>Due in the next 3 days</h3>${soon.length ? `<ul>${soon.slice(0, 4).map(i => `<li>${esc(i.title)} <span class="muted">· ${rel(i.date).toLowerCase()}</span></li>`).join('')}</ul>` : '<p>Nothing due. Good time to get ahead.</p>'}</div>
+        ${meals.length ? `<div><h3>Meals today</h3><ul>${meals.map(k => `<li><b>${MEALS[k]}</b>${mealTime(k) ? ` <span class="muted">${mealTime(k)}</span>` : ''}: ${esc(planFor(t, k))}</li>`).join('')}</ul></div>` : ''}
+        ${gs.length ? `<div><h3>For your goals today</h3><p>${gs.map(k => esc(habitName(k))).join(' · ')}</p></div>` : ''}
+      </div>
+      <div class="row end"><button class="btn" data-act="briefed">Start my day</button></div>
+    </section>`;
+  }
+  const focusLine = () => { const x = peek(today()); return !viewing && x.briefed && x.focus ? `<p class="focus-line"><span>Today's focus</span>${esc(x.focus)}</p>` : ''; };
+
+  // ---------- weekly coach letter (Ask Daylog writes it from your week; saved in db.letters by week start) ----------
+  const letterWeek = () => { const t = today(); return wdOf(t) === 0 ? mondayOf(t) : add(mondayOf(t), -7); };   // Sunday: this week; otherwise last week
+  const coach = { busy: false, err: '' };
+  function letterCard() {
+    if (viewing || !sync.on || !sync.user) return '';
+    const wk = letterWeek(), t = today(), wd = wdOf(t), h = new Date().getHours();
+    if (db.letters[wk] || !((wd === 0 && h >= 17) || wd === 1 || wd === 2)) return '';
+    return `<section class="card letter-cta"><div class="card-head"><div><h2>Your weekly letter</h2><span class="muted">A short note from your week (${nice(wk, { day: 'numeric', month: 'short' })} – ${nice(add(wk, 6), { day: 'numeric', month: 'short' })}): what went well, what slipped, one experiment for next week.</span></div></div>
+      ${coach.err ? `<p class="cap-err" role="alert">${esc(coach.err)}</p>` : ''}
+      <div class="row end"><button class="btn" data-act="writeLetter" data-w="${wk}" ${coach.busy ? 'disabled' : ''}>${coach.busy ? '<span class="spin" aria-hidden="true"></span> Writing…' : 'Write my letter'}</button></div></section>`;
+  }
+  async function writeLetter(wk) {
+    if (coach.busy || !okDate(wk)) return;
+    const token = (await sync.client?.auth.getSession())?.data?.session?.access_token;
+    if (!token) { coach.err = 'Sign in again to write your letter.'; return render(); }
+    coach.busy = true; coach.err = ''; render();
+    try {
+      const res = await fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+        body: JSON.stringify({ mode: 'coach', week: wk, messages: [{ role: 'user', content: `Write my weekly letter for ${wk} to ${add(wk, 6)}.` }], data: chatData(), today: today(), weekday: WEEKDAY[wdOf(today())] }) });
+      const out = await res.json().catch(() => ({}));
+      if (!res.ok || !out.reply) throw new Error(out.error || 'Could not write the letter. Try again.');
+      db.letters[wk] = { text: out.reply, at: new Date().toISOString() }; commit(); go('goals');
+      toast('Your weekly letter is ready');
+    } catch (err) { coach.err = navigator.onLine === false ? 'You are offline.' : err.message; }
+    coach.busy = false; render();
+  }
+
+  // ---------- Goals: goals linked to habits, challenges, reading list, letters ----------
+  const goalDots = g => lastN(7).map(d => { const n = g.habits.filter(k => hitOn(k, d)).length; return `<i class="${n ? (n === g.habits.length ? 'full' : 'part') : ''}" title="${nice(d)}: ${n} of ${g.habits.length}"></i>`; }).join('');
+  function challengeDays(c) { return Array.from({ length: c.len }, (_, i) => add(c.start, i)); }
+  const chHit = (c, d) => (c.habit === 'custom' ? c.ticks.includes(d) : hitOn(c.habit, d));
+
+  function viewGoals() {
+    const t = today(), gs = activeGoals(), doneGs = db.goals.filter(g => g.done);
+    const habitOpts = Object.entries(HABIT).filter(([, h]) => h.ok());
+    const goalCard = g => {
+      const moved = lastN(7).filter(d => g.habits.some(k => hitOn(k, d))).length, left = g.by ? diff(g.by, t) : null;
+      return `<li class="goal"><div class="goal-h"><b>${esc(g.title)}</b><span class="muted">${g.by ? (left >= 0 ? `${left} day${left === 1 ? '' : 's'} left` : `${-left} days past`) : 'No deadline'}</span></div>
+        <div class="gt-chips">${g.habits.map(k => `<span class="${hitOn(k, t) ? 'on' : ''}">${hitOn(k, t) ? '✓ ' : ''}${esc(habitName(k))}</span>`).join('') || '<span>No habits linked</span>'}</div>
+        <div class="goal-f"><span class="gdots" aria-label="Last 7 days">${goalDots(g)}</span><span class="muted">Moved forward ${moved} of the last 7 days</span></div>
+        <div class="row end"><button class="btn ghost" data-act="goalDel" data-id="${g.id}">Delete</button><button class="btn ghost" data-act="goalDone" data-id="${g.id}">Achieved</button></div></li>`;
+    };
+    const chCard = c => {
+      const days = challengeDays(c), hits = days.filter(d => d <= t && chHit(c, d)).length, over = add(c.start, c.len - 1) < t, won = hits >= c.len;
+      return `<li class="chal"><div class="goal-h"><b>${esc(c.title)}</b><span class="muted">${won ? '🏅 Completed' : over ? `Ended · ${hits} of ${c.len}` : `${hits} of ${c.len} · day ${Math.min(c.len, diff(t, c.start) + 1)}`}</span></div>
+        <div class="chal-grid">${days.map(d => { const fut = d > t, hit = !fut && chHit(c, d);
+          return c.habit === 'custom' && !fut ? `<button type="button" class="cc ${hit ? 'hit' : 'miss'}${d === t ? ' now' : ''}" data-act="chTick" data-id="${c.id}" data-d="${d}" title="${nice(d)}" aria-pressed="${hit}" aria-label="${nice(d)}: ${hit ? 'done' : 'not done'}"></button>`
+            : `<i class="cc ${fut ? 'fut' : hit ? 'hit' : 'miss'}${d === t ? ' now' : ''}" title="${nice(d)}${fut ? '' : hit ? ': done' : ': missed'}"></i>`; }).join('')}</div>
+        <div class="row end"><span class="muted small">${c.habit === 'custom' ? 'Tap a day to tick it' : 'Fills in by itself from what you log'}</span><button class="btn ghost" data-act="chDel" data-id="${c.id}">Remove</button></div></li>`;
+    };
+    const letters = Object.entries(db.letters).sort((a, b) => b[0].localeCompare(a[0]));
+    const fut = [...db.future].sort((a, b) => a.openOn.localeCompare(b.openOn));
+    return `<div class="datebar"><div class="datebar-mid"><h1>Goals</h1><span class="muted">What you're working towards, and the habits that get you there</span></div></div>
+    <section class="card"><div class="card-head"><div><h2>Goals</h2><span class="muted">Up to 3 at a time. Link each to the daily habits that move it forward.</span></div></div>
+      ${gs.length ? `<ul class="goal-list">${gs.map(goalCard).join('')}</ul>` : '<p class="empty">No goals yet. Try "Crack the placement OA" with DSA practice, or "Lose 4 kg" with steps and no sugar.</p>'}
+      ${gs.length < 3 ? `<form class="goal-form" data-form="addGoal">
+        <div class="two"><label class="field"><span>Goal</span><input name="title" required maxlength="80" placeholder="Crack the placement OA"></label>
+        <label class="field"><span>By</span><input type="date" name="by" min="${t}"></label></div>
+        <fieldset class="habit-pick"><legend>Habits that move it forward</legend>${habitOpts.map(([k, h]) => `<label><input type="checkbox" name="habits" value="${k}"> ${esc(h.label())}</label>`).join('')}</fieldset>
+        <div class="row end"><button class="btn">Add goal</button></div></form>` : ''}
+      ${doneGs.length ? `<details class="done-goals"><summary>${doneGs.length} achieved</summary><ul>${doneGs.map(g => `<li>🏆 ${esc(g.title)} <span class="muted">· ${nice(g.done)}</span></li>`).join('')}</ul></details>` : ''}
+    </section>
+    <section class="card"><div class="card-head"><div><h2>Challenges</h2><span class="muted">30 days of one habit. Fill the calendar, earn the badge.</span></div></div>
+      ${db.challenges.length ? `<ul class="goal-list">${[...db.challenges].reverse().map(chCard).join('')}</ul>` : ''}
+      <form class="goal-form" data-form="addChallenge"><div class="two">
+        <label class="field"><span>Challenge</span><select name="habit">${habitOpts.map(([k, h]) => `<option value="${k}">${esc(h.label())}</option>`).join('')}<option value="custom">Something else…</option></select></label>
+        <label class="field"><span>Name (for "something else")</span><input name="title" maxlength="80" placeholder="2 DSA problems a day"></label></div>
+        <div class="row end"><button class="btn">Start 30 days</button></div></form>
+    </section>
+    <section class="card"><div class="card-head"><div><h2>Weekly letters</h2><span class="muted">From your coach, every week. Reread them to see how far you've come.</span></div></div>
+      ${letterCard()}
+      ${letters.length ? letters.map(([wk, l], i) => `<details class="letter"${i === 0 ? ' open' : ''}><summary>Week of ${nice(wk, { day: 'numeric', month: 'short', year: 'numeric' })}</summary><div class="letter-body">${md(l.text)}</div></details>`).join('')
+        : `<p class="empty">Your first letter comes after a week of logging (Sunday evening to Tuesday).</p>${sync.user ? `<div class="row end"><button class="btn ghost" data-act="writeLetter" data-w="${letterWeek()}" ${coach.busy ? 'disabled' : ''}>${coach.busy ? 'Writing…' : 'Write one now'}</button></div>` : ''}`}
+      ${coach.err && !letterCard() ? `<p class="cap-err" role="alert">${esc(coach.err)}</p>` : ''}
+    </section>
+    <section class="card"><div class="card-head"><div><h2>Reading list</h2><span class="muted">Tap a book to move it along: want → reading → finished.</span></div></div>
+      ${db.books.length ? `<ul class="books">${db.books.map(b => `<li><button type="button" class="book b-${b.status}" data-act="bookNext" data-id="${b.id}">${esc(b.title)}<span>${BOOK[b.status]}</span></button><button class="x" data-act="bookDel" data-id="${b.id}" aria-label="Remove ${esc(b.title)}">×</button></li>`).join('')}</ul>` : ''}
+      <form class="inline-add" data-form="addBook"><input name="title" maxlength="120" placeholder="Atomic Habits" aria-label="Book title" required><button class="btn">Add</button></form>
+    </section>
+    <section class="card"><div class="card-head"><div><h2>Letters to future you</h2><span class="muted">Write to yourself now. It stays sealed until the day you pick.</span></div></div>
+      ${fut.length ? `<ul class="future">${fut.map(f => f.openOn <= t ? `<li class="open"><details><summary>✉️ Written ${f.written ? nice(f.written) : ''} · opened ${nice(f.openOn)}</summary><p class="prose">${esc(f.text)}</p></details></li>`
+        : `<li class="sealed">🔒 Sealed until ${nice(f.openOn, { day: 'numeric', month: 'long', year: 'numeric' })}<span class="muted"> · ${diff(f.openOn, t)} days to go</span></li>`).join('')}</ul>` : ''}
+      <form class="goal-form" data-form="addFuture"><label class="field"><span>Dear future me…</span><textarea name="text" rows="3" maxlength="6000" required placeholder="By the time you read this, I hope you've…"></textarea></label>
+        <div class="two"><label class="field"><span>Open on</span><input type="date" name="openOn" value="${add(t, 90)}" min="${add(t, 1)}" required></label><div class="row end"><button class="btn">Seal it</button></div></div></form>
+    </section>`;
+  }
+
+  // ---------- monthly report card ----------
+  function viewReport() {
+    const ym = /^\d{4}-\d\d$/.test(state.rmonth || '') ? state.rmonth : today().slice(0, 7);
+    const first = ym + '-01', days = []; for (let d = first; d.startsWith(ym) && d <= today(); d = add(d, 1)) days.push(d);
+    const label = parse(first).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
+    const act = days.filter(d => didSomething(peek(d))), sl = days.map(d => sleepMins(peek(d))).filter(Boolean), st = days.map(stepsOf).filter(Boolean);
+    const tp = days.map(d => pct(peek(d))).filter(p => p != null), md2 = days.map(d => peek(d).mood).filter(Boolean);
+    const spent = db.spend.filter(e => e.date.startsWith(ym)).reduce((a, e) => a + e.amt, 0);
+    const best = [...days].sort((a, b) => activity(peek(b)) - activity(peek(a)))[0];
+    const wts = days.map(d => [d, peek(d).weight]).filter(([, w]) => w > 0);
+    const goalsHit = db.goals.filter(g => g.done && g.done.startsWith(ym)), chWon = db.challenges.filter(c => { const ds = challengeDays(c); return ds[ds.length - 1].startsWith(ym) && ds.filter(d => chHit(c, d)).length >= c.len; });
+    const tiles = [
+      ['Active days', `${act.length} of ${days.length}`],
+      ['Tasks done', tp.length ? Math.round(avgOf(tp) * 100) + '%' : '–'],
+      on('sleep') && ['Average sleep', sl.length ? fmtHM(Math.round(avgOf(sl))) : '–'],
+      on('steps') && ['Average steps', st.length ? fmtSteps(Math.round(avgOf(st))) : '–'],
+      checkRule() && ['No-sugar days', String(days.filter(d => peek(d).nosugar === 'yes').length)],
+      on('cardio') && ['Cardio sessions', String(days.filter(d => peek(d).cardio.status === 'done').length)],
+      on('mood') && ['Average mood', md2.length ? MOOD[Math.round(avgOf(md2))] : '–'],
+      on('spend') && ['Spent', `₹${Math.round(spent).toLocaleString('en-IN')} of ₹${db.settings.budget.toLocaleString('en-IN')}`],
+      on('weight') && wts.length >= 2 && ['Weight', `${wts[0][1]} → ${wts[wts.length - 1][1]} kg`],
+    ].filter(Boolean);
+    const summary = `Daylog · ${label}\n` + tiles.map(([k, v]) => `${k}: ${v}`).join('\n') + (best ? `\nBest day: ${nice(best)}` : '') + (goalsHit.length ? `\nGoals achieved: ${goalsHit.map(g => g.title).join(', ')}` : '');
+    state.rsummary = summary;
+    return `<div class="datebar"><button class="icon" data-act="repMonth" data-n="-1" aria-label="Previous month">‹</button><div class="datebar-mid"><h1>Report card</h1><span class="muted">${label}</span></div>${ym < today().slice(0, 7) ? '<button class="icon" data-act="repMonth" data-n="1" aria-label="Next month">›</button>' : '<span></span>'}</div>
+    <section class="card report"><div class="rgrid">${tiles.map(([k, v]) => `<div><span>${k}</span><b>${esc(v)}</b></div>`).join('')}</div>
+      ${best && activity(peek(best)) ? `<p class="rbest">⭐ Best day: <a href="#day/${best}">${nice(best, LONG)}</a></p>` : ''}
+      ${goalsHit.length ? `<p>🏆 Goals achieved: ${goalsHit.map(g => esc(g.title)).join(', ')}</p>` : ''}
+      ${chWon.length ? `<p>🏅 Challenges completed: ${chWon.map(c => esc(c.title)).join(', ')}</p>` : ''}
+      <div class="row end"><button class="btn ghost" data-act="repShare">Share</button></div></section>`;
+  }
+
+  // ---------- steps from your phone: private inbox link ----------
+  const inbox = { link: '', busy: false, msg: '', has: null };
+  const stepsFn = () => cfg.supabaseUrl + '/functions/v1/daylog-steps';
+  const sha256hex = async v => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(v))), b => b.toString(16).padStart(2, '0')).join('');
+  function inboxCard() {
+    if (!on('steps')) return '';
+    if (sync.user && inbox.has === null) { inbox.has = false; sync.client.from('daylog_inbox').select('created_at').maybeSingle().then(({ data, error }) => { inbox.has = error ? 'missing' : !!data; if (state.view === 'settings') render(); }); }
+    return `<section class="card" id="steps-inbox"><div class="card-head"><div><h2>Steps from your phone</h2><span class="muted">A private link your phone can send steps to. Once set up, steps fill in by themselves.</span></div></div>
+      <label class="field"><span>Daily step goal</span><input type="number" min="1000" max="50000" step="500" data-in="set" data-k="stepGoal" value="${db.settings.stepGoal}"></label>
+      ${!sync.user ? '<p class="muted">Sign in to get your link.</p>'
+        : inbox.has === 'missing' ? '<p class="muted">The steps inbox needs its database tables first (see supabase.sql).</p>'
+        : inbox.link ? `<p class="muted small">Your link (shown once, keep it private):</p><div class="inbox-link"><code>${esc(inbox.link)}</code><button class="btn ghost" data-act="inboxCopy">Copy</button></div>
+            <p class="muted small">Add the day's step count to the end, e.g. <code>…&amp;steps=8432</code>, and have your phone open it each evening. Making a new link turns this one off.</p>`
+        : `<div class="row"><button class="btn" data-act="inboxNew" ${inbox.busy ? 'disabled' : ''}>${inbox.has ? 'Make a new link' : 'Get my link'}</button>${inbox.has ? '<span class="okline">Link is active.</span>' : ''}</div>`}
+      ${inbox.msg ? `<p class="muted small" role="status">${esc(inbox.msg)}</p>` : ''}
+    </section>`;
+  }
+
   // ---------- streak heatmap (like LeetCode): a year of active days, current and longest streak ----------
   // A day counts when you did something (didSomething). Darker squares mean more got done that day.
   const activity = x => x.tasks.filter(t => t.done).length + (x.review.done ? 2 : 0) + (x.note ? 1 : 0) + (x.mood ? 1 : 0) + (x.water ? 1 : 0)
@@ -1851,6 +2109,10 @@ ${y}`);
       if (x.note) o.diary = x.note;
       if (x.review.done || x.review.well || x.review.fix) o.review = { done: x.review.done, wentWell: x.review.well, fixTomorrow: x.review.fix, rating: x.review.rating };
       if (x.blocks.length) o.extraTimes = x.blocks.map(b => `${b.name} ${b.from}-${b.to}`);
+      if (stepsOf(d)) o.steps = stepsOf(d);
+      if (x.weight) o.weightKg = x.weight;
+      if (x.focus) o.focusOfTheDay = x.focus;
+      if (x.review.grateful) o.gratefulFor = x.review.grateful;
       if (Object.keys(o).length) days[d] = o;
     }
     const spend = db.spend.filter(e => e.date >= from).map(e => ({ date: e.date, item: e.item, amount: e.amt, category: SPEND[e.cat] || e.cat, ...(e.sub ? { sub: e.sub } : {}), ...(e.worth ? { worth: WORTH[e.worth] } : {}) }));
@@ -1864,7 +2126,10 @@ ${y}`);
       timetable: db.basics.map(b => ({ name: b.name, mins: b.mins, ...(b.from ? { usual: `${b.from}-${b.to}` } : {}) })),
       dietPlan: { byWeekday: Object.fromEntries(Object.entries(db.diet.week).map(([w, m]) => [WEEKDAY[w], Object.fromEntries(Object.entries(m).filter(([, v]) => v).map(([k, v]) => [MEALS[k], v]))])),
         times: Object.fromEntries(Object.entries(db.diet.times).map(([k, v]) => [MEALS[k], v.from + (v.to ? '-' + v.to : '')])), rule: db.diet.rule },
-      expenses: spend, weekNotes: db.weeks,
+      expenses: spend, weekNotes: db.weeks, stepGoal: db.settings.stepGoal,
+      goals: db.goals.map(g => ({ title: g.title, by: g.by, habits: g.habits.map(habitName), achieved: g.done || undefined })),
+      challenges: db.challenges.map(c => ({ title: c.title, start: c.start, days: c.len, doneDays: challengeDays(c).filter(d => d <= today() && chHit(c, d)).length })),
+      books: db.books.map(b => ({ title: b.title, status: BOOK[b.status] })),
     });
   }
 
@@ -2083,8 +2348,8 @@ ${y}`);
     return n;
   }
 
-  const VIEWS = { home: viewHome, day: viewDay, today: viewToday, review: viewReview, calendar: viewCalendar, jobs: viewJobs, dsa: viewDsa, stats: viewStats, week: viewWeek, settings: viewSettings, family: viewFamily, join: viewJoin, board: viewBoard, money: viewMoney, capture: viewCapture, ask: viewAsk };
-  const NAV = [['home', 'Home'], ['today', 'Today'], ['board', 'Board'], ['capture', 'AI capture'], ['ask', 'Ask Daylog'], ['review', 'Review'], ['calendar', 'Calendar'], ['jobs', 'Placements'], ['money', 'Expenses'], ['stats', 'Stats'], ['settings', 'Settings']];
+  const VIEWS = { home: viewHome, day: viewDay, today: viewToday, review: viewReview, calendar: viewCalendar, jobs: viewJobs, dsa: viewDsa, stats: viewStats, week: viewWeek, settings: viewSettings, family: viewFamily, join: viewJoin, board: viewBoard, money: viewMoney, capture: viewCapture, ask: viewAsk, goals: viewGoals, report: viewReport };
+  const NAV = [['home', 'Home'], ['today', 'Today'], ['board', 'Board'], ['goals', 'Goals'], ['capture', 'AI capture'], ['ask', 'Ask Daylog'], ['review', 'Review'], ['calendar', 'Calendar'], ['jobs', 'Placements'], ['money', 'Expenses'], ['stats', 'Stats'], ['settings', 'Settings']];
   // On a phone the bar keeps these four; everything else sits in the More sheet.
   // When someone has shared their days with you, their tab takes Board's place so it is never hidden in More.
   // Mom's view: signed in, follows someone, and has never logged a day herself. Then the app is only their days.
@@ -2107,7 +2372,7 @@ ${y}`);
   function openMore() {
     closeMore();
     const el = document.createElement('div'); el.className = 'sheet-wrap'; el.id = 'more';
-    const sub = { board: "Today's board and every deadline", review: 'Close the day and plan tomorrow', jobs: 'Companies and DSA topics', money: 'What you spent and on what', capture: 'Turn notes or a diary photo into entries', ask: 'Ask questions about your days', stats: 'Trends and week by week', settings: 'Name, basics, family, sync', family: 'Days shared with you' };
+    const sub = { board: "Today's board and every deadline", review: 'Close the day and plan tomorrow', jobs: 'Companies and DSA topics', money: 'What you spent and on what', capture: 'Turn notes or a diary photo into entries', ask: 'Ask questions about your days', goals: 'Goals, challenges, letters, books', stats: 'Trends and week by week', settings: 'Name, basics, family, sync', family: 'Days shared with you' };
     el.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-label="More sections"><span class="sheet-grip" aria-hidden="true"></span>
       ${sheetItems.map(([v, label]) => `<a href="#${v}" class="sheet-i${v === state.view || ({ dsa: 'jobs', week: 'stats' }[state.view] === v) ? ' on' : ''}">${ico(v)}<span><b>${esc(label)}</b><small>${sub[v] || ''}</small></span></a>`).join('')}</div>`;
     el.addEventListener('click', e => { if (e.target === el || e.target.closest('a')) closeMore(); });
@@ -2361,6 +2626,36 @@ ${y}`);
     more() { openMore(); },
     ttab({ v }) { state.ttab = v; render(); },
     statPeriod({ v }) { state.sp = v; render(); },
+    briefed() { day(today()).briefed = true; commit(); toast(peek(today()).focus ? `Today's focus: ${peek(today()).focus}` : 'Have a good day'); },
+    writeLetter({ w }) { writeLetter(w); },
+    goalDel({ id }) { const g = db.goals.find(x => x.id === id); if (!g || !confirm(`Delete the goal "${g.title}"?`)) return; db.goals = db.goals.filter(x => x.id !== id); commit(); },
+    goalDone({ id }) { const g = db.goals.find(x => x.id === id); if (!g) return; g.done = today(); commit(); toast(`🏆 Goal achieved: ${g.title}`); },
+    chTick({ id, d }) { const c = db.challenges.find(x => x.id === id); if (!c || !okDate(d) || d > today()) return; c.ticks = c.ticks.includes(d) ? c.ticks.filter(x => x !== d) : [...c.ticks, d].sort(); commit(); },
+    chDel({ id }) { const c = db.challenges.find(x => x.id === id); if (!c || !confirm(`Remove the challenge "${c.title}"?`)) return; db.challenges = db.challenges.filter(x => x.id !== id); commit(); },
+    bookNext({ id }) { const b = db.books.find(x => x.id === id); if (!b) return; b.status = { want: 'reading', reading: 'done', done: 'want' }[b.status]; if (b.status === 'done') b.done = today(); else delete b.done; commit(); },
+    bookDel({ id }) { db.books = db.books.filter(x => x.id !== id); commit(); },
+    repMonth({ n }) { const ym = ymShift(state.rmonth || today().slice(0, 7), +n); if (ym <= today().slice(0, 7)) location.hash = '#report/' + ym; },
+    async repShare() {
+      const text = state.rsummary || '';
+      try { if (navigator.share) { await navigator.share({ title: 'Daylog report card', text }); return; } } catch { return; }
+      try { await navigator.clipboard.writeText(text); toast('Copied. Paste it anywhere.'); } catch { toast('Could not copy on this browser'); }
+    },
+    async inboxNew() {
+      if (!sync.user || inbox.busy) return;
+      if (inbox.has === true && !confirm('Make a new link? The old one stops working.')) return;
+      inbox.busy = true; inbox.msg = ''; render();
+      try {
+        const raw = crypto.getRandomValues(new Uint8Array(24)), token = btoa(String.fromCharCode(...raw)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+        await sync.client.from('daylog_inbox').delete().eq('user_id', sync.user.id);
+        const { error } = await sync.client.from('daylog_inbox').insert({ token_hash: await sha256hex(token) });
+        if (error) throw new Error(error.message);
+        inbox.link = `${stepsFn()}?t=${token}`; inbox.has = true;
+      } catch (err) { inbox.msg = 'Could not make the link: ' + (err?.message || 'try again'); }
+      inbox.busy = false; render();
+    },
+    async inboxCopy() { try { await navigator.clipboard.writeText(inbox.link); toast('Link copied'); } catch { toast('Select the link and copy it'); } },
+    tBreak() { timer = { d: today(), id: null, text: 'Break', total: 300, end: Date.now() + 300000, used: 0, brk: true }; saveTimer(); paintTimer(); toast('5 minutes. Stand up, stretch, drink water.'); },
+    nudgeToggle() { db.settings.nudges = !db.settings.nudges; commit(); },
     trendPick({ v }) { state.tm = v; render(); },
     askIdea({ q }) { askSend(q); },
     askClear() { chat.msgs = []; chat.err = ''; chat.left = null; saveChat(); render(); },
@@ -2513,6 +2808,22 @@ ${y}`);
   };
   const F = {
     ask(f) { askSend(f.q.value); },
+    addGoal(f) {
+      const title = f.title.value.trim(); if (!title) return;
+      const habits = [...f.querySelectorAll('input[name=habits]:checked')].map(i => i.value).filter(k => HABIT[k]);
+      db.goals.push({ id: uid(), title: title.slice(0, 80), by: okDate(f.by.value) ? f.by.value : '', habits, done: '', start: today() }); commit();
+      toast(habits.length ? 'Goal added. Its habits show on Home every day.' : 'Goal added. Link a habit next time to track it daily.');
+    },
+    addChallenge(f) {
+      const habit = f.habit.value, custom = habit === 'custom', title = custom ? f.title.value.trim() : `30 days: ${habitName(habit)}`;
+      if (custom && !title) { toast('Name your challenge first'); f.title.focus(); return; }
+      db.challenges.push({ id: uid(), title: title.slice(0, 80), habit: custom ? 'custom' : habit, start: today(), len: 30, ticks: [] }); commit(); toast('Challenge started. Day 1 is today.');
+    },
+    addBook(f) { const t = f.title.value.trim(); if (!t) return; db.books.push({ id: uid(), title: t.slice(0, 120), status: 'want' }); commit(); },
+    addFuture(f) {
+      const text = f.text.value.trim(), when = f.openOn.value; if (!text || !okDate(when) || when <= today()) { toast('Pick a day after today'); return; }
+      db.future.push({ id: uid(), text: text.slice(0, 6000), openOn: when, written: today() }); commit(); toast(`Sealed until ${nice(when)}`);
+    },
     addTask(f, { d }) {
       const text = f.text.value.trim(); if (!text) return;
       const due = okDate(f.due.value) ? f.due.value : undefined;
@@ -2654,6 +2965,10 @@ ${y}`);
     },
     dietRule: el => { db.diet.rule = el.value.slice(0, 120); },
     dietCheck: el => { db.diet.checkAt = okClock(el.value) ? el.value : ''; },
+    focus: (el, { d }) => { day(d).focus = el.value.slice(0, 200); },
+    steps: (el, { d }) => { day(d).steps = num(el.value === '' ? 0 : el.value, 0, 200000, 0); },
+    weight: (el, { d }) => { const w = parseFloat(el.value); day(d).weight = w > 0 && w < 400 ? Math.round(w * 10) / 10 : 0; },
+    grateful: (el, { d }) => { day(d).review.grateful = el.value.slice(0, 500); },
     askText: el => { chat.text = el.value; return 'local'; },
     capText: el => { cap.text = el.value.slice(0, 20000); const b = app.querySelector('[data-act="capRead"]'); if (b && !cap.busy) b.disabled = !cap.text.trim() && !cap.imgs.length; return 'local'; },
     priv: (el, { d }) => { if (el.value.trim()) db.priv[d] = el.value.slice(0, 20000); else delete db.priv[d]; },
@@ -2676,6 +2991,7 @@ ${y}`);
       else if (k === 'waterGoal') db.settings.waterGoal = Math.max(1, Math.min(20, Math.round(+el.value) || 8));
       else if (k === 'budget') { db.settings.budget = num(el.value === '' ? 0 : el.value, 0, 1e7, 0); clearTimeout(budgetTimer); budgetTimer = setTimeout(render, 700); }
       else if (k === 'glassMl') db.settings.glassMl = Math.max(50, Math.min(1000, Math.round(+el.value) || 250));
+      else if (k === 'stepGoal') db.settings.stepGoal = num(el.value === '' ? 8000 : el.value, 1000, 50000, 8000);
     },
   };
 
@@ -2781,7 +3097,8 @@ ${y}`);
     b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
     return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
   };
-  const metaDoc = x => ({ settings: x.settings, plan: x.plan, events: x.events, routines: x.routines, apps: x.apps, topics: x.topics, weeks: x.weeks, basics: x.basics, diet: x.diet });
+  const metaDoc = x => ({ settings: x.settings, plan: x.plan, events: x.events, routines: x.routines, apps: x.apps, topics: x.topics, weeks: x.weeks, basics: x.basics, diet: x.diet,
+    goals: x.goals, challenges: x.challenges, letters: x.letters, books: x.books, future: x.future });
   const BLANK_META = hash(metaDoc(blankDb()));
   // Rows: meta, day:DATE, thumb:DATE, photo:DATE:ID, private:DATE (private rows are never readable by family).
   const isThumb = k => k.startsWith('thumb:'), isPhoto = k => k.startsWith('photo:'), isSpend = k => k.startsWith('private:spend:'), isPriv = k => k.startsWith('private:') && !isSpend(k);
@@ -2806,6 +3123,7 @@ ${y}`);
     if (k !== 'meta') { if (okDate(k.slice(4)) && v && typeof v === 'object') db.days[k.slice(4)] = v; return; }
     v = obj(v); db.settings = cleanSettings(v.settings); db.plan = cleanPlan(v.plan); db.events = cleanEvents(v.events);
     db.routines = cleanRoutines(v.routines); db.apps = cleanApps(v.apps); db.topics = cleanTopics(v.topics); db.weeks = cleanWeeks(v.weeks); db.basics = cleanBasics(v.basics); db.diet = cleanDiet(v.diet);
+    db.goals = cleanGoals(v.goals); db.challenges = cleanChallenges(v.challenges); db.letters = cleanLetters(v.letters); db.books = cleanBooks(v.books); db.future = cleanFuture(v.future);
   };
   const delDoc = k => { if (isThumb(k)) setThumb(k.slice(6), null); else if (isPhoto(k)) setPhoto(k.slice(6), null); else if (isSpend(k)) setSpend(k.slice(14), []); else if (isPriv(k)) delete db.priv[k.slice(8)]; else if (k !== 'meta') delete db.days[k.slice(4)]; };
 
@@ -2883,6 +3201,10 @@ ${y}`);
             const tids = new Set(db.topics.map(x => x.id));
             (Array.isArray(r?.topics) ? cleanTopics(r.topics) : []).forEach(x => { if (!tids.has(x.id)) db.topics.push(x); });
             for (const [k, w] of Object.entries(cleanWeeks(r?.weeks))) if (!db.weeks[k]) db.weeks[k] = w;
+            for (const [key, clean] of [['goals', cleanGoals], ['challenges', cleanChallenges], ['books', cleanBooks], ['future', cleanFuture]]) {
+              const have = new Set(db[key].map(x => x.id)); clean(r?.[key]).forEach(x => { if (!have.has(x.id)) db[key].push(x); });
+            }
+            for (const [k, l] of Object.entries(cleanLetters(r?.letters))) if (!db.letters[k]) db.letters[k] = l;
             changed = true;
           }
           else if (k.startsWith('day:') && remote.has(k) && sh[k] !== rh && loc !== undefined) {   // the same day changed here and on another device: keep both
@@ -2923,7 +3245,7 @@ ${y}`);
         if (error) throw error;
         part.forEach(k => { delete sh[k]; delete seen[k]; });
       }
-      sync.last = Date.now(); setStatus('ok');
+      sync.last = Date.now(); setStatus('ok'); pullSteps();
     } catch (err) {
       setStatus(navigator.onLine === false ? 'offline' : 'error', err?.message || '');
     } finally {
@@ -3208,5 +3530,7 @@ ${y}`);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) checkReminders(); });
   matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', paintChrome);
   // Sync only starts once thumbnails are loaded, otherwise they would look deleted and be removed from the server.
+  // Home-screen shortcut "Log water": adds a glass to today and lands on Home.
+  if (location.hash === '#do-water') { const x = day(today()); x.water = Math.min(40, x.water + 1); save(); history.replaceState(null, '', '#home'); state.view = 'home'; render(); setTimeout(() => toast(`Water: ${x.water} of ${db.settings.waterGoal} glasses`), 300); }
   idb.open().then(() => Promise.all([idb.all(), idb.all('photos')])).then(([t, p]) => { thumbs = t; photos = p; if (Object.keys(t).length || Object.keys(p).length) render(); startSync(); });
 })();

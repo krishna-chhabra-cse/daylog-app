@@ -16,8 +16,9 @@
     { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
   ],
   "shortcuts": [
-    { "name": "Today", "url": "./#today" },
-    { "name": "Night review", "url": "./#review" },
-    { "name": "Placements", "url": "./#jobs" }
+    { "name": "Log water", "short_name": "Water", "url": "./#do-water" },
+    { "name": "Add expense", "short_name": "Expense", "url": "./#money" },
+    { "name": "Ask Daylog", "short_name": "Ask", "url": "./#ask" },
+    { "name": "Night review", "url": "./#review" }
   ]
 }

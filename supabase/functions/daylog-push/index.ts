@@ -38,6 +38,8 @@ const okClock = (v: unknown): v is string => typeof v === "string" && /^([01]\d|
 const toMin = (c: string) => +c.slice(0, 2) * 60 + +c.slice(3);
 const pretty = (c: string) => { const h = +c.slice(0, 2), m = c.slice(3); return `${h % 12 || 12}${m === "00" ? "" : ":" + m} ${h < 12 ? "AM" : "PM"}`; };
 const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+const shiftDay = (d: string, n: number) => new Date(Date.parse(d + "T00:00:00Z") + n * 864e5).toISOString().slice(0, 10);
+const daysBetween = (a: string, b: string) => Math.round((Date.parse(b + "T00:00:00Z") - Date.parse(a + "T00:00:00Z")) / 864e5);
 
 // Local date, minutes since midnight and weekday (0 = Sunday) in a time zone.
 function localNow(tz: string) {
@@ -70,6 +72,33 @@ async function dueFor(userId: string, meta: any, tz: string): Promise<{ date: st
   if (okClock(at) && now.mins >= toMin(at) && now.mins < toMin(at) + WINDOW_MIN) {
     const { data } = await db.from("daylog_docs").select("data").eq("user_id", userId).eq("key", "day:" + now.date).maybeSingle();
     if (!data?.data?.nosugar) notes.push({ slot: "sugar", title: `${ruleOf(meta).split("·")[0].trim() || "No sugar"} today?`, body: "Tap to tick it in Daylog.", url: "#home" });
+  }
+  // Nudges (Settings -> Nudges): low steps at 6 pm, a deadline in 1-2 days at 8 pm, no diary for 3 days at 9 pm.
+  if (meta?.settings?.nudges !== false) {
+    const off: string[] = Array.isArray(meta?.settings?.off) ? meta.settings.off : [];
+    const nearly = (min: number) => now.mins >= min && now.mins < min + WINDOW_MIN;
+    if (!off.includes("steps") && nearly(18 * 60)) {
+      const goal = Number(meta?.settings?.stepGoal) || 8000;
+      const [{ data: srow }, { data: drow }] = await Promise.all([
+        db.from("daylog_steps").select("steps").eq("user_id", userId).eq("day", now.date).maybeSingle(),
+        db.from("daylog_docs").select("data").eq("user_id", userId).eq("key", "day:" + now.date).maybeSingle(),
+      ]);
+      const n = Math.max(srow?.steps ?? 0, Number(drow?.data?.steps) || 0);
+      if (n < goal / 2) notes.push({ slot: "nudge-steps", title: `${n.toLocaleString("en-IN")} steps so far`, body: "A 20-minute walk adds about 2,000. Go for it.", url: "#today" });
+    }
+    if (nearly(20 * 60)) {
+      const items = [
+        ...(Array.isArray(meta?.events) ? meta.events : []).filter((e: any) => e?.type === "deadline" || e?.type === "eval").map((e: any) => ({ date: e.date, title: str(e.title) })),
+        ...(Array.isArray(meta?.apps) ? meta.apps : []).filter((a: any) => a?.nextDate).map((a: any) => ({ date: a.nextDate, title: `${str(a.company)}${a.next ? " " + str(a.next) : ""}` })),
+      ].filter((i) => typeof i.date === "string" && i.title).map((i) => ({ ...i, in: daysBetween(now.date, i.date) })).filter((i) => i.in >= 1 && i.in <= 2).sort((a, b) => a.in - b.in);
+      if (items.length) notes.push({ slot: "nudge-deadline", title: `${items[0].title} ${items[0].in === 1 ? "tomorrow" : "in 2 days"}`,
+        body: items.length > 1 ? `And ${items.length - 1} more coming up. An hour tonight helps.` : "An hour tonight makes it easier.", url: "#board" });
+    }
+    if (nearly(21 * 60)) {
+      const keys = [0, 1, 2].map((n) => "day:" + shiftDay(now.date, -n));
+      const { data: rows } = await db.from("daylog_docs").select("key,data").eq("user_id", userId).in("key", keys);
+      if (!(rows ?? []).some((r: any) => typeof r.data?.note === "string" && r.data.note.trim())) notes.push({ slot: "nudge-diary", title: "No diary for 3 days", body: "One line about today?", url: "#today" });
+    }
   }
   return { date: now.date, notes };
 }

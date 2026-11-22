@@ -162,3 +162,30 @@ select cron.schedule(
        headers := '{"Content-Type":"application/json"}'::jsonb
      ) $$
 );
+
+-- Steps from your phone: one row per day, written by the private steps inbox (supabase/functions/daylog-steps)
+-- or by the app. One private inbox link per person; only a SHA-256 hash of its secret is stored.
+create table if not exists public.daylog_steps (
+  user_id    uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  day        date not null,
+  steps      integer not null check (steps >= 0 and steps <= 200000),
+  source     text not null default 'phone',
+  updated_at timestamptz not null default now(),
+  primary key (user_id, day)
+);
+alter table public.daylog_steps enable row level security;
+drop policy if exists "steps own rows" on public.daylog_steps;
+create policy "steps own rows" on public.daylog_steps for all to authenticated
+  using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
+grant select, insert, update, delete on public.daylog_steps to authenticated;
+
+create table if not exists public.daylog_inbox (
+  token_hash text primary key,
+  user_id    uuid not null unique default auth.uid() references auth.users (id) on delete cascade,
+  created_at timestamptz not null default now()
+);
+alter table public.daylog_inbox enable row level security;
+drop policy if exists "inbox own rows" on public.daylog_inbox;
+create policy "inbox own rows" on public.daylog_inbox for all to authenticated
+  using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
+grant select, insert, delete on public.daylog_inbox to authenticated;

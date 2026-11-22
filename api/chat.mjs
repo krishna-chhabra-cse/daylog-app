@@ -21,6 +21,18 @@ How to answer:
 - For health, diet or money, give practical, everyday suggestions; for anything medical, suggest checking with a doctor.
 - Reply in the language the user writes in (Hindi and Hinglish are fine).`;
 
+// Weekly coach letter: same data, written as a short personal letter about one week.
+const COACH = `You are the user's personal coach inside Daylog, their day planner and journal. Write their weekly letter for the week given below, using the Daylog data that follows.
+
+Write it like a warm, honest friend who has watched their week closely:
+- Start with "Hi <name>," (or just "Hi," without a name).
+- What went well: 2 or 3 specific wins with real numbers and days from the data.
+- What slipped: 1 or 2 things, honestly but kindly, with numbers.
+- One pattern you noticed (for example sleep and mood, steps and sugar, which days tasks get done).
+- One small experiment for next week, concrete and doable, tied to their goals and challenges if they have any.
+- End with one encouraging line.
+Keep it under 220 words, plain text with short paragraphs (a few bullets are fine). Only use what is in the data; if the week has little data, say so kindly and suggest one habit to log. Write in the language the user mostly writes in.`;
+
 async function run(req) {
   const ok = await allowAI(req, 'Ask Daylog');
   if (ok.error) return ok.error;
@@ -44,7 +56,7 @@ async function run(req) {
     output_config: { effort: 'medium' },
     cache_control: { type: 'ephemeral' },        // the data stays the same through a conversation, so later questions are cheaper
     system: [
-      { type: 'text', text: SYSTEM },
+      { type: 'text', text: body.mode === 'coach' ? COACH : SYSTEM },
       { type: 'text', text: `The user's Daylog data (JSON):\n${data}` },
     ],
     messages: [

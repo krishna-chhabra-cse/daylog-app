@@ -811,7 +811,20 @@ ${y}`);
   // ---------- focus timer (per device) ----------
   const TIMER_KEY = 'daylog.timer';
   let timer = (() => { try { const v = JSON.parse(localStorage.getItem(TIMER_KEY)); return v && okDate(v.d) && v.total > 0 ? v : null; } catch { return null; } })();
-  const saveTimer = () => { try { timer ? localStorage.setItem(TIMER_KEY, JSON.stringify(timer)) : localStorage.removeItem(TIMER_KEY); } catch { /* still runs for this visit */ } };
+  const saveTimer = () => { try { timer ? localStorage.setItem(TIMER_KEY, JSON.stringify(timer)) : localStorage.removeItem(TIMER_KEY); } catch { /* still runs for this visit */ } serverTimer(); };
+  // While a timer runs, the server knows when it ends, so "Time's up" reaches the phone even with Daylog in the
+  // background (supabase/functions/daylog-push, action "timers"). Paused, stopped or finished: the row is removed.
+  function serverTimer() {
+    try {
+      if (!sync.client || !sync.user) return;
+      const q = sync.client.from('daylog_timers');
+      const req = timer && !timer.done && !timer.paused && timer.end > Date.now()
+        ? q.upsert({ user_id: sync.user.id, end_at: new Date(timer.end).toISOString(), title: timer.brk ? 'Break over' : "Time's up",
+            body: timer.brk ? 'Back to work.' : timer.text.slice(0, 300), updated_at: new Date().toISOString() }, { onConflict: 'user_id' })
+        : q.delete().eq('user_id', sync.user.id);
+      req.then(({ error }) => { if (error) console.warn('timer alert not saved:', error.message); });
+    } catch { /* not signed in yet, or sync not ready */ }
+  }
   const timeLeft = () => (!timer ? 0 : timer.paused || timer.done ? timer.left : Math.max(0, Math.round((timer.end - Date.now()) / 1000)));
   const hms = n => { const h = Math.floor(n / 3600), m = Math.floor(n / 60) % 60, sec = n % 60; return h ? `${h}:${pad(m)}:${pad(sec)}` : `${m}:${pad(sec)}`; };
   // Time actually focused is added to the task, in whole minutes, whenever the timer stops or finishes.
@@ -846,7 +859,7 @@ ${y}`);
     const left = timeLeft();
     if (!timer.done && !timer.paused && left <= 0) {
       timer.done = true; timer.left = 0; creditTimer(); saveTimer(); chime();
-      if (document.hidden && canNotify() && Notification.permission === 'granted') notify("Time's up", timer.text, '#today', 'daylog-timer');
+      if (document.hidden && canNotify() && Notification.permission === 'granted') notify(timer.brk ? 'Break over' : "Time's up", timer.brk ? 'Back to work.' : timer.text, '#today', 'daylog-timer', true);
       toast(`Time's up: ${timer.text}`); render();
     }
     const fr = Math.min(1, (timer.total - timeLeft()) / timer.total);
@@ -1789,8 +1802,9 @@ ${y}`);
   let remind = (() => { try { return { on: false, morning: '08:00', night: '22:00', ...JSON.parse(localStorage.getItem(REMIND_KEY) || '{}') }; } catch { return { on: false, morning: '08:00', night: '22:00' }; } })();
   const saveRemind = () => { try { localStorage.setItem(REMIND_KEY, JSON.stringify(remind)); } catch { /* per visit */ } };
   const canNotify = () => 'Notification' in window;
-  async function notify(title, body, url, tag) {
-    try { const reg = await navigator.serviceWorker?.getRegistration(); if (reg) return await reg.showNotification(title, { body, tag, icon: 'icon-192.png', badge: 'icon-192.png', data: { url } }); } catch { /* fall through */ }
+  async function notify(title, body, url, tag, sticky) {
+    const more = sticky ? { vibrate: [400, 150, 400, 150, 800], requireInteraction: true, renotify: true } : {};
+    try { const reg = await navigator.serviceWorker?.getRegistration(); if (reg) return await reg.showNotification(title, { body, tag, icon: 'icon-192.png', badge: 'icon-192.png', data: { url }, ...more }); } catch { /* fall through */ }
     try { const n = new Notification(title, { body, tag, icon: 'icon-192.png' }); n.onclick = () => { window.focus(); location.hash = url; }; } catch { /* not allowed here */ }
   }
   function morningBody() {

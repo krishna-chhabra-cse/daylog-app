@@ -189,3 +189,29 @@ drop policy if exists "inbox own rows" on public.daylog_inbox;
 create policy "inbox own rows" on public.daylog_inbox for all to authenticated
   using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
 grant select, insert, delete on public.daylog_inbox to authenticated;
+
+-- Focus timer alerts: while a timer runs, the app saves when it ends (one row per person). The reminder function
+-- sends "Time's up" to the phone at that moment, even when Daylog is in the background. Pausing or stopping deletes it.
+create table if not exists public.daylog_timers (
+  user_id    uuid primary key default auth.uid() references auth.users (id) on delete cascade,
+  end_at     timestamptz not null,
+  title      text not null default 'Time''s up' check (length(title) <= 120),
+  body       text not null default '' check (length(body) <= 300),
+  updated_at timestamptz not null default now()
+);
+alter table public.daylog_timers enable row level security;
+drop policy if exists "timers own rows" on public.daylog_timers;
+create policy "timers own rows" on public.daylog_timers for all to authenticated
+  using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
+grant select, insert, update, delete on public.daylog_timers to authenticated;
+
+-- Every 30 seconds, if a timer has ended, ask the reminder function to send it. Nothing is called otherwise.
+select cron.schedule(
+  'daylog-timers',
+  '30 seconds',
+  $$ select net.http_post(
+       url := 'https://kurjdqvchzvlhqwmalme.supabase.co/functions/v1/daylog-push',
+       body := '{"action":"timers"}'::jsonb,
+       headers := '{"Content-Type":"application/json"}'::jsonb
+     ) where exists (select 1 from public.daylog_timers where end_at <= now() + interval '5 seconds') $$
+);

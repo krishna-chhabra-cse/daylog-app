@@ -41,12 +41,14 @@ self.addEventListener('fetch', e => {
   }
 });
 
-// A reminder from the server (meal times, the evening no-sugar check). Works with the app closed.
+// A reminder from the server (meal times, the evening no-sugar check, focus timers). Works with the app closed.
 self.addEventListener('push', e => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch { d = { body: e.data ? e.data.text() : '' }; }
   e.waitUntil(self.registration.showNotification(d.title || 'Daylog', {
     body: d.body || '', tag: d.tag || 'daylog', renotify: true, icon: 'icon-192.png', badge: 'icon-192.png', data: { url: d.url || './' },
+    // Focus timer alerts buzz longer and stay until dismissed.
+    vibrate: d.sticky ? [400, 150, 400, 150, 800] : [200, 100, 200], requireInteraction: !!d.sticky,
   }));
 });
 

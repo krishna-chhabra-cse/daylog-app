@@ -3,6 +3,8 @@
 // GET                      -> { publicKey }  the VAPID public key a phone needs to subscribe
 // POST {action: "tick"}    -> sends the reminders that are due right now. Called every 5 minutes by pg_cron.
 //                             Safe for anyone to call: it only sends what is due, and each reminder once a day.
+// POST {action: "timers"}  -> sends "Time's up" for focus timers that have ended (daylog_timers). Called every 30 s by pg_cron
+//                             only when one is due. Safe for anyone to call for the same reason.
 // POST {action: "test"}    -> sends a test reminder to the signed-in caller's own phones (needs their sign-in token).
 //
 // Reminders: at each meal's start time, that weekday's menu from the diet plan plus the rule (e.g. "No sugar");
@@ -32,7 +34,7 @@ const CORS = {
 const reply = (status: number, body: unknown) => Response.json(body, { status, headers: CORS });
 
 type Sub = { endpoint: string; user_id: string; p256dh: string; auth: string; tz: string };
-type Note = { slot: string; title: string; body: string; url: string };
+type Note = { slot: string; title: string; body: string; url: string; sticky?: boolean };
 
 const okClock = (v: unknown): v is string => typeof v === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
 const toMin = (c: string) => +c.slice(0, 2) * 60 + +c.slice(3);
@@ -114,7 +116,8 @@ async function dueFor(userId: string, meta: any, tz: string): Promise<{ date: st
 async function send(sub: Sub, note: Note, date: string): Promise<boolean> {
   try {
     await webpush.sendNotification({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
-      JSON.stringify({ title: note.title, body: note.body, url: note.url, tag: `daylog-${note.slot}-${date}` }), { TTL: 3600, urgency: "high" });
+      JSON.stringify({ title: note.title, body: note.body, url: note.url, tag: note.sticky ? `daylog-${note.slot}` : `daylog-${note.slot}-${date}`, sticky: !!note.sticky }),
+      { TTL: note.sticky ? 600 : 3600, urgency: "high" });
     return true;
   } catch (e) {
     const code = (e as { statusCode?: number })?.statusCode;
@@ -151,6 +154,20 @@ async function tick() {
   return { users: byUser.size, sent };
 }
 
+// Focus timers that have ended: take each row (deleting it, so it goes out once) and alert that person's phones.
+async function timers() {
+  const { data: due, error } = await db.from("daylog_timers").delete().lte("end_at", new Date(Date.now() + 5000).toISOString()).select("user_id,title,body");
+  if (error) throw error;
+  if (!due?.length) return { timers: 0, sent: 0 };
+  const { data: subs } = await db.from("daylog_push").select("endpoint,user_id,p256dh,auth,tz").in("user_id", due.map((t) => t.user_id));
+  let sent = 0;
+  for (const t of due) {
+    const note: Note = { slot: "timer", title: str(t.title) || "Time's up", body: str(t.body), url: "#today", sticky: true };
+    for (const s of (subs ?? []) as Sub[]) if (s.user_id === t.user_id && await send(s, note, "")) sent++;
+  }
+  return { timers: due.length, sent };
+}
+
 // A test reminder for the caller: the next meal on today's plan, or a plain line if the plan is empty.
 async function test(token: string) {
   const { data: u } = await db.auth.getUser(token);
@@ -179,6 +196,7 @@ Deno.serve(async (req) => {
   try { body = await req.json(); } catch { /* empty body */ }
   try {
     if (body.action === "tick") return reply(200, await tick());
+    if (body.action === "timers") return reply(200, await timers());
     if (body.action === "test") return await test((req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, ""));
     return reply(400, { error: "Unknown action" });
   } catch (e) {

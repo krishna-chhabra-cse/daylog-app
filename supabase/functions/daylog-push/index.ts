@@ -12,7 +12,8 @@
 // Reminders: at each meal's start time, that weekday's menu from the diet plan plus the rule (e.g. "No sugar");
 // at the check-in time, "No sugar today?" if the day isn't ticked yet; the morning plan and night review at the times in
 // Settings; water every 2 hours (10 am-8 pm) until the goal; a streak saver at 9 pm; a ping when a task with a time is due;
-// one-off reminders ("remind me at 5 to call Mom"). Times follow each phone's time zone.
+// one-off reminders ("remind me at 5 to call Mom"); goal pings at the times in Focus settings (your why and your next task,
+// skipped once all of today's 3 are done). Times follow each phone's time zone.
 //
 // Secrets (Supabase -> Edge Functions -> Secrets): VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY. SUPABASE_URL and the
 // server key are provided by Supabase.
@@ -134,6 +135,20 @@ async function dueFor(userId: string, meta: any, tz: string): Promise<{ date: st
     if (r?.date === now.date && okClock(r.time) && dueAt(r.time) && str(r.text) && /^[\w-]{1,24}$/.test(String(r.id)))
       notes.push({ slot: "rem-" + r.id, title: `${her}: ${str(r.text).slice(0, 80)}`, body: `Reminder for ${pretty(r.time)} ⏰`, url: "#today" });
   }
+  // Goal pings: your why, and the next of today's 3 (or the first open task), with a Start button.
+  const pings: string[] = Array.isArray(meta?.settings?.pings) ? meta.settings.pings.filter(okClock) : ["13:00", "17:00", "22:30"];
+  for (const at of pings.slice(0, 4)) {
+    if (!dueAt(at)) continue;
+    const x = await today(), tasks = Array.isArray(x?.tasks) ? x.tasks : [];
+    const top = (Array.isArray(x?.top3) ? x.top3 : []).map((id: string) => tasks.find((t: any) => t?.id === id)).filter((t: any) => t && !t.dropped);
+    if (top.length === 3 && top.every((t: any) => t.done)) continue;          // the day is already won: no nagging
+    const next = top.find((t: any) => !t.done && !t.moved) ?? (top.length ? null : openTasks(x)[0]);
+    const goals = Array.isArray(meta?.goals) ? meta.goals.filter((g: any) => g && !g.done && str(g.title)) : [];
+    const why = str(meta?.settings?.why) || str(goals[0]?.title) || "your goals";
+    notes.push({ slot: "goal-" + at, title: `${her}: ${why.slice(0, 80)}`, url: "#focus",
+      body: next ? `25 minutes of "${str(next.text).slice(0, 60)}" now? Phone down, timer on 💪` : "Pick your 3 for today. Takes 30 seconds.",
+      ...(next ? { actions: [{ action: "focus-start", title: "Start 25 min" }] } : {}) });
+  }
   // Nudges (Settings -> Nudges): low steps at 6 pm, a deadline in 1-2 days at 8 pm, no diary for 3 days at 9 pm,
   // "log today's steps" at 10 pm if none are saved yet, water every 2 hours until the goal, and a streak saver at 9 pm.
   if (meta?.settings?.nudges !== false) {
@@ -199,7 +214,7 @@ async function sign(u: string, d: string) {
 
 async function send(sub: Sub, note: Note, date: string): Promise<boolean> {
   try {
-    const saves = (note.actions ?? []).some((b) => !b.action.startsWith("timer-"));
+    const saves = (note.actions ?? []).some((b) => !b.action.startsWith("timer-") && !b.action.startsWith("focus-"));
     const act = saves && date ? { url: SUPABASE_URL + "/functions/v1/daylog-push", u: sub.user_id, d: date, sig: await sign(sub.user_id, date) } : undefined;
     await webpush.sendNotification({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
       JSON.stringify({ title: note.title, body: note.body, url: note.url, tag: note.sticky ? `daylog-${note.slot}` : `daylog-${note.slot}-${date}`, sticky: !!note.sticky,

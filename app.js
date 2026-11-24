@@ -37,6 +37,7 @@
   const blankDiet = () => ({ week: {}, times: { b: { from: '08:00', to: '09:00' }, l: { from: '13:00', to: '14:00' }, d: { from: '19:30', to: '20:30' } }, rule: 'No sugar', checkAt: '21:30' });
   const SPEND_COL = { food: '--mid', travel: '--water', shop: '--c-personal', bills: '--lo', study: '--c-study', health: '--hi', fun: '--c-placement', other: '--muted' };
   const ICON = {
+    focus: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1" fill="currentColor"/>',
     home: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
     today: '<rect x="3" y="3" width="18" height="18" rx="5"/><path d="M12 8v8M8 12h8"/>',
     review: '<path d="M20 14.5A8 8 0 1 1 9.5 4 6.5 6.5 0 0 0 20 14.5z"/>',
@@ -82,12 +83,12 @@
     tasks: [], applied: [], water: 0, sleep: { bed: '', wake: '' },
     cardio: { status: '', mins: 60, makeup: false },
     meals: mealsOf({}), dietOk: '',
-    note: '', mood: 0, nosugar: '', life: {}, at: {}, blocks: [],
+    note: '', mood: 0, nosugar: '', life: {}, at: {}, blocks: [], top3: [],
     steps: 0, weight: 0, focus: '', briefed: false,
     review: { done: false, well: '', fix: '', rating: 0, grateful: '' },
   });
   const blankDb = () => ({
-    settings: { name: '', waterGoal: 8, glassMl: 250, followUrl: '', restAllowance: 4, off: [], budget: 6000, stepGoal: 8000, nudges: true, morningAt: '08:00', nightAt: '22:00' },
+    settings: { name: '', waterGoal: 8, glassMl: 250, followUrl: '', restAllowance: 4, off: [], budget: 6000, stepGoal: 8000, nudges: true, morningAt: '08:00', nightAt: '22:00', why: '', focusStart: true, pings: ['13:00', '17:00', '22:30'] },
     priv: {}, gone: {}, basics: DEFAULT_BASICS.map(b => ({ ...b })),
     plan: mealsOf({}),
     days: {}, events: [], routines: [], apps: [], topics: DEFAULT_TOPICS.map(t => ({ ...t })), weeks: {}, spend: [], diet: blankDiet(), memories: [],
@@ -132,7 +133,10 @@
       stepGoal: num(v.stepGoal, 1000, 50000, b.stepGoal), nudges: v.nudges !== false,
       // morning plan and night review times, synced so the reminder server can send them ('' = off)
       morningAt: v.morningAt === '' ? '' : okClock(v.morningAt) ? v.morningAt : b.morningAt, nightAt: v.nightAt === '' ? '' : okClock(v.nightAt) ? v.nightAt : b.nightAt, buddy: str(v.buddy).replace(/[^\p{L} ]/gu, '').trim().slice(0, 20),
-      off: [...new Set((Array.isArray(v.off) ? v.off : []).filter(k => pick(k, TRACK)))].sort() };
+      off: [...new Set((Array.isArray(v.off) ? v.off : []).filter(k => pick(k, TRACK)))].sort(),
+      // Focus mode: your "why", whether the app opens on it, and the goal-ping times ([] = off)
+      why: str(v.why).trim().slice(0, 120), focusStart: v.focusStart !== false,
+      pings: Array.isArray(v.pings) ? [...new Set(v.pings.filter(okClock))].sort().slice(0, 4) : b.pings };
   };
   const cleanPlan = v => mealsOf(v);
   const cleanEvents = v => (Array.isArray(v) ? v : []).map((e, i) => {
@@ -286,6 +290,7 @@
       cardio: { status: pick(c.status, CARDIO), mins: num(c.mins ?? 60, 0, 300, 60), makeup: !!c.makeup },
       meals: mealsOf(m), dietOk: pick(x.dietOk, DIET),
       note: str(x.note), mood: num(x.mood, 0, 5, 0), nosugar: pick(x.nosugar, SUGAR), review,
+      top3: [...new Set((Array.isArray(x.top3) ? x.top3 : []).map(v => safeId(v, '')).filter(Boolean))].slice(0, 3),
       steps: num(x.steps, 0, 200000, 0), weight: (w => (Number.isFinite(w) && w > 0 && w < 400 ? Math.round(w * 10) / 10 : 0))(Number(x.weight)),
       focus: str(x.focus).slice(0, 200), briefed: !!x.briefed,
       life: Object.fromEntries(Object.entries(obj(x.life)).map(([k, v]) => [safeId(k, ''), num(v, 0, DAY_MIN, 0)]).filter(([k]) => k)),
@@ -316,7 +321,7 @@ ${y}`);
       applied: [...new Set([...a.applied, ...b.applied])],
       water: Math.max(a.water, b.water), cardio: a.cardio.status ? a.cardio : b.cardio,
       meals: Object.fromEntries(Object.keys(MEALS).map(k => [k, a.meals[k] || b.meals[k]])),
-      dietOk: a.dietOk || b.dietOk, nosugar: a.nosugar || b.nosugar, steps: Math.max(a.steps, b.steps), weight: a.weight || b.weight,
+      dietOk: a.dietOk || b.dietOk, nosugar: a.nosugar || b.nosugar, top3: a.top3.length ? a.top3 : b.top3, steps: Math.max(a.steps, b.steps), weight: a.weight || b.weight,
       focus: a.focus || b.focus, briefed: a.briefed || b.briefed, sleep: a.sleep.wake ? a.sleep : b.sleep, mood: a.mood || b.mood,
       review: a.review.done ? a.review : b.review.done ? b.review
         : { done: false, well: a.review.well || b.review.well, fix: a.review.fix || b.review.fix, rating: a.review.rating || b.review.rating, grateful: a.review.grateful || b.review.grateful },
@@ -345,7 +350,7 @@ ${y}`);
   const upcoming = () => db.events.filter(e => (e.end || e.date) >= today()).sort((a, b) => a.date.localeCompare(b.date));
 
   // ---------- state + routing ----------
-  const VIEWS_LIST = ['home', 'day', 'today', 'review', 'calendar', 'jobs', 'dsa', 'stats', 'week', 'settings', 'family', 'join', 'board', 'money', 'ask', 'goals', 'report'];
+  const VIEWS_LIST = ['home', 'day', 'today', 'review', 'calendar', 'jobs', 'dsa', 'stats', 'week', 'settings', 'family', 'join', 'board', 'money', 'ask', 'goals', 'report', 'focus'];
   const state = { edit: null, jedit: null, sedit: null, tedit: null, smonth: today().slice(0, 7), sdate: '', sall: false, pday: '', pscope: 'day', jfilter: 'active', view: 'home', date: today(), month: today().slice(0, 7), cmonth: today().slice(0, 7), sel: today(), focus: null, q: '', chip: 'all' };
   function parseHash() {
     let [v, d, f] = location.hash.slice(1).split('/');
@@ -632,6 +637,55 @@ ${y}`);
   const lifeOf = (x, b, d) => { if (x.life[b.id] != null) return x.life[b.id]; const t = atOf(x, b, d); return t ? span(t.from, t.to) : b.mins; };
   const timeSrc = (x, b, d) => (x.at[b.id] ? 'day' : x.life[b.id] != null ? '' : b.week?.[parse(d).getDay()] ? 'week' : b.from ? 'all' : '');
   const toClock = m => `${pad(Math.floor(((m % DAY_MIN) + DAY_MIN) % DAY_MIN / 60))}:${pad(((m % 60) + 60) % 60)}`;
+  // ---------- Focus mode: the one screen that matters ----------
+  // Your why, today's 3 and one big Start button. The app opens here, so starting work takes one tap.
+  const goalLine = () => db.settings.why || activeGoals()[0]?.title || '';
+  const topOf = d => { const x = peek(d); return x.top3.map(id => x.tasks.find(k => k.id === id)).filter(k => k && !k.dropped); };
+  const openOf = d => peek(d).tasks.filter(k => !k.done && !k.dropped && !k.moved);
+  // What the Start button (and a goal ping) works on: the first unfinished of your 3, else the first open task.
+  const focusTarget = d => topOf(d).find(k => !k.done && !k.moved) || (topOf(d).length ? null : openOf(d)[0]) || null;
+  function focusCard() {
+    const p = db.settings.pings, slots = [0, 1, 2, 3].map(i => p[i] || '');
+    return `<section class="card"><div class="card-head"><div><h2>${ico('focus')} Focus</h2><span class="muted">The screen with your why, today's 3 and one Start button</span></div></div>
+      <label class="checkline"><input type="checkbox" data-act="focusStartOn" ${db.settings.focusStart ? 'checked' : ''}> Open Daylog on Focus</label>
+      <div class="field"><span>Goal pings</span>
+        <p class="muted small">At these times ${esc(her())} sends one line with your why and your next task, with a Start button. Pick the times you usually end up scrolling. Clear a box to remove it.</p>
+        <div class="pings">${slots.map((v, i) => `<input type="time" value="${v}" data-in="ping" data-i="${i}" aria-label="Goal ping ${i + 1}">`).join('')}</div></div>
+    </section>`;
+  }
+  function viewFocus() {
+    const t = today(), x = peek(t), top = topOf(t), goal = goalLine(), h = new Date().getHours();
+    const target = focusTarget(t), allDone = top.length === 3 && top.every(k => k.done);
+    const pickable = openOf(t).filter(k => !x.top3.includes(k.id)), need = 3 - top.length;
+    const nm = h * 60 + new Date().getMinutes(), nx = scheduleItems(t).find(i => i.from > nm && !i.task?.done);
+    const running = timer && !timer.done;
+    const why = state.whyEdit || !goal
+      ? `<form class="why-form" data-form="why"><label class="focus-label" for="why-in">Your why</label>
+          <input id="why-in" name="why" value="${esc(db.settings.why)}" maxlength="120" placeholder="What are you working towards? e.g. Crack Google by July 2027" autocomplete="off">
+          <button class="btn">Save</button></form>`
+      : `<div class="why"><span class="focus-label">Your why</span><p class="why-text">${esc(goal)}</p>
+          <button class="link" data-act="whyEdit">Change</button></div>`;
+    const row = k => `<li class="top${k.done ? ' done' : ''}">
+      <button class="check big" data-act="toggle" data-d="${t}" data-id="${k.id}" aria-pressed="${!!k.done}" aria-label="${k.done ? 'Mark not done' : 'Mark done'}: ${esc(k.text)}"></button>
+      <span class="top-t"><b>${esc(k.text)}</b><small>${[k.time ? fmtClock(k.time) : '', k.mins ? fmtDur(k.mins) : '', CATS[k.cat]].filter(Boolean).join(' · ')}</small></span>
+      <button class="x" data-act="unpick" data-id="${k.id}" aria-label="Take ${esc(k.text)} off your 3" title="Take off your 3">×</button></li>`;
+    return `<section class="focus">
+      <p class="focus-date">${nice(t, LONG)}</p>
+      ${why}
+      <div class="three">
+        <h2>${allDone ? 'All 3 done. That’s the day won.' : top.length ? 'Today’s 3' : 'Pick your 3 for today'}</h2>
+        ${top.length ? `<ul class="tops">${top.map(row).join('')}</ul>` : '<p class="muted">The three things that would make today count. Everything else can wait.</p>'}
+        ${need > 0 ? `${pickable.length ? `<div class="picks">${pickable.slice(0, 8).map(k => `<button class="pickb" data-act="pick" data-id="${k.id}">+ ${esc(k.text)}</button>`).join('')}</div>` : ''}
+          <form class="pickform" data-form="pickNew"><input name="text" placeholder="${top.length ? 'Add another' : 'Type the first one'}…" maxlength="140" required autocomplete="off" aria-label="New task for today's 3"><button class="btn ghost">Add</button></form>` : ''}
+      </div>
+      ${running ? `<p class="focus-run">Timer running: <b>${esc(timer.text)}</b></p>`
+        : target ? `<button class="btn focus-go" data-act="focus" data-d="${t}" data-id="${target.id}"><span>Start ${target.mins ? fmtDur(Math.max(5, target.mins - (target.spent || 0))) : '25 min'}</span><small>${esc(target.text)}</small></button>`
+        : allDone && h >= 18 ? '<a class="btn focus-go" href="#review"><span>Close the day</span><small>Two minutes for your night review</small></a>' : ''}
+      <p class="focus-meta">${[nx ? `Next: ${esc(nx.name)} at ${clockOf(nx.from)}` : '', `${logStreak()}-day streak`].filter(Boolean).join(' · ')}</p>
+      <a class="link center" href="#home">Open everything else</a>
+    </section>`;
+  }
+
   // ---------- timetable: the day hour by hour ----------
   // Everything with a clock time on day d: tasks with a time, basics (classes, commute…), extra time blocks,
   // meals and one-off reminders, in order. Timed tasks ping your phone when they start.
@@ -1091,6 +1145,8 @@ ${y}`);
             ${viewing ? `${viewing.heartsOk ? `<button class="pill heart${viewing.hearts.has(d) ? ' on' : ''}" data-act="heart" data-d="${d}" aria-pressed="${viewing.hearts.has(d)}">${HEART_ICO}<span>${viewing.hearts.has(d) ? 'Love sent' : 'Send love'}</span></button>` : ''}<a class="pill" href="#family">All days</a>` : `<a class="pill" href="#review/${d}">Review</a><a class="pill" href="#today/${d}">Edit</a>`}</div>
         </div>
         ${viewing ? '' : heartLine(d)}
+        ${(() => { const tp = x.top3.map(id => x.tasks.find(k => k.id === id)).filter(Boolean); return tp.length ? `<section class="block top3-read"><h2>Top 3 ${viewing ? 'for the day' : 'you picked'} <span class="muted">${tp.filter(k => k.done).length} of ${tp.length} done</span></h2>
+          <ul class="rtasks">${tp.map(k => `<li class="${k.done ? 'ok' : ''}"><span class="rmark">${k.done ? '✓' : '○'}</span><span class="rtext">${esc(k.text)}</span></li>`).join('')}</ul></section>` : ''; })()}
 
         <section class="descbox">
           <p class="desc-meta">${nice(d, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })} · ${rel(d)}</p>
@@ -1511,6 +1567,7 @@ ${y}`);
     </section>
     ${routinesCard()}
     ${on('time') ? basicsCard() : ''}
+    ${focusCard()}
     ${appCard()}
     <section class="card">
       <div class="card-head"><div><h2>Appearance</h2><span class="muted">Saved on this device</span></div></div>
@@ -1988,6 +2045,11 @@ ${y}`);
       if (on('steps') && due('nudge-logsteps', '22:00') && !stepsOf(t)) { mark('nudge-logsteps'); notify("Log today's steps", 'Check your pedometer and add the number. Takes 10 seconds.', `#today/${t}/steps`, `daylog-nudge-logsteps-${t}`); }
     }
     if (!push.sub) {
+      for (const at of db.settings.pings) if (due('goal-' + at, at)) {
+        mark('goal-' + at); const k = focusTarget(t), top = topOf(t);
+        if (top.length === 3 && top.every(x => x.done)) continue;   // the day is already won: no nagging
+        notify(`${her()}: ${goalLine() || 'your goals'}`, k ? `25 minutes of "${k.text}" now?` : 'Pick your 3 for today. Takes 30 seconds.', '#focus', 'daylog-goal-' + at);
+      }
       for (const r of db.reminders) if (r.date === t && due('rem-' + r.id, r.time)) { mark('rem-' + r.id); notify(`${her()}: ${r.text}`, `It's ${fmtClock(r.time)}`, '#today', 'daylog-rem-' + r.id); }
       for (const k of counted(peek(t))) if (k.time && !k.done && !k.moved && due('task-' + k.id, k.time)) { mark('task-' + k.id); notify(`${her()}: ${k.text}`, `Now${k.mins ? ' · ' + fmtDur(k.mins) : ''}`, '#today', 'daylog-task-' + k.id); }
     }
@@ -2746,14 +2808,14 @@ ${y}`);
       : `<div class="row"><button class="btn" data-act="pushOn" ${push.busy ? 'disabled' : ''}>${push.busy ? 'Turning on…' : 'Turn on phone reminders'}</button></div>`}${msg}</div>`;
   }
 
-  const VIEWS = { home: viewHome, day: viewDay, today: viewToday, review: viewReview, calendar: viewCalendar, jobs: viewJobs, dsa: viewDsa, stats: viewStats, week: viewWeek, settings: viewSettings, family: viewFamily, join: viewJoin, board: viewBoard, money: viewMoney, ask: viewAsk, goals: viewGoals, report: viewReport };
-  const NAV = [['home', 'Home'], ['today', 'Today'], ['board', 'Board'], ['goals', 'Goals'], ['ask', 'Tara'], ['review', 'Review'], ['calendar', 'Calendar'], ['jobs', 'Placements'], ['money', 'Expenses'], ['stats', 'Stats'], ['settings', 'Settings']];
+  const VIEWS = { home: viewHome, day: viewDay, today: viewToday, review: viewReview, calendar: viewCalendar, jobs: viewJobs, dsa: viewDsa, stats: viewStats, week: viewWeek, settings: viewSettings, focus: viewFocus, family: viewFamily, join: viewJoin, board: viewBoard, money: viewMoney, ask: viewAsk, goals: viewGoals, report: viewReport };
+  const NAV = [['focus', 'Focus'], ['home', 'Home'], ['today', 'Today'], ['board', 'Board'], ['goals', 'Goals'], ['ask', 'Tara'], ['review', 'Review'], ['calendar', 'Calendar'], ['jobs', 'Placements'], ['money', 'Expenses'], ['stats', 'Stats'], ['settings', 'Settings']];
   // On a phone the bar keeps these four (Tara is always one tap away); everything else sits in the More sheet.
   // When someone has shared their days with you, their tab takes Board's place so it is never hidden in More.
   // Mom's view: signed in, follows someone, and has never logged a day herself. Then the app is only their days.
   const viewerMode = () => !!(sync.user && fam.owners.length && !postDates().length && !viewing);
-  const phoneSet = () => new Set(fam.owners.length ? ['home', 'family', 'today', 'ask'] : ['home', 'today', 'board', 'ask']);
-  let PHONE = new Set(['home', 'today', 'board', 'ask']);
+  const phoneSet = () => new Set(fam.owners.length && viewerMode() ? ['home', 'family', 'today', 'ask'] : ['focus', 'today', 'board', 'ask']);
+  let PHONE = new Set(['focus', 'today', 'board', 'ask']);
   const app = document.getElementById('app'), nav = document.getElementById('nav');
   // A family item appears once someone has shared their days with you, labelled with their name.
   let navSig = '';
@@ -2913,6 +2975,10 @@ ${y}`);
     },
     remindOff() { remind.on = false; saveRemind(); render(); },
     remindTest() { notify('Daylog', morningBody(), '#today', 'daylog-test'); },
+    pick({ id }) { const x = day(today()); if (x.top3.length < 3 && !x.top3.includes(id)) x.top3.push(id); commit(); },
+    unpick({ id }) { const x = day(today()); x.top3 = x.top3.filter(k => k !== id); commit(); },
+    whyEdit() { state.whyEdit = true; state.focus = '#why-in'; render(); },
+    focusStartOn() { db.settings.focusStart = !db.settings.focusStart; commit(); },
     focus({ d, id }) {
       const t = findTask(d, id); if (!t) return;
       if (timer && !timer.done && !confirm(`Stop the timer for "${timer.text}" and start this one?`)) return;
@@ -3275,6 +3341,13 @@ ${y}`);
       const e = db.spend.find(k => k.id === id), v = readSpend(f); if (!e || !v) return;
       Object.assign(e, v); if (!e.sub) delete e.sub; if (!e.worth) delete e.worth; state.sedit = null; state.smonth = v.date.slice(0, 7); commit();
     },
+    why(f) { db.settings.why = f.why.value.trim().slice(0, 120); state.whyEdit = false; commit(); },
+    pickNew(f) {
+      const text = f.text.value.trim(); if (!text) return;
+      const x = day(today()), t = { id: uid(), text: text.slice(0, 140), cat: 'personal', done: false };
+      x.tasks.push(t); if (x.top3.length < 3) x.top3.push(t.id);
+      state.focus = 'form[data-form="pickNew"] [name="text"]'; commit();
+    },
     addTimed(f, { d }) {
       const text = f.text.value.trim(), time = f.time.value; if (!text || !okClock(time)) return;
       const t = cleanTask({ id: uid(), text: text.slice(0, 140), cat: f.cat.value, time, mins: +f.mins.value }, 0); if (!t) return;
@@ -3374,6 +3447,10 @@ ${y}`);
   const I = {
     title: (el, { d }) => { day(d).title = el.value.trim(); },
     desc: (el, { d }) => { day(d).desc = el.value; },
+    ping: (el, { i }) => {
+      const all = [...(el.closest('.pings')?.querySelectorAll('input') || [el])].map(x => x.value);   // read every box, so editing one never shifts another
+      db.settings.pings = [...new Set(all.filter(okClock))].sort().slice(0, 4);
+    },
     taskTime: (el, { d, k }) => { const t = findTask(d, k); if (!t || !okClock(el.value)) return 'local'; t.time = el.value; save(); setTimeout(render, 0); return 'local'; },
     famLabel: (el, { k }) => {
       const r = (fam.mine || []).find(v => v.code === k); if (!r) return 'local';
@@ -3508,6 +3585,12 @@ ${y}`);
   document.addEventListener('keydown', e => { if (e.key === 'Escape') closeMore(); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && (state.edit || state.jedit || state.sedit || state.tedit)) { state.edit = state.jedit = state.sedit = state.tedit = null; render(); } });
   document.addEventListener('toggle', e => { if (e.target.matches?.('details.addjob')) state.jopen = e.target.open; if (e.target.matches?.('details.stats-more')) state.smore = e.target.open; }, true);
+  function focusStartHash() {
+    if (location.hash !== '#focus/start') return false;
+    history.replaceState(null, '', '#focus'); parseHash(); render();
+    const k = focusTarget(today()); if (k && !(timer && !timer.done)) A.focus({ d: today(), id: k.id });
+    return true;
+  }
   // A button on a timer notification: #timer/more, #timer/done, #timer/stop or #timer/break.
   function timerHash() {
     const m = /^#timer\/(more|done|stop|break)$/.exec(location.hash); if (!m) return false;
@@ -3516,7 +3599,7 @@ ${y}`);
     if (timer || m[1] === 'break') { A[run](); render(); } else { render(); toast('That timer has already ended'); }
     return true;
   }
-  window.addEventListener('hashchange', () => { if (timerHash()) return; if (parseHash()) { state.edit = null; state.jedit = null; state.sedit = null; render(); app.classList.add('enter'); window.scrollTo(0, 0); } });
+  window.addEventListener('hashchange', () => { if (timerHash() || focusStartHash()) return; if (parseHash()) { state.edit = null; state.jedit = null; state.sedit = null; render(); app.classList.add('enter'); window.scrollTo(0, 0); } });
 
   // ---------- sync (Supabase) ----------
   // Every day ("day:DATE"), every thumbnail ("thumb:DATE") and one "meta" doc (settings, diet plan, dates) is a row.
@@ -4019,6 +4102,11 @@ ${y}`);
   }
 
   // ---------- boot ----------
+  // Opening the app (not a reload mid-visit, not a link to a page) lands on Focus.
+  try {
+    const fresh = !sessionStorage.getItem('daylog.open'); sessionStorage.setItem('daylog.open', '1');
+    if (db.settings.focusStart && (!location.hash || location.hash === '#home' || (fresh && location.hash === '#today'))) history.replaceState(null, '', '#focus');
+  } catch { /* storage blocked: open where the link says */ }
   parseHash();
   setStatus('off');
   render();
@@ -4030,7 +4118,7 @@ ${y}`);
   matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', paintChrome);
   // Sync only starts once thumbnails are loaded, otherwise they would look deleted and be removed from the server.
   // Home-screen shortcut "Log water": adds a glass to today and lands on Home.
-  timerHash();
+  timerHash() || focusStartHash();
   if (location.hash === '#do-water') { const x = day(today()); x.water = Math.min(40, x.water + 1); save(); history.replaceState(null, '', '#home'); state.view = 'home'; render(); setTimeout(() => toast(`Water: ${x.water} of ${db.settings.waterGoal} glasses`), 300); }
   idb.open().then(() => Promise.all([idb.all(), idb.all('photos')])).then(([t, p]) => { thumbs = t; photos = p; if (Object.keys(t).length || Object.keys(p).length) render(); startSync(); });
 })();

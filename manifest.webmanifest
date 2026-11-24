@@ -3,7 +3,7 @@
   "short_name": "Daylog",
   "description": "Plan the day, log it, review it at night.",
   "id": "./",
-  "start_url": "./#today",
+  "start_url": "./#focus",
   "scope": "./",
   "display": "standalone",
   "orientation": "any",

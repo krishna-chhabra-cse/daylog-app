@@ -85,6 +85,7 @@ async function answer(n, what) {
 self.addEventListener('notificationclick', e => {
   const n = e.notification; n.close();
   if (e.action && e.action.startsWith('timer-')) return e.waitUntil(openApp('#timer/' + e.action.slice(6)));
+  if (e.action === 'focus-start') return e.waitUntil(openApp('#focus/start'));
   if (e.action) return e.waitUntil(answer(n, e.action));
   e.waitUntil(openApp(n.data?.url));
 });

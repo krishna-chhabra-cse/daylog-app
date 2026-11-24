@@ -1572,3 +1572,37 @@ input:focus, select:focus, textarea:focus { border-color: var(--ink); }
 .sch.done .sch-check::after { content: ""; position: absolute; left: 7.5px; top: 3.5px; width: 5px; height: 10px; border: solid var(--bg); border-width: 0 2px 2px 0; transform: rotate(45deg); }
 .sch-t b, .sch-t small { white-space: nowrap; }
 @media (max-width: 720px) { .sch { grid-template-columns: 70px 4px minmax(0, 1fr) auto; } .sch-t b { font-size: 13px; } }
+
+/* ---------- Focus mode ---------- */
+main.v-focus { max-width: 640px; }
+.focus { display: grid; gap: 22px; padding: 8px 0 24px; }
+.focus-date { font: 500 12.5px/1 var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.focus-label { display: block; font: 600 11.5px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--accent); margin-bottom: 8px; }
+.why { display: grid; justify-items: start; gap: 2px; }
+.why-text { font: 600 clamp(28px, 6vw, 42px)/1.1 var(--serif); letter-spacing: -0.025em; overflow-wrap: anywhere; }
+.why .link { font-size: 13px; padding: 2px 0; color: var(--muted); }
+.why-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; }
+.why-form .focus-label { grid-column: 1 / -1; margin: 0; }
+.three { display: grid; gap: 12px; }
+.three h2 { font-size: 18px; font-weight: 600; }
+.tops { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.top { display: flex; align-items: center; gap: 14px; padding: 14px 12px 14px 16px; border-radius: 14px; background: var(--surface); border: 1px solid var(--line); }
+.top-t { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.top-t b { font-size: 17px; font-weight: 600; overflow-wrap: anywhere; }
+.top-t small { color: var(--muted); font-size: 13px; }
+.top.done .top-t b { text-decoration: line-through; color: var(--muted); }
+.check.big { width: 30px; height: 30px; }
+.top.done .check.big { background: var(--ink); border-color: var(--ink); }
+.top.done .check.big::after { content: ""; position: absolute; left: 10px; top: 5px; width: 6px; height: 12px; border: solid var(--bg); border-width: 0 2.2px 2.2px 0; transform: rotate(45deg); }
+.picks { display: flex; flex-wrap: wrap; gap: 8px; }
+.pickb { padding: 8px 12px; border-radius: 999px; border: 1px dashed var(--field); background: none; font-size: 14px; color: var(--ink); cursor: pointer; text-align: left; max-width: 100%; overflow-wrap: anywhere; }
+.pickb:hover { border-style: solid; border-color: var(--ink); }
+.pickform { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+.focus-go { display: grid; gap: 2px; justify-items: center; height: auto; min-height: 76px; padding: 14px 24px; border-radius: 18px; background: var(--accent); border-color: var(--accent); color: var(--on-accent); white-space: normal; text-align: center; }
+.focus-go span { font: 600 22px/1.1 var(--sans); }
+.focus-go small { font-size: 14px; font-weight: 500; opacity: .85; overflow-wrap: anywhere; }
+.focus-go:hover { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.focus-run { text-align: center; padding: 14px; border-radius: 14px; background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.focus-meta { text-align: center; color: var(--muted); font-size: 14px; }
+.pings { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+@media (max-width: 560px) { .pings { grid-template-columns: repeat(2, minmax(0, 1fr)); } .focus { gap: 18px; } }

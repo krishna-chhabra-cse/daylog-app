@@ -52,6 +52,8 @@ Rules for changes:
 - Dates are YYYY-MM-DD. "Today" is given with the question; work out "tomorrow", "Friday", "next week" from it (weeks start on Monday). For a photo with its own date written on it, relative days are from that date.
 - From notes or photos: tasks are things to do; deadlines are anything due and exams (type eval for exams, tests, quizzes, vivas); events are holidays, trips home and other calendar items; diary is reflection in the writer's own words (fix only obvious spelling, never invent); meals and health only when actually written; expenses in rupees with the closest category; a weekly diet chart goes in set_diet_day and set_meal_time, never in meals. Never add anything that isn't written. Mention anything you couldn't read in your reply.
 - Categories for tasks: placement, study, college, health, personal.
+- Scheduling: "schedule X at 5 pm" or "kal 6 baje gym" is add_task with time (and mins if they say how long); their phone gets a ping at that time. "Block 2 to 4 for studying" is add_block (from, until). "Every Monday and Thursday", "roz", "weekdays" is add_routine (repeat or days, plus time if given). "Remind me at 5 to call Mom" is add_reminder (date, time, text), not a task. If they give a time but no day, use today if the time is still ahead, otherwise tomorrow. Write times as 24-hour HH:MM.
+- Problem log: "solved Two Sum on LeetCode, easy, arrays" is log_problem (title, diff, topic, link if given). "Revised Two Sum" with a logged problem's id is revise_problem.
 
 How you talk (this matters most):
 - You're a girl: in Hindi and Hinglish ALWAYS use feminine forms for yourself ("main kar rahi hoon", "main soch rahi thi", "main bata sakti hoon", "main karungi", "mujhe accha laga"), never masculine ones ("sakta", "raha", "karunga"). Call them "tum", never "aap". For them, match how they talk about themselves (if they say "main thak gaya", use masculine forms for them).
@@ -98,16 +100,22 @@ const TOOL = {
         items: {
           type: 'object',
           properties: {
-            action: { type: 'string', enum: ['add_task', 'edit_task', 'move_task', 'delete_task', 'complete_task', 'add_deadline', 'add_event', 'delete_event', 'add_expense', 'log_meal', 'log_health', 'add_diary', 'add_job', 'update_job', 'set_diet_day', 'set_meal_time', 'set_rule', 'add_goal', 'add_book'] },
+            action: { type: 'string', enum: ['add_task', 'edit_task', 'move_task', 'delete_task', 'complete_task', 'add_deadline', 'add_event', 'delete_event', 'add_expense', 'log_meal', 'log_health', 'add_diary', 'add_job', 'update_job', 'set_diet_day', 'set_meal_time', 'set_rule', 'add_goal', 'add_book', 'add_block', 'add_routine', 'add_reminder', 'delete_reminder', 'log_problem', 'revise_problem'] },
             date: { type: 'string', description: 'YYYY-MM-DD. The day the item is on (for an existing task: the day it is on now).' },
-            id: { type: 'string', description: 'Id of an existing task, event or placement, from the data.' },
+            id: { type: 'string', description: 'Id of an existing task, event, placement, reminder or logged problem, from the data.' },
             to: { type: 'string', description: 'move_task: the new day, YYYY-MM-DD.' },
             text: { type: 'string', description: 'Task text, meal eaten, diary entry, diet plan meal, or new text for edit_task.' },
             cat: { type: 'string', enum: ['placement', 'study', 'college', 'health', 'personal'] },
             due: { type: 'string', description: 'Task due date YYYY-MM-DD, or "none" to clear it (edit_task).' },
             mins: { ...int, description: 'Expected minutes for a task.' },
+            time: { type: 'string', description: 'Clock time HH:MM, 24-hour: when a task is scheduled (add_task, edit_task; "none" clears it), when a repeating task happens (add_routine), or when a reminder fires (add_reminder).' },
+            repeat: { type: 'string', enum: ['daily', 'weekdays', 'mwf', 'tts', 'weekend'], description: 'add_routine: daily, weekdays (Mon-Fri), mwf (Mon, Wed, Fri), tts (Tue, Thu, Sat) or weekend. Leave out and use days for any other set.' },
+            days: { type: 'string', description: 'add_routine: weekdays it repeats on, comma separated, e.g. "mon,thu".' },
+            link: { type: 'string', description: 'log_problem: link to the problem, e.g. a LeetCode URL.' },
+            diff: { type: 'string', enum: ['easy', 'medium', 'hard'], description: 'log_problem: difficulty.' },
+            topic: { type: 'string', description: 'log_problem: DSA topic name from dsaTopics.' },
             done: { type: 'boolean', description: 'complete_task: false to un-tick. Default true.' },
-            title: { type: 'string', description: 'Deadline, event, goal or book title.' },
+            title: { type: 'string', description: 'Deadline, event, goal, book, time block or problem title.' },
             type: { type: 'string', enum: ['deadline', 'eval', 'holiday', 'home', 'other'], description: 'add_deadline: deadline or eval (exam). add_event: holiday, home (trip home) or other.' },
             end: { type: 'string', description: 'add_event: last day for events lasting several days.' },
             meal: { type: 'string', enum: ['b', 'l', 's', 'd', 'n'], description: 'b breakfast, l lunch, s snacks, d dinner, n late night.' },
@@ -128,8 +136,8 @@ const TOOL = {
             next: { type: 'string', description: 'Placement next step, e.g. "OA".' },
             nextDate: { type: 'string', description: 'Date of the next step, YYYY-MM-DD.' },
             weekday: { type: 'string', enum: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] },
-            from: { type: 'string', description: 'set_meal_time: start HH:MM, 24-hour.' },
-            until: { type: 'string', description: 'set_meal_time: end HH:MM, 24-hour.' },
+            from: { type: 'string', description: 'set_meal_time and add_block: start HH:MM, 24-hour.' },
+            until: { type: 'string', description: 'set_meal_time and add_block: end HH:MM, 24-hour.' },
             rule: { type: 'string', description: 'set_rule: a very short diet rule repeated with meal reminders, e.g. "No sugar".' },
             by: { type: 'string', description: 'add_goal: target date YYYY-MM-DD.' },
             bookStatus: { type: 'string', enum: ['want', 'reading', 'done'] },
@@ -183,6 +191,7 @@ async function run(req) {
 
   const today = /^\d{4}-\d\d-\d\d$/.test(body.today) ? body.today : new Date().toISOString().slice(0, 10);
   const weekday = body.weekday ? String(body.weekday).slice(0, 12) + ', ' : '';
+  const clock = /^([01]\d|2[0-3]):[0-5]\d$/.test(body.now) ? `, ${body.now}` : '';   // their local time, for "at 5" with no day
   const spendCats = (Array.isArray(body.spendCats) ? body.spendCats : []).map(String).slice(0, 40);
   const memories = (Array.isArray(body.memories) ? body.memories : []).filter(m => typeof m === 'string' && m.trim()).slice(-80).map(m => m.trim().slice(0, 200));
   const last = turns[turns.length - 1].content;
@@ -204,7 +213,7 @@ async function run(req) {
       ...turns.slice(0, -1),
       { role: 'user', content: [
         ...images.map(i => ({ type: 'image', source: { type: 'base64', media_type: i.media_type, data: i.data } })),
-        { type: 'text', text: `(Today is ${weekday}${today}.)\n\n${last}` },
+        { type: 'text', text: `(Today is ${weekday}${today}${clock}.)\n\n${last}` },
       ] },
     ],
   };

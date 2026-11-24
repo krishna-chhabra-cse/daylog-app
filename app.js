@@ -91,7 +91,7 @@
     priv: {}, gone: {}, basics: DEFAULT_BASICS.map(b => ({ ...b })),
     plan: mealsOf({}),
     days: {}, events: [], routines: [], apps: [], topics: DEFAULT_TOPICS.map(t => ({ ...t })), weeks: {}, spend: [], diet: blankDiet(), memories: [],
-    goals: [], challenges: [], letters: {}, books: [], future: [], problems: [],
+    goals: [], challenges: [], letters: {}, books: [], future: [], problems: [], reminders: [],
   });
 
   // Everything read from storage, a backup file or the server goes through these, so a damaged or
@@ -123,6 +123,7 @@
     if (t.topic != null) { const tp = safeId(t.topic, ''); if (tp) out.topic = tp; }
     if (Number.isInteger(t.solved) && t.solved > 0) out.solved = Math.min(t.solved, 500);
     if (t.pid != null) { const p = safeId(t.pid, ''); if (p) out.pid = p; }
+    if (okClock(t.time)) out.time = t.time;
     return out;
   };
   const cleanSettings = v => {
@@ -146,6 +147,7 @@
     if (!days.length) return null;
     const out = { id: safeId(r.id, 'r' + i), text: r.text.slice(0, 140), cat: pick(r.cat, CATS) || 'personal', days, start: okDate(r.start) ? r.start : '2000-01-01' };
     if (okMins(r.mins)) out.mins = r.mins;
+    if (okClock(r.time)) out.time = r.time;
     return out;
   }).filter(Boolean);
   const cleanApps = v => (Array.isArray(v) ? v : []).map((a, i) => {
@@ -213,12 +215,16 @@
     for (const k of ['next', 'last', 'queued']) if (okDate(p[k])) out[k] = p[k];
     return out;
   }).filter(Boolean).slice(-1000);
+  // One-off reminders ("remind me at 5 to call Mom"): sent by the reminder server at that time, once. Kept a week after.
+  const cleanReminders = v => { const keep = iso(new Date(Date.now() - 7 * 864e5));
+    return (Array.isArray(v) ? v : []).map((r, i) => (r && typeof r.text === 'string' && r.text.trim() && okDate(r.date) && okClock(r.time) && r.date >= keep
+      ? { id: safeId(r.id, 'r' + i), text: r.text.trim().slice(0, 140), date: r.date, time: r.time } : null)).filter(Boolean).slice(-200); };
   const cleanMemories = v => listOf(v, (m, i) => (m && typeof m.text === 'string' && m.text.trim() ? { id: safeId(m.id, 'm' + i), text: m.text.trim().slice(0, 200), at: okDate(m.at) ? m.at : '' } : null)).slice(-80);
   const cleanDb = raw => {
     raw = obj(raw); const days = {};
     for (const [d, x] of Object.entries(obj(raw.days))) if (okDate(d) && x && typeof x === 'object') days[d] = x;
     return { settings: cleanSettings(raw.settings), plan: cleanPlan(raw.plan), days, events: cleanEvents(raw.events), routines: cleanRoutines(raw.routines), apps: cleanApps(raw.apps), topics: cleanTopics(raw.topics), weeks: cleanWeeks(raw.weeks), priv: cleanPriv(raw.priv), basics: cleanBasics(raw.basics), spend: cleanSpend(raw.spend), diet: cleanDiet(raw.diet),
-      goals: cleanGoals(raw.goals), challenges: cleanChallenges(raw.challenges), letters: cleanLetters(raw.letters), books: cleanBooks(raw.books), future: cleanFuture(raw.future), memories: cleanMemories(raw.memories), gone: cleanGone(raw.gone), problems: cleanProblems(raw.problems) };
+      goals: cleanGoals(raw.goals), challenges: cleanChallenges(raw.challenges), letters: cleanLetters(raw.letters), books: cleanBooks(raw.books), future: cleanFuture(raw.future), memories: cleanMemories(raw.memories), gone: cleanGone(raw.gone), problems: cleanProblems(raw.problems), reminders: cleanReminders(raw.reminders) };
   };
 
   function load() {
@@ -435,6 +441,7 @@ ${y}`);
   // How long a task should take. "45 min", "1 hr", "1.5 hr".
   const DURS = [15, 30, 45, 60, 90, 120, 150, 180, 240, 300, 360, 480];
   const fmtDur = m => (m < 60 ? `${m} min` : m % 30 === 0 ? `${m / 60} hr` : `${Math.floor(m / 60)} hr ${m % 60} min`);
+  const timeTag = t => (t.time ? `<span class="tag ttime" title="Scheduled time">${fmtClock(t.time)}</span>` : '');
   const durTag = t => {
     if (!t.mins && !t.spent) return '';
     const txt = t.spent && t.mins ? `${fmtDur(t.spent)} / ${fmtDur(t.mins)}` : t.spent ? `${fmtDur(t.spent)} spent` : fmtDur(t.mins);
@@ -468,7 +475,7 @@ ${y}`);
     for (const r of db.routines) {
       if (!r.days.includes(wd) || d < r.start || done.includes(r.id)) continue;
       x = x || day(d);
-      x.tasks.push({ id: uid(), text: r.text, cat: r.cat, done: false, rid: r.id, ...(r.mins ? { mins: r.mins } : {}) });
+      x.tasks.push({ id: uid(), text: r.text, cat: r.cat, done: false, rid: r.id, ...(r.mins ? { mins: r.mins } : {}), ...(r.time ? { time: r.time } : {}) });
       x.applied.push(r.id);
     }
     return !!x;
@@ -504,6 +511,7 @@ ${y}`);
   }
 
   // ---------- DSA topics on tasks ----------
+  const BELL_ICO = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2.2 2.2 0 0 0 4 0"/></svg>';
   const HEART_ICO = '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M12 20.5s-7.5-4.6-9.3-9.2C1.4 8 3.4 4.5 7 4.5c2 0 3.6 1.1 5 3 1.4-1.9 3-3 5-3 3.6 0 5.6 3.5 4.3 6.8-1.8 4.6-9.3 9.2-9.3 9.2z"/></svg>';
   const HASH_ICO = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M9 4 7 20M17 4l-2 16M4.5 9h16M3.5 15h16"/></svg>';
   const TICK_ICO = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>';
@@ -520,7 +528,7 @@ ${y}`);
       <form class="editrow" data-form="editTask" data-d="${d}" data-id="${t.id}" ${TOPIC_CATS.has(t.cat) || t.topic ? 'data-topic' : ''}>
         <input name="text" value="${esc(t.text)}" maxlength="140" required autocomplete="off" aria-label="Task">
         <select name="cat" aria-label="Category">${catOptions(t.cat)}</select>
-        ${durInput(t.mins)}${(() => { const r = routineOf(t), k = r ? repeatKey(r.days) : ''; return repeatInput(k, r && !k ? daysLabel(r.days) : ''); })()}${dueInput(t.due, d)}${topicInput(t.topic)}${solvedInput(t.solved)}
+        <label class="duepick tpick" title="Time (optional)"><input type="time" name="time" value="${t.time || ''}" aria-label="Time (optional)"></label>${durInput(t.mins)}${(() => { const r = routineOf(t), k = r ? repeatKey(r.days) : ''; return repeatInput(k, r && !k ? daysLabel(r.days) : ''); })()}${dueInput(t.due, d)}${topicInput(t.topic)}${solvedInput(t.solved)}
         <span class="editbtns"><button type="button" class="btn ghost" data-act="cancelEdit">Cancel</button><button class="btn">Save</button></span>
       </form></li>`;
     const status = t.moved ? `<span class="tag">→ ${short(add(d, 1))}</span>` : t.dropped ? '<span class="tag">dropped</span>' : '';
@@ -533,7 +541,7 @@ ${y}`);
     return `<li class="task ${t.done ? 'done' : ''} ${t.dropped ? 'dropped' : ''}">
       <button class="check" data-act="toggle" data-d="${d}" data-id="${t.id}" aria-label="${t.done ? 'Mark not done' : 'Mark done'}" aria-pressed="${!!t.done}"></button>
       <span class="t-text">${esc(t.text)}${t.from ? ` <span class="tag">from ${short(t.from)}</span>` : ''}</span>
-      <span class="t-meta">${repTag(t)}${durTag(t)}<span class="chip c-${t.cat}">${CATS[t.cat] || esc(t.cat)}</span>${topicTag(t)}${dueTag(t)}${status}</span>
+      <span class="t-meta">${timeTag(t)}${repTag(t)}${durTag(t)}<span class="chip c-${t.cat}">${CATS[t.cat] || esc(t.cat)}</span>${topicTag(t)}${dueTag(t)}${status}</span>
       <span class="t-act">${actions}</span></li>`;
   }
   const addTaskForm = (d, ph) => `<form class="addrow" data-form="addTask" data-d="${d}" data-topic>
@@ -624,6 +632,50 @@ ${y}`);
   const lifeOf = (x, b, d) => { if (x.life[b.id] != null) return x.life[b.id]; const t = atOf(x, b, d); return t ? span(t.from, t.to) : b.mins; };
   const timeSrc = (x, b, d) => (x.at[b.id] ? 'day' : x.life[b.id] != null ? '' : b.week?.[parse(d).getDay()] ? 'week' : b.from ? 'all' : '');
   const toClock = m => `${pad(Math.floor(((m % DAY_MIN) + DAY_MIN) % DAY_MIN / 60))}:${pad(((m % 60) + 60) % 60)}`;
+  // ---------- timetable: the day hour by hour ----------
+  // Everything with a clock time on day d: tasks with a time, basics (classes, commute…), extra time blocks,
+  // meals and one-off reminders, in order. Timed tasks ping your phone when they start.
+  function scheduleItems(d) {
+    const x = peek(d), out = [];
+    const push2 = (from, to, o) => out.push({ from, to: to ?? from, ...o });
+    if (on('sleep') && x.sleep.wake) push2(toMin(x.sleep.wake), null, { name: 'Wake up', cls: 'tp-sleep', kind: 'Sleep' });
+    db.basics.forEach((b, i) => { const t = atOf(x, b, d); if (t) push2(toMin(t.from), toMin(t.from) + span(t.from, t.to), { name: b.name, cls: 'tp-b' + (i % 6 + 1), kind: 'Routine' }); });
+    x.blocks.forEach((k, j) => push2(toMin(k.from), toMin(k.from) + span(k.from, k.to), { name: k.name, cls: 'tp-b' + ((db.basics.length + j) % 6 + 1), kind: 'Block' }));
+    if (on('diet')) for (const k of Object.keys(MEALS)) { const t = db.diet.times[k]; if (t && okClock(t.from)) push2(toMin(t.from), okClock(t.to) ? toMin(t.to) : toMin(t.from) + 30, { name: MEALS[k], cls: 'tp-b2', kind: 'Meal' }); }
+    for (const t of x.tasks) if (t.time && !t.dropped && !t.moved) push2(toMin(t.time), toMin(t.time) + (t.mins || 30), { name: t.text, cls: 'tp-' + t.cat, kind: CATS[t.cat] || 'Task', task: t });
+    for (const r of db.reminders) if (r.date === d) push2(toMin(r.time), null, { name: r.text, cls: 'tp-plan', kind: 'Reminder', rem: r });
+    const nb = peek(add(d, 1)).sleep.bed; if (on('sleep') && nb) push2(toMin(nb) < 6 * 60 ? toMin(nb) + DAY_MIN : toMin(nb), null, { name: 'Bed', cls: 'tp-sleep', kind: 'Sleep' });
+    return out.sort((a, b) => a.from - b.from || a.to - b.to);
+  }
+  const clockOf = m => fmtClock(toClock(m));
+  function scheduleCard(d, compact) {
+    const items = scheduleItems(d), t = today(), isToday = d === t, now = new Date().getHours() * 60 + new Date().getMinutes();
+    const loose = peek(d).tasks.filter(k => !k.time && !k.done && !k.dropped && !k.moved);
+    const live = items.filter(i => !i.task?.done);   // finished tasks are never "now" or "next"
+    const cur = isToday ? live.find(i => i.from <= now && now < Math.max(i.to, i.from + 1)) : null;
+    const next = isToday ? live.find(i => i.from > now) : null;
+    const state2 = i => (!isToday ? '' : i === cur ? ' now' : i.to <= now && i.from < now ? ' past' : i === next ? ' next' : '');
+    const row = i => `<li class="sch${state2(i)}${i.task?.done ? ' done' : ''}">
+      <span class="sch-t"><b>${clockOf(i.from)}</b>${i.to > i.from ? `<small>${clockOf(i.to)}</small>` : ''}</span>
+      <span class="sch-bar ${i.cls}" aria-hidden="true"></span>
+      <span class="sch-what"><b>${esc(i.name)}</b><small>${esc(i.kind)}${i.to > i.from ? ' · ' + fmtT(i.to - i.from) : ''}${i === cur ? ' · now' : i === next ? ` · in ${fmtT(i.from - now)}` : ''}</small></span>
+      ${i.task && !viewing ? `<button class="check sch-check" data-act="toggle" data-d="${d}" data-id="${i.task.id}" aria-label="${i.task.done ? 'Mark not done' : 'Mark done'}: ${esc(i.name)}" aria-pressed="${!!i.task.done}"></button>` : ''}</li>`;
+    if (compact) {
+      if (!isToday || (!cur && !next)) return '';
+      const show = [cur, next, ...items.filter(i => i.from > (next || cur).from)].filter(Boolean).slice(0, 3);
+      return `<section class="card sched compact"><div class="card-head"><div><h2>Up next</h2><span class="muted">From your timetable</span></div><a class="link" href="#board">Timetable</a></div>
+        <ul class="schlist">${show.map(row).join('')}</ul></section>`;
+    }
+    return `<section class="card sched" id="timetable">
+      <div class="card-head"><div><h2>Timetable</h2><span class="muted">${items.length ? (cur ? `Now: ${esc(cur.name)}` : next ? `Next: ${esc(next.name)} at ${clockOf(next.from)}` : isToday ? 'Nothing more scheduled today' : `${items.length} things scheduled`) : 'Give tasks a time and they show up here, in order'}</span></div></div>
+      ${items.length ? `<ul class="schlist">${items.map(row).join('')}</ul>` : ''}
+      ${loose.length && !viewing ? `<div class="loose"><h3 class="plog-h">Not scheduled yet</h3>${loose.map(k => `<label class="loose-i"><span>${esc(k.text)}</span>
+        <input type="time" data-in="taskTime" data-d="${d}" data-k="${k.id}" aria-label="Time for ${esc(k.text)}"></label>`).join('')}</div>` : ''}
+      ${viewing ? '' : `<form class="schform" data-form="addTimed" data-d="${d}"><input name="text" placeholder="Add to the timetable…" maxlength="140" required autocomplete="off" aria-label="What">
+        <input type="time" name="time" required aria-label="Start time">${durInput()}<select name="cat" aria-label="Category">${catOptions('study')}</select><button class="btn">Add</button></form>
+      <p class="muted small">${push.sub ? 'Your phone gets a ping when each task starts, even with Daylog closed.' : 'Turn on phone reminders in Settings to get a ping when each task starts, even with Daylog closed.'} Set times for classes, commute and other daily basics in Settings.</p>`}
+    </section>`;
+  }
   // A 24-hour strip, midnight to midnight, with sleep and every basic that has a time.
   function dayStrip(d, x) {
     const blocks = [], put = (from, to, cls, label) => { if (to > from) blocks.push({ from, to, cls, label }); };
@@ -737,7 +789,7 @@ ${y}`);
   // ---------- notice board ----------
   function boardHtml(d, big) {
     const x = peek(d), list = x.tasks.filter(t => !t.dropped), done = list.filter(t => t.done).length, ro = !!viewing;
-    const meta = t => [CATS[t.cat] || t.cat, t.mins ? fmtDur(t.mins) : '', t.due ? 'due ' + nice(t.due, { day: 'numeric', month: 'short' }) : '', t.moved ? 'moved to tomorrow' : ''].filter(Boolean).join(' · ');
+    const meta = t => [t.time ? fmtClock(t.time) : '', CATS[t.cat] || t.cat, t.mins ? fmtDur(t.mins) : '', t.due ? 'due ' + nice(t.due, { day: 'numeric', month: 'short' }) : '', t.moved ? 'moved to tomorrow' : ''].filter(Boolean).join(' · ');
     return `<section class="board${big ? ' big' : ''}" aria-label="Notice board">
       <header class="board-h"><div><h2>${d === today() ? 'Today’s board' : esc(nice(d, LONG))}</h2>
         <span>${list.length ? `${done} of ${list.length} done${done === list.length ? '. Board cleared.' : ''}` : 'Nothing pinned yet'}</span></div>
@@ -790,6 +842,7 @@ ${y}`);
     const d = state.date;
     return `${datebar(nice(d, LONG), rel(d))}
     ${d !== today() ? '<a class="link center" href="#board">Jump to today</a>' : ''}
+    ${scheduleCard(d)}
     ${boardHtml(d, true)}
     ${deadlineBoard()}
     <div class="row end"><a class="btn ghost big" href="#today/${d}">Open the full day</a></div>`;
@@ -999,6 +1052,7 @@ ${y}`);
     ${signedOutCard()}
     ${briefingCard()}
     ${hero()}
+    ${scheduleCard(today(), true)}
     ${taraCard()}
     ${focusLine()}
     ${letterCard()}
@@ -1087,7 +1141,7 @@ ${y}`);
     const logged = health.filter(([, v]) => v).length;
     const tt = timeParts(d, x), ph = diaryPhotos(d).length;
     const sub = { tasks: c.length ? `${c.filter(t => t.done).length} of ${c.length} done` : 'none yet', health: `${logged} of ${health.length} logged`,
-      diary: x.mood && on('mood') ? MOOD[x.mood] + (ph ? ` · ${ph} photo${ph > 1 ? 's' : ''}` : '') : x.note ? 'written' : 'not written', time: tt.free ? fmtT(tt.free) + ' free' : 'day is full' };
+      diary: x.mood && on('mood') ? MOOD[x.mood] + (ph ? ` · ${ph} photo${ph > 1 ? 's' : ''}` : '') : x.note ? 'written' : 'not written', time: (() => { const nm = new Date().getHours() * 60 + new Date().getMinutes(), nx = d === today() && scheduleItems(d).find(i => i.from > nm && !i.task?.done); return nx ? 'next ' + clockOf(nx.from) : tt.free ? fmtT(tt.free) + ' free' : 'day is full'; })() };
     return `
     ${datebar(nice(d, LONG), `${rel(d)}${x.review.done ? ' · reviewed' : ''}`)}
     ${d !== today() ? `<a class="link center" href="#today">Jump to today</a>` : ''}
@@ -1127,7 +1181,7 @@ ${y}`);
       </div>
     </section>
 
-    ${tab === 'time' ? timeCard(d, x, true) : ''}
+    ${tab === 'time' ? scheduleCard(d) + timeCard(d, x, true) : ''}
 
     <section class="card"${hid('health', 'steps')}>
       ${(() => { const n = stepsOf(d), g = db.settings.stepGoal, ph = Number(stepsLog[d]) || 0; return `<div class="card-head"><div><h2>Steps</h2><span class="muted">${n.toLocaleString('en-IN')} of ${g.toLocaleString('en-IN')}${ph ? ` · ${ph.toLocaleString('en-IN')} from your phone` : ''}</span></div>
@@ -1178,6 +1232,7 @@ ${y}`);
       <textarea rows="2" data-in="priv" data-d="${d}" placeholder="Anything just for you…">${esc(db.priv[d] || '')}</textarea>
     </section>
 
+    ${tab === 'tasks' ? remindersCard(d) : ''}
     ${tab === 'tasks' ? (() => { const dl = deadlineItems(), n0 = dl[0]; return n0 ? `<a class="card weeklink" href="#board"><span class="wl-ico" aria-hidden="true">${ico('board')}</span>
       <span><b>${dl.length} deadline${dl.length > 1 ? 's' : ''} ahead</b><span class="muted">Next: ${esc(n0.title)} · ${rel(n0.date).toLowerCase()}</span></span><span class="wl-go" aria-hidden="true">›</span></a>` : ''; })() : ''}
 
@@ -1575,6 +1630,21 @@ ${y}`);
     return m;
   }
   const hrs = m => (!m ? '0' : m < 60 ? `${m}m` : fmtHM(m));
+  // Upcoming one-off reminders and timed tasks, with a small form to add one.
+  function remindersCard(d) {
+    const t = today(), nowMin = new Date().getHours() * 60 + new Date().getMinutes();
+    const up = db.reminders.filter(r => r.date > t || (r.date === t && toMin(r.time) >= nowMin - 30)).sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
+    const when = r => `${r.date === t ? 'Today' : r.date === add(t, 1) ? 'Tomorrow' : nice(r.date)} · ${fmtClock(r.time)}`;
+    return `<section class="card rems">
+      <div class="card-head"><div><h2>Reminders</h2><span class="muted">${up.length ? 'Your phone pings you at these times, with the app closed too, once phone reminders are on.' : 'Nothing set. Tasks with a time ping you too.'}</span></div></div>
+      ${up.length ? `<ul class="plist">${up.map(r => `<li class="prow"><span class="pdiff rem-ico" aria-hidden="true">${BELL_ICO}</span><span class="pname"><b>${esc(r.text)}</b><small>${esc(when(r))}</small></span>
+        <span class="t-act"><button class="x" data-act="remDel" data-id="${r.id}" aria-label="Delete reminder ${esc(r.text)}" title="Delete">×</button></span></li>`).join('')}</ul>` : ''}
+      <form class="remform" data-form="addReminder"><input name="text" placeholder="Remind me to…" maxlength="140" required autocomplete="off" aria-label="Reminder">
+        <input type="date" name="date" value="${d >= t ? d : t}" min="${t}" required aria-label="Day"><input type="time" name="time" required aria-label="Time"><button class="btn">Add</button></form>
+    </section>`;
+  }
+  // A topic named by Tara ("Graphs", "dp") matched to one of yours.
+  const topicId = v => { const k = str(v).trim().toLowerCase(); if (!k) return ''; const t = db.topics.find(x => x.id === k || x.name.toLowerCase() === k) || db.topics.find(x => x.name.toLowerCase().includes(k) || k.includes(x.name.toLowerCase())); return t ? t.id : ''; };
   function problemLog() {
     const t = today(), ps = db.problems, topicName = id => db.topics.find(x => x.id === id)?.name || '';
     const due = ps.filter(p => p.next && p.next <= t).sort((a, b) => a.next.localeCompare(b.next));
@@ -1917,6 +1987,10 @@ ${y}`);
       if (due('nudge-diary', '21:00') && [0, 1, 2].every(n => !peek(add(t, -n)).note.trim())) { mark('nudge-diary'); notify('No diary for 3 days', 'One line about today?', `#today/${t}`, `daylog-nudge-diary-${t}`); }
       if (on('steps') && due('nudge-logsteps', '22:00') && !stepsOf(t)) { mark('nudge-logsteps'); notify("Log today's steps", 'Check your pedometer and add the number. Takes 10 seconds.', `#today/${t}/steps`, `daylog-nudge-logsteps-${t}`); }
     }
+    if (!push.sub) {
+      for (const r of db.reminders) if (r.date === t && due('rem-' + r.id, r.time)) { mark('rem-' + r.id); notify(`${her()}: ${r.text}`, `It's ${fmtClock(r.time)}`, '#today', 'daylog-rem-' + r.id); }
+      for (const k of counted(peek(t))) if (k.time && !k.done && !k.moved && due('task-' + k.id, k.time)) { mark('task-' + k.id); notify(`${her()}: ${k.text}`, `Now${k.mins ? ' · ' + fmtDur(k.mins) : ''}`, '#today', 'daylog-task-' + k.id); }
+    }
     if (!push.sub && due('night', db.settings.nightAt)) { mark('night'); if (!peek(t).review.done) notify('Night review', `${counted(peek(t)).filter(k => k.done).length} of ${counted(peek(t)).length} tasks done. Two minutes to close the day.`, '#review', 'daylog-night'); }
   }
   function appCard() {
@@ -2206,7 +2280,7 @@ ${y}`);
       if (d < from || d > add(t, 60)) continue;
       const x = peek(d), o = {};
       if (x.title) o.title = x.title;
-      const tasks = x.tasks.filter(k => !k.dropped).map(k => ({ id: k.id, text: k.text, cat: k.cat, done: k.done, ...(k.due ? { due: k.due } : {}), ...(k.mins ? { mins: k.mins } : {}), ...(k.spent ? { spentMins: k.spent } : {}), ...(k.moved ? { movedToNextDay: true } : {}) }));
+      const tasks = x.tasks.filter(k => !k.dropped).map(k => ({ id: k.id, text: k.text, cat: k.cat, done: k.done, ...(k.due ? { due: k.due } : {}), ...(k.time ? { time: k.time } : {}), ...(k.mins ? { mins: k.mins } : {}), ...(k.spent ? { spentMins: k.spent } : {}), ...(k.moved ? { movedToNextDay: true } : {}) }));
       if (tasks.length) o.tasks = tasks;
       if (x.water) o.water = x.water;
       if (x.sleep.bed || x.sleep.wake) o.sleep = x.sleep;
@@ -2232,6 +2306,8 @@ ${y}`);
       streaks: { currentDays: st.current, longestDays: st.best, noSugarDaysInARow: sugarStreak() },
       days, events: db.events.map(e => ({ id: e.id, date: e.date, ...(e.end ? { end: e.end } : {}), title: e.title, type: EVT[e.type] })),
       placements: db.apps.map(a => ({ id: a.id, company: a.company, role: a.role, status: JOB[a.status], next: a.next, nextDate: a.nextDate, applied: a.applied })),
+      reminders: db.reminders.filter(r => r.date >= t).map(r => ({ id: r.id, date: r.date, time: r.time, text: r.text })),
+      problemLog: db.problems.slice(-80).map(p => ({ id: p.id, name: p.name, difficulty: DIFF[p.diff], topic: db.topics.find(x => x.id === p.topic)?.name, revisions: p.reps, nextRevision: p.next || (p.reps >= REVISE.length ? 'mastered' : undefined) })),
       dsaTopics: db.topics.map(x => x.name), routines: db.routines.map(r => ({ text: r.text, cat: r.cat, days: r.days.map(n => WEEKDAY[n]) })),
       timetable: db.basics.map(b => ({ name: b.name, mins: b.mins, ...(b.from ? { usual: `${b.from}-${b.to}` } : {}) })),
       dietPlan: { byWeekday: Object.fromEntries(Object.entries(db.diet.week).map(([w, m]) => [WEEKDAY[w], Object.fromEntries(Object.entries(m).filter(([, v]) => v).map(([k, v]) => [MEALS[k], v]))])),
@@ -2264,6 +2340,12 @@ ${y}`);
     return Object.keys(db.days).find(d => peek(d).tasks.some(t => t.id === op.id)) || null;
   }
   const TASK_OPS = new Set(['edit_task', 'move_task', 'delete_task', 'complete_task']);
+  const WDN = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
+  // Weekdays for a repeat: a list like ["mon","wed"] or a word like "daily" / "weekdays".
+  const repeatDays = op => { const k = str(op.repeat).trim(); if (DAYSETS[k]) return DAYSETS[k];
+    const v = (Array.isArray(op.days) ? op.days : str(op.days).split(/[ ,]+/)).map(w => WDN[str(w).slice(0, 3).toLowerCase()]).filter(n => n != null);
+    return [...new Set(v)].sort((a, b) => a - b); };
+  const daysText = ds => (Object.entries(DAYSETS).find(([, v]) => v.join() === ds.join())?.[0] ? REPEAT[Object.entries(DAYSETS).find(([, v]) => v.join() === ds.join())[0]] : ds.map(n => WEEKDAY[n]).join(', '));
   // { main, where, ok } for one suggested change.
   function opView(op) {
     const a = op.action, txt = s => str(s).trim();
@@ -2272,7 +2354,7 @@ ${y}`);
       if (!t) return { main: txt(op.text) || 'A task', where: "Can't find this task any more", ok: false };
       if (a === 'edit_task') {
         const parts = [txt(op.text) && txt(op.text) !== t.text ? `rename to "${txt(op.text)}"` : '', CATS[op.cat] && op.cat !== t.cat ? CATS[op.cat] : '',
-          op.due === 'none' ? 'no due date' : okDate(op.due) ? 'due ' + nice(op.due) : '', okMins(op.mins) ? op.mins + ' min' : ''].filter(Boolean);
+          op.due === 'none' ? 'no due date' : okDate(op.due) ? 'due ' + nice(op.due) : '', okMins(op.mins) ? op.mins + ' min' : '', op.time === 'none' ? 'no time' : okClock(op.time) ? 'at ' + fmtClock(op.time) : ''].filter(Boolean);
         return { main: t.text, where: `Change (${short(d)}): ${parts.join(', ') || 'nothing'}`, ok: parts.length > 0 };
       }
       if (a === 'move_task') return { main: t.text, where: okDate(op.to) ? `Move · ${short(d)} → ${nice(op.to)}` : 'Move · no new day given', ok: okDate(op.to) && op.to !== d };
@@ -2280,7 +2362,13 @@ ${y}`);
       return { main: t.text, where: `${op.done === false ? 'Mark not done' : 'Mark done'} · ${short(d)}`, ok: true };
     }
     switch (a) {
-      case 'add_task': return { main: txt(op.text), where: `Add task · ${dOk(op.date)}${okDate(op.due) ? ' · due ' + nice(op.due) : ''} · ${CATS[op.cat] || 'Personal'}`, ok: okDate(op.date) && !!txt(op.text) };
+      case 'add_task': return { main: txt(op.text), where: `Add task · ${dOk(op.date)}${okClock(op.time) ? ' at ' + fmtClock(op.time) : ''}${okDate(op.due) ? ' · due ' + nice(op.due) : ''} · ${CATS[op.cat] || 'Personal'}`, ok: okDate(op.date) && !!txt(op.text) };
+      case 'add_block': return { main: txt(op.title), where: `Time block · ${dOk(op.date)} · ${okClock(op.from) ? fmtClock(op.from) : '?'}–${okClock(op.until) ? fmtClock(op.until) : '?'}`, ok: okDate(op.date) && !!txt(op.title) && okClock(op.from) && okClock(op.until) && op.from !== op.until };
+      case 'add_routine': { const ds = repeatDays(op); return { main: txt(op.text), where: `Repeats · ${ds.length ? daysText(ds) : 'no days given'}${okClock(op.time) ? ' at ' + fmtClock(op.time) : ''} · ${CATS[op.cat] || 'Personal'}`, ok: !!txt(op.text) && ds.length > 0 }; }
+      case 'add_reminder': return { main: txt(op.text), where: `Reminder · ${dOk(op.date)} at ${okClock(op.time) ? fmtClock(op.time) : '?'}`, ok: okDate(op.date) && okClock(op.time) && !!txt(op.text) };
+      case 'delete_reminder': { const r = db.reminders.find(k => k.id === op.id); return r ? { main: r.text, where: `Delete reminder · ${nice(r.date)} ${fmtClock(r.time)}`, ok: true } : { main: txt(op.text) || 'A reminder', where: "Can't find this reminder any more", ok: false }; }
+      case 'log_problem': return { main: txt(op.title), where: `Problem log · ${DIFF[op.diff] || 'Medium'}${db.topics.find(x => x.id === topicId(op.topic))?.name ? ' · ' + db.topics.find(x => x.id === topicId(op.topic)).name : ''} · first revision ${nice(add(today(), REVISE[0]))}`, ok: !!txt(op.title) };
+      case 'revise_problem': { const p = db.problems.find(k => k.id === op.id); return p ? { main: p.name, where: 'Problem log · mark revised', ok: true } : { main: txt(op.title) || 'A problem', where: "Can't find this problem", ok: false }; }
       case 'add_deadline': return { main: txt(op.title), where: `Deadline board · ${dOk(op.date)} · ${op.type === 'eval' ? EVT.eval : EVT.deadline}`, ok: okDate(op.date) && !!txt(op.title) };
       case 'add_event': return { main: txt(op.title), where: `Calendar · ${dOk(op.date)}${okDate(op.end) ? ' – ' + nice(op.end) : ''} · ${EVT[op.type] && !['deadline', 'eval'].includes(op.type) ? EVT[op.type] : EVT.other}`, ok: okDate(op.date) && !!txt(op.title) };
       case 'delete_event': { const e = db.events.find(k => k.id === op.id); return e ? { main: e.title, where: `Delete from calendar · ${nice(e.date)}`, ok: true } : { main: txt(op.title) || 'An event', where: "Can't find this event any more", ok: false }; }
@@ -2309,6 +2397,7 @@ ${y}`);
         if (CATS[op.cat]) t.cat = op.cat;
         if (op.due === 'none') delete t.due; else if (okDate(op.due)) t.due = op.due;
         if (okMins(op.mins)) t.mins = op.mins;
+        if (op.time === 'none') delete t.time; else if (okClock(op.time)) t.time = op.time;
         return true;
       }
       if (a === 'delete_task') { const x = day(d); x.tasks = dropWhere(x.tasks, k => k.id !== t.id); return true; }
@@ -2327,7 +2416,21 @@ ${y}`);
       return true;
     }
     switch (a) {
-      case 'add_task': { const t = cleanTask({ id: uid(), text: txt(op.text).slice(0, 200), cat: op.cat, due: op.due, mins: op.mins }, 0); if (!t?.text) return false; day(op.date).tasks.push(t); return true; }
+      case 'add_task': { const t = cleanTask({ id: uid(), text: txt(op.text).slice(0, 200), cat: op.cat, due: op.due, mins: op.mins, time: op.time }, 0); if (!t?.text) return false; day(op.date).tasks.push(t); return true; }
+      case 'add_block': { const y = day(op.date); y.blocks = [...y.blocks, { id: 'x' + uid(), name: txt(op.title).slice(0, 40), from: op.from, to: op.until }].slice(0, 12); return true; }
+      case 'add_routine': {
+        const ds = repeatDays(op); if (!ds.length) return false;
+        const r = cleanRoutines([{ id: uid(), text: txt(op.text).slice(0, 140), cat: op.cat, days: ds, start: today(), mins: op.mins, time: op.time }])[0]; if (!r) return false;
+        db.routines.push(r); applyRoutines(today());
+        return true;
+      }
+      case 'add_reminder': { const r = cleanReminders([{ id: 'r' + uid(), text: op.text, date: op.date, time: op.time }])[0]; if (!r) return false; db.reminders.push(r); return true; }
+      case 'delete_reminder': { const n = db.reminders.length; db.reminders = dropWhere(db.reminders, k => k.id !== op.id); return db.reminders.length < n; }
+      case 'log_problem': { const topic = topicId(op.topic);
+        db.problems.push({ id: 'p' + uid(), name: txt(op.title).slice(0, 100), diff: pick(op.diff, DIFF) || 'medium', reps: 0, added: today(), next: add(today(), REVISE[0]),
+          ...(cleanUrl(op.link) ? { link: cleanUrl(op.link) } : {}), ...(topic ? { topic } : {}) }); return true; }
+      case 'revise_problem': { if (!db.problems.some(k => k.id === op.id)) return false; revised(op.id);
+        for (const y of Object.values(db.days)) for (const t of y.tasks || []) if (t.pid === op.id && !t.done && !t.moved && !t.dropped) t.done = true; return true; }
       case 'add_deadline': case 'add_event': {
         const type = a === 'add_deadline' ? (op.type === 'eval' ? 'eval' : 'deadline') : (['holiday', 'home', 'other'].includes(op.type) ? op.type : 'other');
         const e = cleanEvents([{ id: uid(), date: op.date, end: a === 'add_event' ? op.end : '', title: txt(op.title).slice(0, 140), type }])[0];
@@ -2492,7 +2595,7 @@ ${y}`);
     try {
       const res = await fetch('/api/assistant', {
         method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-        body: JSON.stringify({ messages: chatHistory(), data: chatData(), buddy: her(), memories: db.memories.map(m => m.text), today: today(), weekday: WEEKDAY[wdOf(today())], voice: voice.mode !== 'text',
+        body: JSON.stringify({ messages: chatHistory(), data: chatData(), buddy: her(), memories: db.memories.map(m => m.text), today: today(), weekday: WEEKDAY[wdOf(today())], now: `${pad(new Date().getHours())}:${pad(new Date().getMinutes())}`, voice: voice.mode !== 'text',
           spendCats: [...new Set([...Object.keys(SPEND), ...db.spend.map(e => e.cat)])],
           images: imgs.map(u => ({ media_type: 'image/jpeg', data: u.split(',')[1] || '' })) }),
       });
@@ -2900,6 +3003,7 @@ ${y}`);
     },
     probDel({ id }) { const p = db.problems.find(k => k.id === id); if (!p || !confirm(`Remove "${p.name}" from your problem log?`)) return; db.problems = dropWhere(db.problems, k => k.id !== id); commit(); },
     probAll() { state.pall = !state.pall; render(); },
+    remDel({ id }) { db.reminders = dropWhere(db.reminders, r => r.id !== id); commit(); },
     ttab({ v }) { state.ttab = v; render(); },
     statPeriod({ v }) { state.sp = v; render(); },
     briefed() { day(today()).briefed = true; commit(); toast(peek(today()).focus ? `Today's focus: ${peek(today()).focus}` : 'Have a good day'); },
@@ -3137,12 +3241,13 @@ ${y}`);
       const t = findTask(d, id), text = f.text.value.trim(); if (!t || !text) return;
       t.text = text; t.cat = f.cat.value in CATS ? f.cat.value : t.cat;
       if (okDate(f.due.value)) t.due = f.due.value; else delete t.due;
+      if (f.time && okClock(f.time.value)) t.time = f.time.value; else if (f.time) delete t.time;
       if (okMins(+f.mins.value)) t.mins = +f.mins.value; else delete t.mins;
       if (f.closest('form').hasAttribute('data-topic') && db.topics.some(k => k.id === f.topic.value)) t.topic = f.topic.value; else delete t.topic;
       const sv = Math.round(+f.solved.value); if (sv > 0 && sv <= 500) t.solved = sv; else delete t.solved;
       const r = routineOf(t), key = f.rep.value;
       if (r && key === '') { db.routines = dropWhere(db.routines, k => k !== r); dropFuture(r.id); delete t.rid; toast('Stopped repeating'); }
-      else if (r) { r.text = t.text; r.cat = t.cat; if (t.mins) r.mins = t.mins; else delete r.mins; if (DAYSETS[key]) r.days = DAYSETS[key]; }
+      else if (r) { r.text = t.text; r.cat = t.cat; if (t.mins) r.mins = t.mins; else delete r.mins; if (t.time) r.time = t.time; else delete r.time; if (DAYSETS[key]) r.days = DAYSETS[key]; }
       else if (DAYSETS[key]) { delete t.rid; makeRoutine(t, key, d); toast(`Repeats ${REPEAT[key].toLowerCase()}`); }
       // keep the copy that was carried to tomorrow in step with the original
       if (t.moved) day(add(d, 1)).tasks.filter(k => k.src === id).forEach(k => { k.text = t.text; k.cat = t.cat; if (t.due) k.due = t.due; else delete k.due; if (t.mins) k.mins = t.mins; else delete k.mins; });
@@ -3169,6 +3274,18 @@ ${y}`);
     editSpend(f, { id }) {
       const e = db.spend.find(k => k.id === id), v = readSpend(f); if (!e || !v) return;
       Object.assign(e, v); if (!e.sub) delete e.sub; if (!e.worth) delete e.worth; state.sedit = null; state.smonth = v.date.slice(0, 7); commit();
+    },
+    addTimed(f, { d }) {
+      const text = f.text.value.trim(), time = f.time.value; if (!text || !okClock(time)) return;
+      const t = cleanTask({ id: uid(), text: text.slice(0, 140), cat: f.cat.value, time, mins: +f.mins.value }, 0); if (!t) return;
+      day(d).tasks.push(t); state.focus = `form[data-form="addTimed"][data-d="${d}"] [name="text"]`; commit();
+      toast(`${t.text} at ${fmtClock(time)}${push.sub ? '. I\'ll ping you then.' : ''}`);
+    },
+    addReminder(f) {
+      const text = f.text.value.trim(), date = f.date.value, time = f.time.value;
+      if (!text || !okDate(date) || !okClock(time)) return;
+      db.reminders.push({ id: 'r' + uid(), text: text.slice(0, 140), date, time }); commit();
+      toast(`I'll remind you ${date === today() ? 'today' : nice(date)} at ${fmtClock(time)}${push.sub ? '' : '. Turn on phone reminders in Settings so it arrives with the app closed'}`);
     },
     addProblem(f) {
       const name = f.name.value.trim(); if (!name) return;
@@ -3257,6 +3374,7 @@ ${y}`);
   const I = {
     title: (el, { d }) => { day(d).title = el.value.trim(); },
     desc: (el, { d }) => { day(d).desc = el.value; },
+    taskTime: (el, { d, k }) => { const t = findTask(d, k); if (!t || !okClock(el.value)) return 'local'; t.time = el.value; save(); setTimeout(render, 0); return 'local'; },
     famLabel: (el, { k }) => {
       const r = (fam.mine || []).find(v => v.code === k); if (!r) return 'local';
       r.label = el.value.trim().slice(0, 30); clearTimeout(fam.labelT);
@@ -3422,7 +3540,7 @@ ${y}`);
     return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
   };
   const metaDoc = x => ({ settings: x.settings, plan: x.plan, events: x.events, routines: x.routines, apps: x.apps, topics: x.topics, weeks: x.weeks, basics: x.basics, diet: x.diet,
-    goals: x.goals, challenges: x.challenges, letters: x.letters, books: x.books, future: x.future, gone: x.gone, problems: x.problems });
+    goals: x.goals, challenges: x.challenges, letters: x.letters, books: x.books, future: x.future, gone: x.gone, problems: x.problems, reminders: x.reminders });
   const BLANK_META = hash(metaDoc(blankDb()));
   // Rows: meta, day:DATE, thumb:DATE, photo:DATE:ID, private:DATE (private rows are never readable by family).
   const isThumb = k => k.startsWith('thumb:'), isPhoto = k => k.startsWith('photo:'), isSpend = k => k.startsWith('private:spend:'), TARA_KEY = 'private:tara', isTara = k => k === TARA_KEY, isPriv = k => k.startsWith('private:') && !isSpend(k) && !isTara(k);
@@ -3449,7 +3567,7 @@ ${y}`);
     if (k !== 'meta') { if (okDate(k.slice(4)) && v && typeof v === 'object') db.days[k.slice(4)] = v; return; }
     v = obj(v); db.settings = cleanSettings(v.settings); db.plan = cleanPlan(v.plan); db.events = cleanEvents(v.events);
     db.routines = cleanRoutines(v.routines); db.apps = cleanApps(v.apps); db.topics = cleanTopics(v.topics); db.weeks = cleanWeeks(v.weeks); db.basics = cleanBasics(v.basics); db.diet = cleanDiet(v.diet);
-    db.goals = cleanGoals(v.goals); db.challenges = cleanChallenges(v.challenges); db.letters = cleanLetters(v.letters); db.books = cleanBooks(v.books); db.future = cleanFuture(v.future); db.gone = cleanGone(v.gone); db.problems = cleanProblems(v.problems);
+    db.goals = cleanGoals(v.goals); db.challenges = cleanChallenges(v.challenges); db.letters = cleanLetters(v.letters); db.books = cleanBooks(v.books); db.future = cleanFuture(v.future); db.gone = cleanGone(v.gone); db.problems = cleanProblems(v.problems); db.reminders = cleanReminders(v.reminders);
   };
   const delDoc = k => { if (isThumb(k)) setThumb(k.slice(6), null); else if (isPhoto(k)) setPhoto(k.slice(6), null); else if (isSpend(k)) setSpend(k.slice(14), []); else if (isTara(k)) db.memories = []; else if (isPriv(k)) delete db.priv[k.slice(8)]; else if (k !== 'meta') delete db.days[k.slice(4)]; };
 
@@ -3527,12 +3645,12 @@ ${y}`);
             const tids = new Set(db.topics.map(x => x.id));
             (Array.isArray(r?.topics) ? cleanTopics(r.topics) : []).forEach(x => { if (!tids.has(x.id)) db.topics.push(x); });
             for (const [k, w] of Object.entries(cleanWeeks(r?.weeks))) if (!db.weeks[k]) db.weeks[k] = w;
-            for (const [key, clean] of [['goals', cleanGoals], ['challenges', cleanChallenges], ['books', cleanBooks], ['future', cleanFuture], ['problems', cleanProblems]]) {
+            for (const [key, clean] of [['goals', cleanGoals], ['challenges', cleanChallenges], ['books', cleanBooks], ['future', cleanFuture], ['problems', cleanProblems], ['reminders', cleanReminders]]) {
               const have = new Set(db[key].map(x => x.id)); clean(r?.[key]).forEach(x => { if (!have.has(x.id)) db[key].push(x); });
             }
             for (const [k, l] of Object.entries(cleanLetters(r?.letters))) if (!db.letters[k]) db.letters[k] = l;
             for (const [id, d] of Object.entries(cleanGone(r?.gone))) if (!db.gone[id]) db.gone[id] = d;
-            for (const key of ['events', 'routines', 'apps', 'topics', 'basics', 'goals', 'challenges', 'books', 'future', 'problems']) if (Array.isArray(db[key])) db[key] = db[key].filter(x => !db.gone[x.id]);
+            for (const key of ['events', 'routines', 'apps', 'topics', 'basics', 'goals', 'challenges', 'books', 'future', 'problems', 'reminders']) if (Array.isArray(db[key])) db[key] = db[key].filter(x => !db.gone[x.id]);
             changed = true;
           }
           else if (k.startsWith('day:') && remote.has(k) && sh[k] !== rh && loc !== undefined) {   // the same day changed here and on another device: keep both

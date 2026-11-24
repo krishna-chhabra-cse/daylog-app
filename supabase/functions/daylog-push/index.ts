@@ -11,7 +11,8 @@
 //
 // Reminders: at each meal's start time, that weekday's menu from the diet plan plus the rule (e.g. "No sugar");
 // at the check-in time, "No sugar today?" if the day isn't ticked yet; the morning plan and night review at the times in
-// Settings; water every 2 hours (10 am-8 pm) until the goal; a streak saver at 9 pm. Times follow each phone's time zone.
+// Settings; water every 2 hours (10 am-8 pm) until the goal; a streak saver at 9 pm; a ping when a task with a time is due;
+// one-off reminders ("remind me at 5 to call Mom"). Times follow each phone's time zone.
 //
 // Secrets (Supabase -> Edge Functions -> Secrets): VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY. SUPABASE_URL and the
 // server key are provided by Supabase.
@@ -123,6 +124,15 @@ async function dueFor(userId: string, meta: any, tz: string): Promise<{ date: st
       notes.push({ slot: "night", title: `${her}: time to close the day 🌙`, url: "#review",
         body: c.length ? `${c.filter((t: any) => t.done).length} of ${c.length} tasks done. Two minutes for your night review?` : "Two minutes for your night review?" });
     }
+  }
+  // Tasks scheduled for a time today, and one-off reminders: each at its time, once.
+  const durText = (m: number) => (m < 60 ? `${m} min` : m % 60 ? `${Math.floor(m / 60)} hr ${m % 60} min` : `${m / 60} hr`);
+  const timed = openTasks(await today()).filter((t: any) => okClock(t.time) && dueAt(t.time) && /^[\w-]{1,24}$/.test(String(t.id)));
+  for (const t of timed) notes.push({ slot: "task-" + t.id, title: `${her}: ${str(t.text).slice(0, 80)}`, url: "#today",
+    body: `It's ${pretty(t.time)}${Number(t.mins) > 0 ? " · " + durText(Number(t.mins)) : ""}. Ready? 💪` });
+  for (const r of Array.isArray(meta?.reminders) ? meta.reminders : []) {
+    if (r?.date === now.date && okClock(r.time) && dueAt(r.time) && str(r.text) && /^[\w-]{1,24}$/.test(String(r.id)))
+      notes.push({ slot: "rem-" + r.id, title: `${her}: ${str(r.text).slice(0, 80)}`, body: `Reminder for ${pretty(r.time)} ⏰`, url: "#today" });
   }
   // Nudges (Settings -> Nudges): low steps at 6 pm, a deadline in 1-2 days at 8 pm, no diary for 3 days at 9 pm,
   // "log today's steps" at 10 pm if none are saved yet, water every 2 hours until the goal, and a streak saver at 9 pm.

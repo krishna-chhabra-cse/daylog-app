@@ -2319,9 +2319,27 @@ ${y}`);
   const CHAT_KEY = 'daylog.chat', VOICE_KEY = 'daylog.voice', MAX_AI_IMGS = 4;
   const PACE = { calm: 0.95, normal: 1.04, quick: 1.12 };          // how fast she speaks (ElevenLabs speed)
   const okMsg = x => x && (x.role === 'user' || x.role === 'assistant') && typeof x.content === 'string';
+  // The chat syncs with your other devices as one private row ("private:chat"), which family can never read.
+  // Every message has an id and a time, so two devices' chats merge in order; "cleared" hides everything older (New chat).
+  const CHAT_MAX = 60;
+  const stampMsgs = list => list.map((m, i) => ({ ...m, id: typeof m.id === 'string' && /^[\w-]{1,24}$/.test(m.id) ? m.id : 'c' + uid() + i, at: Number.isFinite(m.at) ? m.at : Date.now() - (list.length - i) }));
+  const cleanChat = (v, cleared) => stampMsgs((Array.isArray(v) ? v : []).filter(okMsg)).filter(m => m.at > (cleared || 0)).sort((a, b) => a.at - b.at).slice(-CHAT_MAX);
   const chat = (() => { let m = []; try { m = JSON.parse(localStorage.getItem(CHAT_KEY) || '[]'); } catch { m = []; }
-    return { msgs: (Array.isArray(m) ? m : []).filter(okMsg).slice(-40), busy: false, err: '', text: '', left: null, imgs: [], undo: null, listening: false, tap: null, phone: new Set() }; })();
-  const saveChat = () => { try { localStorage.setItem(CHAT_KEY, JSON.stringify(chat.msgs.slice(-40))); } catch { /* this visit only */ } };
+    const cleared = Number(m?.cleared) || 0;
+    return { msgs: cleanChat(Array.isArray(m) ? m : m?.msgs, cleared), cleared, busy: false, err: '', text: '', left: null, imgs: [], undo: null, listening: false, tap: null, phone: new Set() }; })();
+  const saveChatLocal = () => { try { localStorage.setItem(CHAT_KEY, JSON.stringify({ msgs: chat.msgs, cleared: chat.cleared })); } catch { /* this visit only */ } };
+  const saveChat = () => {
+    chat.msgs = stampMsgs(chat.msgs).slice(-CHAT_MAX);
+    try { localStorage.setItem(CHAT_KEY, JSON.stringify({ msgs: chat.msgs, cleared: chat.cleared })); } catch { /* this visit only */ }
+    touch();
+  };
+  // Two devices' chats: every message from both, in time order. For the same message, the side where its
+  // suggested changes were applied or skipped wins over one still waiting.
+  const mergeChat = (a, b, cleared) => {
+    const by = new Map();
+    for (const m of [...a, ...b]) { const o = by.get(m.id); if (!o || (o.state === 'open' && m.state && m.state !== 'open')) by.set(m.id, m); }
+    return cleanChat([...by.values()], cleared);
+  };
   // Per-device voice settings: how replies come back, what the mic listens for, and the ElevenLabs voice.
   const voice = (() => { let v = {}; try { v = JSON.parse(localStorage.getItem(VOICE_KEY) || '{}') || {}; } catch { v = {}; }
     return { mode: ['text', 'voice', 'both'].includes(v.mode) ? v.mode : 'text', lang: v.lang === 'hi-IN' ? 'hi-IN' : 'en-IN', id: typeof v.id === 'string' ? v.id.slice(0, 40) : '', pace: Object.hasOwn(PACE, v.pace) ? v.pace : 'normal' }; })();
@@ -3104,7 +3122,7 @@ ${y}`);
     nudgeToggle() { db.settings.nudges = !db.settings.nudges; commit(); },
     trendPick({ v }) { state.tm = v; render(); },
     askIdea({ q }) { askSend(q); },
-    askClear() { stopSpeaking(); chat.tap = null; chat.phone = new Set(); chat.msgs = []; chat.err = ''; chat.left = null; chat.undo = null; chat.imgs = []; saveChat(); render(); },
+    askClear() { stopSpeaking(); chat.tap = null; chat.phone = new Set(); chat.msgs = []; chat.cleared = Date.now(); chat.err = ''; chat.left = null; chat.undo = null; chat.imgs = []; saveChat(); render(); },
     aiMic() { micToggle(); },
     aiMode({ v }) { if (!['text', 'voice', 'both'].includes(v)) return; voice.mode = v; saveVoice(); if (v === 'text') stopSpeaking(); render(); },
     memForget({ id }) { db.memories = dropWhere(db.memories, m => m.id !== id); commit(); },
@@ -3626,7 +3644,7 @@ ${y}`);
     goals: x.goals, challenges: x.challenges, letters: x.letters, books: x.books, future: x.future, gone: x.gone, problems: x.problems, reminders: x.reminders });
   const BLANK_META = hash(metaDoc(blankDb()));
   // Rows: meta, day:DATE, thumb:DATE, photo:DATE:ID, private:DATE (private rows are never readable by family).
-  const isThumb = k => k.startsWith('thumb:'), isPhoto = k => k.startsWith('photo:'), isSpend = k => k.startsWith('private:spend:'), TARA_KEY = 'private:tara', isTara = k => k === TARA_KEY, isPriv = k => k.startsWith('private:') && !isSpend(k) && !isTara(k);
+  const isThumb = k => k.startsWith('thumb:'), isPhoto = k => k.startsWith('photo:'), isSpend = k => k.startsWith('private:spend:'), TARA_KEY = 'private:tara', isTara = k => k === TARA_KEY, CHAT_ROW = 'private:chat', isChat = k => k === CHAT_ROW, isPriv = k => k.startsWith('private:') && !isSpend(k) && !isTara(k) && !isChat(k);
   // Expenses: one row per month ("private:spend:2026-11"). A month that has synced once keeps its row even when emptied,
   // so a row missing from the server never means "deleted" and is simply uploaded again.
   const okMonth = m => /^\d{4}-(0[1-9]|1[0-2])$/.test(m);
@@ -3635,17 +3653,20 @@ ${y}`);
   const setSpend = (m, items) => { if (okMonth(m)) db.spend = [...db.spend.filter(e => !e.date.startsWith(m + '-')), ...cleanSpend(items).filter(e => e.date.startsWith(m + '-'))]; };
   const syncable = k => (!isThumb(k) && !isPhoto(k)) || !!idb.db;          // without IndexedDB we never touch images on the server
   const docKeys = () => ['meta', ...Object.keys(db.days).map(d => 'day:' + d), ...Object.keys(thumbs).map(d => 'thumb:' + d),
-    ...Object.keys(photos).map(k => 'photo:' + k), ...Object.keys(db.priv).map(d => 'private:' + d), ...spendKeys(), ...(db.memories.length || meta.shadow[TARA_KEY] != null ? [TARA_KEY] : [])].filter(syncable);
+    ...Object.keys(photos).map(k => 'photo:' + k), ...Object.keys(db.priv).map(d => 'private:' + d), ...spendKeys(), ...(db.memories.length || meta.shadow[TARA_KEY] != null ? [TARA_KEY] : []),
+    ...(chat.msgs.length || chat.cleared || meta.shadow[CHAT_ROW] != null ? [CHAT_ROW] : [])].filter(syncable);
   const getDoc = k => (k === 'meta' ? metaDoc(db) : isThumb(k) ? (thumbs[k.slice(6)] ? { img: thumbs[k.slice(6)] } : undefined)
     : isPhoto(k) ? (photos[k.slice(6)] ? { img: photos[k.slice(6)] } : undefined)
     : isSpend(k) ? (spendIn(k.slice(14)).length || meta.shadow[k] != null ? spendDoc(k.slice(14)) : undefined)
     : isTara(k) ? (db.memories.length || meta.shadow[k] != null ? { items: db.memories } : undefined)
+    : isChat(k) ? (chat.msgs.length || chat.cleared || meta.shadow[k] != null ? { msgs: chat.msgs, cleared: chat.cleared } : undefined)
     : isPriv(k) ? (db.priv[k.slice(8)] ? { text: db.priv[k.slice(8)] } : undefined) : db.days[k.slice(4)]);
   const setDoc = (k, v) => {
     if (isThumb(k)) return setThumb(k.slice(6), v?.img);
     if (isPhoto(k)) return setPhoto(k.slice(6), v?.img);
     if (isSpend(k)) return setSpend(k.slice(14), v?.items);
     if (isTara(k)) { db.memories = cleanMemories(v?.items); return; }
+    if (isChat(k)) { if (chat.busy) return; chat.cleared = Number(v?.cleared) || 0; chat.msgs = cleanChat(v?.msgs, chat.cleared); chat.undo = null; saveChatLocal(); return; }
     if (isPriv(k)) { const d = k.slice(8), t = v?.text; if (okDate(d)) { if (typeof t === 'string' && t.trim()) db.priv[d] = t.slice(0, 20000); else delete db.priv[d]; } return; }
     if (k !== 'meta') { if (okDate(k.slice(4)) && v && typeof v === 'object') db.days[k.slice(4)] = v; return; }
     v = obj(v); db.settings = cleanSettings(v.settings); db.plan = cleanPlan(v.plan); db.events = cleanEvents(v.events);
@@ -3743,6 +3764,9 @@ ${y}`);
             const ids = new Set(loc.items.map(e => e.id));
             setSpend(k.slice(14), [...loc.items, ...cleanSpend(r?.items).filter(e => !ids.has(e.id) && !db.gone[e.id])]); sh[k] = rh; changed = true;
           }
+          else if (isChat(k) && remote.has(k) && sh[k] !== rh && loc !== undefined) {   // talked to her on both devices: keep every message
+            if (!chat.busy) { chat.cleared = Math.max(chat.cleared || 0, Number(r?.cleared) || 0); chat.msgs = mergeChat(chat.msgs, cleanChat(r?.msgs, 0), chat.cleared); chat.undo = null; saveChatLocal(); sh[k] = rh; changed = true; }
+          }
           else if (isTara(k) && remote.has(k) && sh[k] !== rh && loc !== undefined) {   // both devices learned something: keep every note
             const ids = new Set(db.memories.map(m => m.id));
             db.memories = cleanMemories([...db.memories, ...cleanMemories(r?.items).filter(m => !ids.has(m.id) && !db.gone[m.id])]); sh[k] = rh; changed = true;
@@ -3752,7 +3776,7 @@ ${y}`);
           }
           seen[k] = at.get(k);
         } else if (sh[k] != null) {                                   // was synced before, now gone from the server
-          if (!dirty && !isSpend(k) && !isTara(k)) { delDoc(k); changed = true; }
+          if (!dirty && !isSpend(k) && !isTara(k) && !isChat(k)) { delDoc(k); changed = true; }
           delete sh[k]; delete seen[k];
         }
       }

@@ -406,7 +406,8 @@ ${y}`);
     if (v === 'join') { const c = rest[0]; if (/^[0-9a-f]{32}$/.test(c || '')) { state.join = c; try { localStorage.setItem(JOIN_KEY, c); } catch { /* used this visit */ } } return true; }
     if (v === 'family') { state.fday = okDate(rest[0]) ? rest[0] : null; return true; }
     // #settings/account (from Tara when signed out, say) opens that group and scrolls to it.
-    if (v === 'settings' && SGROUPS[rest[0]]) { setGroup(rest[0], true); state.jump = `[data-sgroup="${rest[0]}"]`; }
+    // Jump to the header, not the whole group: centring a tall open group would push its header off the top.
+    if (v === 'settings' && SGROUPS[rest[0]]) { setGroup(rest[0], true); state.jump = `[data-sgroup="${rest[0]}"] > summary`; }
     if (v === 'plan') { state.ptab = PTABS[rest[0]] ? rest[0] : 'calendar'; state.dsa = state.ptab === 'placements' && has('dsa'); }
     if (v === 'insights') {
       state.itab = ITABS[rest[0]] ? rest[0] : 'overview';
@@ -897,7 +898,7 @@ ${y}`);
         <label><span>To</span><input type="time" name="to" required></label>
         <button class="btn">Add</button></form>` : ''}
       ${over ? `<p class="warnline">That adds up to ${fmtT(DAY_MIN + over)}. A day only has 24 hours, so the chart trims the last ${fmtT(over)}.</p>` : ''}
-      ${edit ? `<p class="muted small">Sleep comes from your sleep log. Task time comes from each task's duration and the focus timer. Tap a basic to set when it happens: only today, every same weekday, or every day. Use − and + to change it for this day only; set your usual hours in <a class="link" href="#settings">Settings</a>.</p>` : ''}
+      ${edit ? `<p class="muted small">Sleep comes from your sleep log. Task time comes from each task's duration and the focus timer. Tap a basic to set when it happens: only today, every same weekday, or every day. Use − and + to change it for this day only; set your usual hours in <a class="link" href="#settings/track">Settings</a>.</p>` : ''}
     </section>`;
   }
   function avgTimeCard(days) {
@@ -1393,7 +1394,7 @@ ${y}`);
     </section>
 
     <button class="btn big" data-act="finish" data-d="${d}">${x.review.done ? 'Update night review' : 'Finish night review'}</button>
-    ${famShared() ? '<p class="muted small rv-note">Your family sees this day once it’s finished. Private notes stay private.</p>' : ''}`;
+    ${famShared() ? '<p class="muted small rv-note">Your family can see this day as you log it. Private notes stay private.</p>' : ''}`;
   }
   // Someone has accepted an invite and can read your days.
   const famShared = () => !!fam.mine?.some(r => r.viewer_id);

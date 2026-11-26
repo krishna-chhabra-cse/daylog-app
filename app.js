@@ -239,7 +239,10 @@
   }
   let db = load();
   const on = k => !db.settings.off.includes(k);
-  const persist = () => { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch { toast('Could not save — storage is full or blocked'); } };
+  // A tab that was signed in but whose sync record is gone was wiped by another tab (sign-out or account switch):
+  // never write its old account's days back. meta is declared further down; the try covers any call before that.
+  const wipedHere = () => { try { return !!meta.uid && localStorage.getItem(SKEY) === null; } catch { return false; } };
+  const persist = () => { if (wipedHere()) return; try { localStorage.setItem(KEY, JSON.stringify(db)); } catch { toast('Could not save — storage is full or blocked'); } };
   const save = () => { persist(); touch(); };
 
   // Thumbnails and photos are images, so they live in IndexedDB instead of localStorage.
@@ -2686,10 +2689,12 @@ ${y}`);
       const speech = typeof out.speech === 'string' ? out.speech.slice(0, 700) : '';    // the same reply, written to be read aloud
       const learned = remember(out.remember);
       chat.msgs.push({ role: 'assistant', content: reply, ...(speech ? { speech } : {}), ...(learned.length ? { learned } : {}), ...(MODEL_NAME[out.model] ? { model: out.model } : {}), ...(ops.length ? { ops, off: [], state: 'open' } : {}) });
-      chat.left = Number.isFinite(out.left) ? out.left : null; saveChat();
+      // Not busy any more before saving: the save starts the sync that merges what other devices sent meanwhile.
+      chat.left = Number.isFinite(out.left) ? out.left : null; chat.busy = false; saveChat();
       if (voice.mode !== 'text') say(speech || reply, chat.msgs.length - 1);
     } catch (err) {
       chat.err = navigator.onLine === false ? 'You are offline.' : err.message;
+      chat.busy = false;
       chat.text = chat.msgs.pop()?.content || q; chat.imgs = imgs; saveChat();      // give the message back so it can be sent again
     }
     chat.busy = false; render(); scrollChat();
@@ -3626,10 +3631,17 @@ ${y}`);
   const SKEY = 'daylog.sync', TABLE = 'daylog_docs';
   const SDK = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js';
   const cfg = window.DAYLOG_CONFIG || {};
-  const sync = { on: !!(cfg.supabaseUrl && cfg.supabaseAnonKey), client: null, user: null, status: 'off', msg: '', busy: false, again: false, timer: 0, last: 0 };
+  const sync = { on: !!(cfg.supabaseUrl && cfg.supabaseAnonKey), client: null, user: null, status: 'off', msg: '', busy: false, again: false, timer: 0, last: 0, wiping: false };
   let meta = (() => { try { return JSON.parse(localStorage.getItem(SKEY)) || {}; } catch { return {}; } })();
   meta = { uid: meta.uid || null, shadow: meta.shadow || {}, at: meta.at || {} };
-  const saveMeta = () => { try { localStorage.setItem(SKEY, JSON.stringify(meta)); } catch { /* retried next sync */ } };
+  // While this device is being cleared for another account, nothing may write the old account's sync record back.
+  const saveMeta = () => { if (sync.wiping) return; try { localStorage.setItem(SKEY, JSON.stringify(meta)); } catch { /* retried next sync */ } };
+  // Whose days this device holds, kept apart from the sync record so a wiped or half-written record can't hide it.
+  const OWNER_KEY = 'daylog.owner';
+  const readOwner = () => { try { return localStorage.getItem(OWNER_KEY); } catch { return null; } };
+  const saveOwner = id => { try { localStorage.setItem(OWNER_KEY, id); } catch { /* meta.uid still guards */ } };
+  // Another tab signed out or switched account and cleared this device: reload so this tab drops the old days too.
+  window.addEventListener('storage', e => { if ((e.key === KEY || e.key === SKEY || e.key === null) && e.newValue === null) location.reload(); });
 
   const sortKeys = v => Array.isArray(v) ? v.map(sortKeys)
     : v && typeof v === 'object' ? Object.keys(v).sort().reduce((o, k) => { if (v[k] !== undefined) o[k] = sortKeys(v[k]); return o; }, {}) : v;
@@ -3640,11 +3652,22 @@ ${y}`);
     b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
     return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
   };
+  // Letters to future you and the weekly coach letters are not in meta: family can read meta, so they live in "private:growth".
   const metaDoc = x => ({ settings: x.settings, plan: x.plan, events: x.events, routines: x.routines, apps: x.apps, topics: x.topics, weeks: x.weeks, basics: x.basics, diet: x.diet,
-    goals: x.goals, challenges: x.challenges, letters: x.letters, books: x.books, future: x.future, gone: x.gone, problems: x.problems, reminders: x.reminders });
+    goals: x.goals, challenges: x.challenges, books: x.books, gone: x.gone, problems: x.problems, reminders: x.reminders });
   const BLANK_META = hash(metaDoc(blankDb()));
   // Rows: meta, day:DATE, thumb:DATE, photo:DATE:ID, private:DATE (private rows are never readable by family).
-  const isThumb = k => k.startsWith('thumb:'), isPhoto = k => k.startsWith('photo:'), isSpend = k => k.startsWith('private:spend:'), TARA_KEY = 'private:tara', isTara = k => k === TARA_KEY, CHAT_ROW = 'private:chat', isChat = k => k === CHAT_ROW, isPriv = k => k.startsWith('private:') && !isSpend(k) && !isTara(k) && !isChat(k);
+  const isThumb = k => k.startsWith('thumb:'), isPhoto = k => k.startsWith('photo:'), isSpend = k => k.startsWith('private:spend:'), TARA_KEY = 'private:tara', isTara = k => k === TARA_KEY, CHAT_ROW = 'private:chat', isChat = k => k === CHAT_ROW,
+    GROWTH_ROW = 'private:growth', isGrowth = k => k === GROWTH_ROW, isPriv = k => k.startsWith('private:') && !isSpend(k) && !isTara(k) && !isChat(k) && !isGrowth(k);
+  const hasGrowth = () => Object.keys(db.letters).length > 0 || db.future.length > 0 || meta.shadow[GROWTH_ROW] != null;
+  // Adds letters this device doesn't have yet (by week for coach letters, by id for future letters). Never removes any.
+  const mergeGrowth = (letters, future) => {
+    let n = 0;
+    for (const [k, l] of Object.entries(cleanLetters(letters))) if (!db.letters[k]) { db.letters[k] = l; n++; }
+    const have = new Set(db.future.map(x => x.id));
+    for (const x of cleanFuture(future)) if (!have.has(x.id) && !db.gone[x.id]) { db.future.push(x); n++; }
+    return n;
+  };
   // Expenses: one row per month ("private:spend:2026-11"). A month that has synced once keeps its row even when emptied,
   // so a row missing from the server never means "deleted" and is simply uploaded again.
   const okMonth = m => /^\d{4}-(0[1-9]|1[0-2])$/.test(m);
@@ -3654,12 +3677,13 @@ ${y}`);
   const syncable = k => (!isThumb(k) && !isPhoto(k)) || !!idb.db;          // without IndexedDB we never touch images on the server
   const docKeys = () => ['meta', ...Object.keys(db.days).map(d => 'day:' + d), ...Object.keys(thumbs).map(d => 'thumb:' + d),
     ...Object.keys(photos).map(k => 'photo:' + k), ...Object.keys(db.priv).map(d => 'private:' + d), ...spendKeys(), ...(db.memories.length || meta.shadow[TARA_KEY] != null ? [TARA_KEY] : []),
-    ...(chat.msgs.length || chat.cleared || meta.shadow[CHAT_ROW] != null ? [CHAT_ROW] : [])].filter(syncable);
+    ...(chat.msgs.length || chat.cleared || meta.shadow[CHAT_ROW] != null ? [CHAT_ROW] : []), ...(hasGrowth() ? [GROWTH_ROW] : [])].filter(syncable);
   const getDoc = k => (k === 'meta' ? metaDoc(db) : isThumb(k) ? (thumbs[k.slice(6)] ? { img: thumbs[k.slice(6)] } : undefined)
     : isPhoto(k) ? (photos[k.slice(6)] ? { img: photos[k.slice(6)] } : undefined)
     : isSpend(k) ? (spendIn(k.slice(14)).length || meta.shadow[k] != null ? spendDoc(k.slice(14)) : undefined)
     : isTara(k) ? (db.memories.length || meta.shadow[k] != null ? { items: db.memories } : undefined)
     : isChat(k) ? (chat.msgs.length || chat.cleared || meta.shadow[k] != null ? { msgs: chat.msgs, cleared: chat.cleared } : undefined)
+    : isGrowth(k) ? (hasGrowth() ? { letters: db.letters, future: db.future } : undefined)
     : isPriv(k) ? (db.priv[k.slice(8)] ? { text: db.priv[k.slice(8)] } : undefined) : db.days[k.slice(4)]);
   const setDoc = (k, v) => {
     if (isThumb(k)) return setThumb(k.slice(6), v?.img);
@@ -3667,13 +3691,17 @@ ${y}`);
     if (isSpend(k)) return setSpend(k.slice(14), v?.items);
     if (isTara(k)) { db.memories = cleanMemories(v?.items); return; }
     if (isChat(k)) { if (chat.busy) return; chat.cleared = Number(v?.cleared) || 0; chat.msgs = cleanChat(v?.msgs, chat.cleared); chat.undo = null; saveChatLocal(); return; }
+    if (isGrowth(k)) { db.letters = cleanLetters(v?.letters); db.future = cleanFuture(v?.future).filter(x => !db.gone[x.id]); return; }
     if (isPriv(k)) { const d = k.slice(8), t = v?.text; if (okDate(d)) { if (typeof t === 'string' && t.trim()) db.priv[d] = t.slice(0, 20000); else delete db.priv[d]; } return; }
     if (k !== 'meta') { if (okDate(k.slice(4)) && v && typeof v === 'object') db.days[k.slice(4)] = v; return; }
     v = obj(v); db.settings = cleanSettings(v.settings); db.plan = cleanPlan(v.plan); db.events = cleanEvents(v.events);
     db.routines = cleanRoutines(v.routines); db.apps = cleanApps(v.apps); db.topics = cleanTopics(v.topics); db.weeks = cleanWeeks(v.weeks); db.basics = cleanBasics(v.basics); db.diet = cleanDiet(v.diet);
-    db.goals = cleanGoals(v.goals); db.challenges = cleanChallenges(v.challenges); db.letters = cleanLetters(v.letters); db.books = cleanBooks(v.books); db.future = cleanFuture(v.future); db.gone = cleanGone(v.gone); db.problems = cleanProblems(v.problems); db.reminders = cleanReminders(v.reminders);
+    db.goals = cleanGoals(v.goals); db.challenges = cleanChallenges(v.challenges); db.books = cleanBooks(v.books); db.gone = cleanGone(v.gone); db.problems = cleanProblems(v.problems); db.reminders = cleanReminders(v.reminders);
+    // A meta row from before "private:growth" (or from a device not updated yet) still carries letters: keep them,
+    // and the next sync uploads them to the private row and a meta row without them.
+    if (v.letters || v.future) { if (mergeGrowth(v.letters, v.future)) touch(); }
   };
-  const delDoc = k => { if (isThumb(k)) setThumb(k.slice(6), null); else if (isPhoto(k)) setPhoto(k.slice(6), null); else if (isSpend(k)) setSpend(k.slice(14), []); else if (isTara(k)) db.memories = []; else if (isPriv(k)) delete db.priv[k.slice(8)]; else if (k !== 'meta') delete db.days[k.slice(4)]; };
+  const delDoc = k => { if (isThumb(k)) setThumb(k.slice(6), null); else if (isPhoto(k)) setPhoto(k.slice(6), null); else if (isSpend(k)) setSpend(k.slice(14), []); else if (isTara(k)) db.memories = []; else if (isGrowth(k)) { db.letters = {}; db.future = []; } else if (isPriv(k)) delete db.priv[k.slice(8)]; else if (k !== 'meta') delete db.days[k.slice(4)]; };
 
   const STATUS = { off: 'Sync is off', out: 'Not signed in', syncing: 'Syncing…', ok: 'Synced', error: 'Sync failed', offline: 'Offline — changes will sync when you are back online' };
   const statusText = () => STATUS[sync.status] + (sync.status === 'error' && sync.msg ? `: ${sync.msg}` : '')
@@ -3687,7 +3715,7 @@ ${y}`);
   }
 
   function touch() {
-    if (!sync.user) return;
+    if (!sync.user || sync.wiping) return;
     clearTimeout(sync.timer); sync.timer = setTimeout(runSync, 800);
   }
 
@@ -3710,7 +3738,7 @@ ${y}`);
   function stopLive() { if (live) { sync.client?.removeChannel(live); live = null; } clearTimeout(liveTimer); }
 
   async function runSync() {
-    if (!sync.client || !sync.user) return;
+    if (!sync.client || !sync.user || sync.wiping) return;
     if (sync.busy) { sync.again = true; return; }
     sync.busy = true; clearTimeout(sync.timer); sync.timer = 0; setStatus('syncing');
     const uid = sync.user.id, tbl = () => sync.client.from(TABLE);
@@ -3734,6 +3762,9 @@ ${y}`);
       // 2. merge into local. Local edits not yet uploaded win; everything else follows the server.
       let changed = false;
       for (const k of new Set(['meta', ...at.keys(), ...docKeys(), ...Object.keys(sh).filter(syncable)])) {
+        // While Tara is replying the chat is mid-change: leave its row alone (shadow and seen too), so it is fetched
+        // and merged after the reply, when send() saves and syncs again.
+        if (isChat(k) && chat.busy) continue;
         const loc = getDoc(k), lh = loc === undefined ? null : hash(loc);
         const dirty = lh !== (sh[k] ?? (k === 'meta' ? BLANK_META : null));
         if (at.has(k)) {
@@ -3749,10 +3780,10 @@ ${y}`);
             const tids = new Set(db.topics.map(x => x.id));
             (Array.isArray(r?.topics) ? cleanTopics(r.topics) : []).forEach(x => { if (!tids.has(x.id)) db.topics.push(x); });
             for (const [k, w] of Object.entries(cleanWeeks(r?.weeks))) if (!db.weeks[k]) db.weeks[k] = w;
-            for (const [key, clean] of [['goals', cleanGoals], ['challenges', cleanChallenges], ['books', cleanBooks], ['future', cleanFuture], ['problems', cleanProblems], ['reminders', cleanReminders]]) {
+            for (const [key, clean] of [['goals', cleanGoals], ['challenges', cleanChallenges], ['books', cleanBooks], ['problems', cleanProblems], ['reminders', cleanReminders]]) {
               const have = new Set(db[key].map(x => x.id)); clean(r?.[key]).forEach(x => { if (!have.has(x.id)) db[key].push(x); });
             }
-            for (const [k, l] of Object.entries(cleanLetters(r?.letters))) if (!db.letters[k]) db.letters[k] = l;
+            mergeGrowth(r?.letters, r?.future);   // only an old meta row still has them
             for (const [id, d] of Object.entries(cleanGone(r?.gone))) if (!db.gone[id]) db.gone[id] = d;
             for (const key of ['events', 'routines', 'apps', 'topics', 'basics', 'goals', 'challenges', 'books', 'future', 'problems', 'reminders']) if (Array.isArray(db[key])) db[key] = db[key].filter(x => !db.gone[x.id]);
             changed = true;
@@ -3767,6 +3798,9 @@ ${y}`);
           else if (isChat(k) && remote.has(k) && sh[k] !== rh && loc !== undefined) {   // talked to her on both devices: keep every message
             if (!chat.busy) { chat.cleared = Math.max(chat.cleared || 0, Number(r?.cleared) || 0); chat.msgs = mergeChat(chat.msgs, cleanChat(r?.msgs, 0), chat.cleared); chat.undo = null; saveChatLocal(); sh[k] = rh; changed = true; }
           }
+          else if (isGrowth(k) && remote.has(k) && sh[k] !== rh && loc !== undefined) {   // letters written on both devices: keep all of them
+            mergeGrowth(r?.letters, r?.future); sh[k] = rh; changed = true;
+          }
           else if (isTara(k) && remote.has(k) && sh[k] !== rh && loc !== undefined) {   // both devices learned something: keep every note
             const ids = new Set(db.memories.map(m => m.id));
             db.memories = cleanMemories([...db.memories, ...cleanMemories(r?.items).filter(m => !ids.has(m.id) && !db.gone[m.id])]); sh[k] = rh; changed = true;
@@ -3776,15 +3810,17 @@ ${y}`);
           }
           seen[k] = at.get(k);
         } else if (sh[k] != null) {                                   // was synced before, now gone from the server
-          if (!dirty && !isSpend(k) && !isTara(k) && !isChat(k)) { delDoc(k); changed = true; }
+          if (!dirty && !isSpend(k) && !isTara(k) && !isChat(k) && !isGrowth(k)) { delDoc(k); changed = true; }
           delete sh[k]; delete seen[k];
         }
       }
       if (changed) { persist(); render(); }
+      if (sync.user?.id !== uid || sync.wiping) return;
 
       // 3. push what differs from the server
       const up = [], pending = {}, now = new Date().toISOString(), local = new Set(docKeys());
       for (const k of local) {
+        if (isChat(k) && chat.busy) continue;   // pushed once the reply is in and merged
         const d = getDoc(k), h = hash(d);
         if (sh[k] === h || (k === 'meta' && sh[k] == null && h === BLANK_META)) continue;
         up.push({ user_id: uid, key: k, data: sortKeys(d), updated_at: now }); pending[k] = h;
@@ -3827,19 +3863,26 @@ ${y}`);
   const HTABLE = 'daylog_hearts';
   const viewerName = id => { const r = (fam.mine || []).find(v => v.viewer_id === id); return r ? r.label || (r.viewer_email || 'Family').split('@')[0] : 'Family'; };
   async function loadHearts() {
-    if (!sync.user) return;
-    const { data, error } = await sync.client.from(HTABLE).select('day,viewer_id').eq('owner_id', sync.user.id).gte('day', add(today(), -120));
+    const me = sync.user?.id; if (!me) return;
+    const { data, error } = await sync.client.from(HTABLE).select('day,viewer_id').eq('owner_id', me).gte('day', add(today(), -120));
+    if (sync.user?.id !== me) return;                                    // signed out or switched meanwhile
     if (error) { fam.heartsOk = false; return; }
     fam.heartsOk = true; fam.hearts = {};
     for (const r of data) (fam.hearts[r.day] = fam.hearts[r.day] || []).push(r.viewer_id);
   }
   const heartLine = d => { const who = fam.hearts[d]; return who?.length ? `<p class="loved">${HEART_ICO}<span><b>${esc(who.map(viewerName).join(', '))}</b> sent love for this day</span></p>` : ''; };
   async function toggleHeart(o, d) {
+    const me = sync.user?.id; if (!me) return;
     const on = o.hearts.has(d);
     on ? o.hearts.delete(d) : o.hearts.add(d); render();
     const q = sync.client.from(HTABLE);
-    const { error } = on ? await q.delete().eq('owner_id', o.id).eq('day', d).eq('viewer_id', sync.user.id) : await q.insert({ owner_id: o.id, day: d });
-    if (error) { on ? o.hearts.add(d) : o.hearts.delete(d); render(); return toast('Could not send that. Try again in a moment.'); }
+    const { error } = on ? await q.delete().eq('owner_id', o.id).eq('day', d).eq('viewer_id', me) : await q.insert({ owner_id: o.id, day: d });
+    // Already there (sent from another device): that is what was wanted, so keep it filled.
+    if (error && !(!on && error.code === '23505')) {
+      on ? o.hearts.add(d) : o.hearts.delete(d); render();
+      loadOwner(o.id, true).catch(() => {});                             // this view may be stale: fetch the real hearts
+      return toast('Could not send that. Try again in a moment.');
+    }
     if (!on) toast('Love sent');
   }
   const famOwner = () => fam.owners.find(o => o.id === fam.sel) || fam.owners[0] || null;
@@ -3858,16 +3901,19 @@ ${y}`);
     const ids = [...new Set(data.filter(r => r.viewer_id === me).map(r => r.owner_id))];
     fam.owners = fam.owners.filter(o => ids.includes(o.id));
     await Promise.all([...ids.map(id => loadOwner(id, false)), loadHearts()]);
+    if (sync.user?.id !== me) return;
     fam.loaded = true;
     // Someone who only reads (no days of their own) lands on the shared days.
     if (fam.owners.length && state.view === 'home' && !postDates().length) go('family');
     else render();
   }
   async function loadOwner(id, redraw) {
+    // The login can end while this loads: check it is still the same viewer after every wait.
+    const me = sync.user?.id; if (!me) return;
     const rows = [];
     for (let from = 0; ; from += 500) {
       const { data, error } = await sync.client.from(TABLE).select('key,data').eq('user_id', id).not('key', 'like', 'photo:%').order('key').range(from, from + 499);
-      if (error) return;
+      if (sync.user?.id !== me || error) return;
       rows.push(...data);
       if (data.length < 500) break;
     }
@@ -3877,8 +3923,11 @@ ${y}`);
       else if (r.key.startsWith('day:') && okDate(r.key.slice(4))) raw.days[r.key.slice(4)] = r.data;
       else if (isThumb(r.key) && okImg(r.data?.img)) th[r.key.slice(6)] = r.data.img;
     }
+    // Letters are private now, but an older meta row may still carry them: never show them to family.
+    delete raw.letters; delete raw.future;
+    const hearts = new Set(), hz = await sync.client.from(HTABLE).select('day').eq('owner_id', id).eq('viewer_id', me);
+    if (sync.user?.id !== me) return;
     const old = fam.owners.find(o => o.id === id);
-    const hearts = new Set(), hz = await sync.client.from(HTABLE).select('day').eq('owner_id', id).eq('viewer_id', sync.user.id);
     if (!hz.error) hz.data.forEach(r => hearts.add(r.day));
     const o = { id, db: cleanDb(raw), thumbs: th, photos: old ? old.photos : {}, photoDays: old ? old.photoDays : new Set(), at: Date.now(), hearts, heartsOk: !hz.error };
     o.db.priv = {};
@@ -3935,7 +3984,7 @@ ${y}`);
   function familyCard() {
     if (!sync.on) return '';
     const head = sub => `<div class="card-head"><div><h2>${ico('family')} Family</h2><span class="muted">${sub}</span></div></div>`;
-    const what = 'They sign in with their own account and can read your days: tasks, diary, mood, photos, sleep, water, cardio, diet, placements and DSA. They can never change anything, and never see private notes.';
+    const what = `They sign in with their own account and can read your days: tasks, diary, mood, photos, sleep, water, cardio, diet, placements and DSA. They also see your DSA problem log and reminders. They can never change anything, and never see private notes, letters, expenses or your chats with ${esc(her())}.`;
     if (!sync.user) return `<section class="card fam">${head('Let Mom (or anyone you pick) follow your days')}<p class="muted small">Sign in under Sync first. ${what}</p></section>`;
     if (fam.missing) return `<section class="card fam">${head('Needs a one-time database update')}<p class="muted small">Run the “Family viewers” part of supabase.sql in your Supabase project, then reload.</p></section>`;
     if (!fam.mine) return `<section class="card fam">${head('Loading…')}</section>`;
@@ -4055,7 +4104,7 @@ ${y}`);
 
   // Sign out uploads what is left, then removes this account's days, photos, notes, chat and phone reminders from the
   // device, so whoever uses it next starts empty. Theme and voice settings stay.
-  const PERSONAL_KEYS = [KEY, SKEY, TIMER_KEY, FIRED_KEY, 'daylog.stepslog', CHAT_KEY, JOIN_KEY];
+  const PERSONAL_KEYS = [KEY, SKEY, TIMER_KEY, FIRED_KEY, 'daylog.stepslog', CHAT_KEY, JOIN_KEY, OWNER_KEY];
   const unsynced = () => docKeys().filter(k => { const d = getDoc(k); if (d === undefined) return false; const h = hash(d); return h !== meta.shadow[k] && !(k === 'meta' && h === BLANK_META); }).length;
   async function forgetLocal() {
     for (const k of PERSONAL_KEYS) try { localStorage.removeItem(k); } catch { /* blocked storage: nothing to remove */ }
@@ -4079,17 +4128,27 @@ ${y}`);
   function initSync() {
     sync.client = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey);
     sync.client.auth.onAuthStateChange((_, session) => setTimeout(() => {
+      if (sync.wiping) return;                                           // reloading into a clean device
       const u = session?.user || null, was = sync.user?.id || null;
       if ((u?.id || null) === was && sync.status !== 'off') return;
+      // This device still holds another account's days (its login ran out and someone else signed in): clear them first,
+      // so they are never uploaded into this account. The new user is only adopted after that, so no sync can run with
+      // the old account's records. A device that was only used signed out keeps and uploads its days.
+      const owner = meta.uid || readOwner();
+      if (u && owner && owner !== u.id) {
+        sync.wiping = true; sync.user = null; stopLive(); clearTimeout(sync.timer);
+        forgetLocal().then(() => location.reload()); return;
+      }
       sync.user = u;
       if (u) {
-        // This device still holds another account's days (its login ran out and someone else signed in): clear them first,
-        // so they are never uploaded into this account. A device that was only used signed out keeps and uploads its days.
-        if (meta.uid && meta.uid !== u.id) { forgetLocal().then(() => location.reload()); return; }
         if (meta.uid !== u.id) { meta = { uid: u.id, shadow: {}, at: {} }; saveMeta(); }
+        if (readOwner() !== u.id) saveOwner(u.id);
         runSync(); startLive(u.id);
-        claimInvite().then(loadFamily);
+        claimInvite().then(loadFamily).catch(() => {});
       } else {
+        // Another tab signed out and cleared this device: reload so this tab can't write the old days back.
+        let wiped = false; try { wiped = localStorage.getItem(SKEY) === null; } catch { /* blocked storage */ }
+        if (was && !sync.signingOut && wiped) { location.reload(); return; }
         setStatus('out'); resetFamily(); stopLive();
         // Signed out without tapping Sign out (the login expired or was ended elsewhere): say so loudly.
         if (was && !sync.signingOut) toast('Signed out — this device stopped syncing. Sign in on Home to send your changes.');
@@ -4107,7 +4166,7 @@ ${y}`);
       if (document.hidden) return flush();
       pull(5000);
       if (sync.user && fam.loaded) loadHearts().then(() => { if (state.view === 'home' || state.view === 'day') render(); });
-      const o = famOwner(); if (o && state.view === 'family' && Date.now() - o.at > 60000) loadOwner(o.id, true);
+      const o = famOwner(); if (o && state.view === 'family' && Date.now() - o.at > 60000) loadOwner(o.id, true).catch(() => {});
     });
     window.addEventListener('pagehide', flush);
     window.addEventListener('focus', () => pull(5000));

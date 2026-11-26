@@ -388,6 +388,13 @@ ${y}`);
   const state = { edit: null, jedit: null, sedit: null, tedit: null, smonth: today().slice(0, 7), sdate: '', sall: false, pday: '', pscope: 'day', jfilter: 'active', view: 'focus', date: today(), month: today().slice(0, 7), cmonth: today().slice(0, 7), sel: today(), focus: null, q: '', chip: 'all',
     ptab: 'calendar', itab: 'overview', dsa: false, taskView: (() => { try { return localStorage.getItem(TVKEY) === 'board' ? 'board' : 'list'; } catch { return 'list'; } })() };
   const setTaskView = v => { state.taskView = v === 'board' ? 'board' : 'list'; try { localStorage.setItem(TVKEY, state.taskView); } catch { /* kept for this visit */ } };
+  // Settings comes in five groups that fold away. Which ones are open is a per-device preference; Profile starts open.
+  const SGKEY = 'daylog.sgroups';
+  const SGROUPS = { profile: 'Profile & look', reminders: 'Reminders', track: 'What you track', account: 'Account & family', data: 'Data' };
+  let sgOpen = (() => { try { const v = JSON.parse(localStorage.getItem(SGKEY) || 'null'); return v && typeof v === 'object' ? v : { profile: true }; } catch { return { profile: true }; } })();
+  const setGroup = (k, open) => { if (!SGROUPS[k] || !!sgOpen[k] === open) return; sgOpen = { ...sgOpen, [k]: open }; try { localStorage.setItem(SGKEY, JSON.stringify(sgOpen)); } catch { /* kept for this visit */ } };
+  const sgroup = (k, sub, body) => `<details class="sgroup" data-sgroup="${k}"${sgOpen[k] ? ' open' : ''}><summary><span><b>${SGROUPS[k]}</b><span class="muted">${sub}</span></span></summary>
+    <div class="sg-body">${body}</div></details>`;
   function parseHash() {
     let parts = location.hash.slice(1).split('/');
     const old = ALIAS[parts[0]];
@@ -398,6 +405,8 @@ ${y}`);
     state.view = v; state.jump = null;
     if (v === 'join') { const c = rest[0]; if (/^[0-9a-f]{32}$/.test(c || '')) { state.join = c; try { localStorage.setItem(JOIN_KEY, c); } catch { /* used this visit */ } } return true; }
     if (v === 'family') { state.fday = okDate(rest[0]) ? rest[0] : null; return true; }
+    // #settings/account (from Tara when signed out, say) opens that group and scrolls to it.
+    if (v === 'settings' && SGROUPS[rest[0]]) { setGroup(rest[0], true); state.jump = `[data-sgroup="${rest[0]}"]`; }
     if (v === 'plan') { state.ptab = PTABS[rest[0]] ? rest[0] : 'calendar'; state.dsa = state.ptab === 'placements' && has('dsa'); }
     if (v === 'insights') {
       state.itab = ITABS[rest[0]] ? rest[0] : 'overview';
@@ -675,7 +684,7 @@ ${y}`);
       return [titleOf(d, x), x.desc, x.note, x.review.well, x.review.fix, ...x.tasks.map(t => t.text), ...Object.values(x.meals)].join('\n').toLowerCase().includes(q);
     });
     const t = today(), needToday = !q && state.chip === 'all' && !all.includes(t);
-    const ghost = needToday ? `<a class="vcard ghost" href="#today/${t}"><div class="thumb"><div class="gen empty"><span class="plus">+</span><span>Start today's post</span></div></div>
+    const ghost = needToday ? `<a class="vcard ghost" href="#today/${t}"><div class="thumb"><div class="gen empty"><span class="plus">+</span><span>Log today</span></div></div>
       <div class="vbody"><h3>${nice(t, LONG)}</h3><p class="vmeta">Nothing logged yet today</p></div></a>` : '';
     if (!list.length && !ghost) return `<p class="empty wide">${all.length ? 'No days match that.' : 'No days yet.'}</p>`;
     return ghost + list.map(vcard).join('');
@@ -700,7 +709,7 @@ ${y}`);
   const focusTarget = d => topOf(d).find(k => !k.done) || (topOf(d).length ? null : openOf(d)[0]) || null;
   function focusCard() {
     const p = db.settings.pings, slots = [0, 1, 2, 3].map(i => p[i] || '');
-    return `<section class="card"><div class="card-head"><div><h2>${ico('focus')} Focus</h2><span class="muted">The screen with your why, today's 3 and one Start button</span></div></div>
+    return `<section class="card"><div class="card-head"><div><h2>${ico('focus')} Focus and goal pings</h2><span class="muted">The screen with your why, today's 3 and one Start button</span></div></div>
       <label class="checkline"><input type="checkbox" data-act="focusStartOn" ${db.settings.focusStart ? 'checked' : ''}> Open Daylog on Focus</label>
       <div class="field"><span>Goal pings</span>
         <p class="muted small">At these times ${esc(her())} sends one line with your why and your next task, with a Start button. Pick the times you usually end up scrolling. Clear a box to remove it.</p>
@@ -745,7 +754,7 @@ ${y}`);
     const why = state.whyEdit || !goal
       ? `<form class="why-form" data-form="why"><label class="focus-label" for="why-in">Your why</label>
           <input id="why-in" name="why" value="${esc(db.settings.why)}" maxlength="120" placeholder="What are you working towards? e.g. Crack Google by July 2027" autocomplete="off">
-          <button class="btn ghost">Save</button></form>`
+          <button class="btn ghost">Save</button><p class="muted small why-hint">Shown on Focus and in your goal pings.</p></form>`
       : top.length === 3 ? `<p class="why-mini"><span class="sr-only">Your why: </span>${esc(goal)} <button class="link" data-act="whyEdit">Change</button></p>`
       : `<div class="why"><span class="focus-label">Your why</span><p class="why-text">${esc(goal)}</p>
           <button class="link" data-act="whyEdit">Change</button></div>`;
@@ -1186,7 +1195,7 @@ ${y}`);
         <section class="descbox">
           <p class="desc-meta">${nice(d, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })} · ${rel(d)}</p>
           ${fl || ev.length ? `<p class="flairs">${fl}${ev.map(e => `<span class="flair"><span class="dot e-${e.type}"></span>${esc(e.title)}</span>`).join('')}</p>` : ''}
-          <p class="desc ${x.desc ? '' : 'none'}">${x.desc ? esc(x.desc) : empty ? 'Nothing logged for this day.' : viewing ? 'No description for this day.' : 'No description yet. Open Edit to tell the story of the day.'}</p>
+          <p class="desc ${x.desc ? '' : 'none'}">${x.desc ? esc(x.desc) : empty ? 'Nothing logged for this day.' : viewing ? 'No summary for this day.' : 'No summary yet. Add one under Today → Reflect.'}</p>
         </section>
 
         ${x.note || x.mood ? `<section class="block diary-read"><h2>Diary${x.mood ? ` <span class="muted">· felt ${MOOD[x.mood].toLowerCase()}</span>` : ''}</h2>
@@ -1248,7 +1257,7 @@ ${y}`);
       `<button type="button" class="${k === tv ? 'on' : ''}" data-act="taskView" data-v="${k}" aria-pressed="${k === tv}">${l}</button>`).join('')}</div>` : ''}
     ${tab === 'tasks' && tv === 'board' ? boardHtml(d, true) : ''}
     <section class="card"${hid('tasks')}>
-      ${tv === 'board' ? '' : `<div class="card-head"><div><h2>Tasks</h2><span class="muted">${c.length ? `${c.filter(t => t.done).length} of ${c.length} done${sumMins(c) ? ` · ${fmtDur(sumMins(c.filter(t => t.done)))} of ${fmtDur(sumMins(c))}` : ''}` : 'Nothing assigned yet'}</span></div>${ring(p)}</div>
+      ${tv === 'board' ? '' : `<div class="card-head"><div><h2>Tasks</h2><span class="muted">${c.length ? `${c.filter(t => t.done).length} of ${c.length} done${sumMins(c) ? ` · ${fmtDur(sumMins(c.filter(t => t.done)))} of ${fmtDur(sumMins(c))}` : ''}` : 'Add what you want to get done today. Give it a time and Daylog pings you when it’s due.'}</span></div>${ring(p)}</div>
       ${x.tasks.length ? `<ul class="tasks">${(x.tasks).map(t => taskItem(d, t)).join('')}</ul>` : ''}`}
       ${(() => {
         const prev = add(d, -1), left = carryable(prev);
@@ -1317,17 +1326,21 @@ ${y}`);
       <textarea rows="2" data-in="priv" data-d="${d}" placeholder="Anything just for you…">${esc(db.priv[d] || '')}</textarea>
     </section>
 
-    <section class="card post-edit"${hid('reflect')}>
-      <div class="pe-thumb">
-        <label class="thumb-pick">${thumb(d, x)}<span class="pick-cta">${thumbs[d] ? 'Change thumbnail' : 'Add thumbnail'}</span>
-          <input type="file" accept="image/*" data-thumb data-d="${d}" hidden></label>
-        ${thumbs[d] ? `<button class="link" data-act="thumbDel" data-d="${d}">Remove thumbnail</button>` : ''}
+    <details class="card cover-edit" data-keep="cover"${state.coverOpen ? ' open' : ''}${hid('reflect')}>
+      <summary><span><b>Cover photo and headline</b><span class="muted">What family sees first</span></span></summary>
+      <div class="post-edit">
+        <div class="pe-thumb">
+          <span class="pe-lbl">Cover photo</span>
+          <label class="thumb-pick">${thumb(d, x)}<span class="pick-cta">${thumbs[d] ? 'Change photo' : 'Add photo'}</span>
+            <input type="file" accept="image/*" data-thumb data-d="${d}" hidden></label>
+          ${thumbs[d] ? `<button class="link" data-act="thumbDel" data-d="${d}">Remove cover photo</button>` : ''}
+        </div>
+        <div class="pe-fields">
+          <label class="field"><span>Headline</span><input data-in="title" data-d="${d}" value="${esc(x.title)}" maxlength="100" placeholder="${esc(nice(d, LONG))}" autocomplete="off"></label>
+          <label class="field"><span>One-line summary</span><textarea rows="2" data-in="desc" data-d="${d}" placeholder="The day in a sentence…">${esc(x.desc)}</textarea></label>
+        </div>
       </div>
-      <div class="pe-fields">
-        <label class="field"><span>Title</span><input data-in="title" data-d="${d}" value="${esc(x.title)}" maxlength="100" placeholder="${esc(nice(d, LONG))}" autocomplete="off"></label>
-        <label class="field"><span>Description</span><textarea rows="3" data-in="desc" data-d="${d}" placeholder="Tell the story of the day…">${esc(x.desc)}</textarea></label>
-      </div>
-    </section>
+    </details>
 
     ${tab === 'reflect' ? reviewSteps(d) : ''}
 
@@ -1335,7 +1348,7 @@ ${y}`);
     ${tab === 'tasks' ? (() => { const dl = deadlineItems(), n0 = dl[0]; return n0 ? `<a class="card weeklink" href="#plan/calendar"><span class="wl-ico" aria-hidden="true">${ico('calendar')}</span>
       <span><b>${dl.length} deadline${dl.length > 1 ? 's' : ''} ahead</b><span class="muted">Next: ${esc(n0.title)} · ${rel(n0.date).toLowerCase()}</span></span><span class="wl-go" aria-hidden="true">›</span></a>` : ''; })() : ''}
 
-    <div class="row end"><a class="btn ghost big" href="#day/${d}">View post</a>${tab === 'reflect' ? ''
+    <div class="row end"><a class="btn ghost big" href="#day/${d}">See how the day looks</a>${tab === 'reflect' ? ''
       : `<button class="btn big" data-act="ttab" data-v="reflect" data-top="1">${x.review.done ? 'Edit night review' : 'Close the day'} →</button>`}</div>`;
   }
 
@@ -1348,7 +1361,7 @@ ${y}`);
     <h2 class="rv-h">Night review</h2>
 
     <section class="card">
-      <div class="card-head"><div><h2>1 · How today went</h2><span class="muted">${c.length ? `${done.length} of ${c.length} tasks done${sumMins(c) ? ` · ${fmtDur(sumMins(done))} of ${fmtDur(sumMins(c))} planned` : ''}` : 'No tasks were assigned'}</span></div>${ring(pct(x))}</div>
+      <div class="card-head"><div><h2>1 · How today went</h2><span class="muted">${c.length ? `${done.length} of ${c.length} tasks done${sumMins(c) ? ` · ${fmtDur(sumMins(done))} of ${fmtDur(sumMins(c))} planned` : ''}` : 'No tasks were planned today.'}</span></div>${ring(pct(x))}</div>
       <div class="facts">
         ${on('sleep') ? `<span><b>${sleepMins(x) ? fmtHM(sleepMins(x)) : 'Not logged'}</b> sleep</span>` : ''}
         ${on('water') ? `<span><b>${x.water}/${s.waterGoal}</b> water</span>` : ''}
@@ -1360,11 +1373,11 @@ ${y}`);
 
     <section class="card">
       <div class="card-head"><div><h2>2 · What's left</h2><span class="muted">${pending.length ? (undecided ? `${undecided} to decide — move or drop` : 'All decided') : 'Nothing pending'}</span></div></div>
-      ${pending.length ? `<ul class="tasks">${(pending).map(t => taskItem(d, t, true)).join('')}</ul>` : '<p class="empty">Clean slate. Everything assigned got done.</p>'}
+      ${pending.length ? `<ul class="tasks">${(pending).map(t => taskItem(d, t, true)).join('')}</ul>` : c.length ? '<p class="empty">Clean slate. Everything you planned got done.</p>' : ''}
     </section>
 
     <section class="card">
-      <div class="card-head"><div><h2>3 · Assign tomorrow</h2><span class="muted">${nice(tm)} · ${y.tasks.length} task${y.tasks.length === 1 ? '' : 's'}${sumMins(y.tasks) ? ` · ${fmtDur(sumMins(y.tasks))} planned` : ''}</span></div></div>
+      <div class="card-head"><div><h2>3 · Plan tomorrow</h2><span class="muted">${nice(tm)} · ${y.tasks.length} task${y.tasks.length === 1 ? '' : 's'}${sumMins(y.tasks) ? ` · ${fmtDur(sumMins(y.tasks))} planned` : ''}</span></div></div>
       ${eventsOn(tm).length ? `<div class="banner inset">${eventsOn(tm).map(e => `<span><span class="dot e-${e.type}"></span>${esc(e.title)}</span>`).join('')}</div>` : ''}
       ${y.tasks.length ? `<ul class="tasks">${(y.tasks).map(t => taskItem(tm, t)).join('')}</ul>` : ''}
       ${addTaskForm(tm, 'Task for tomorrow…')}
@@ -1379,8 +1392,11 @@ ${y}`);
         `<button class="${n <= x.review.rating ? 'on' : ''}" data-act="rate" data-d="${d}" data-n="${n}" aria-label="${n} of 5">★</button>`).join('')}</div></div>
     </section>
 
-    <button class="btn big" data-act="finish" data-d="${d}">${x.review.done ? 'Update review' : 'Finish review and publish the day'}</button>`;
+    <button class="btn big" data-act="finish" data-d="${d}">${x.review.done ? 'Update night review' : 'Finish night review'}</button>
+    ${famShared() ? '<p class="muted small rv-note">Your family sees this day once it’s finished. Private notes stay private.</p>' : ''}`;
   }
+  // Someone has accepted an invite and can read your days.
+  const famShared = () => !!fam.mine?.some(r => r.viewer_id);
 
   // What sits inside a calendar day: big markers on a phone, labelled pills on a wider screen. Two at most, then "+N".
   const calMarks = list => !list.length ? '<span class="marks"></span>' : `<span class="marks">${list.slice(0, 2).map(m =>
@@ -1577,10 +1593,8 @@ ${y}`);
     ${habitTiles(n)}
     ${trendCard(n)}
     ${insight()}
-    <a class="card weeklink" href="#insights/month"><span class="wl-ico" aria-hidden="true">${ico('stats')}</span><span><b>Monthly report card</b><span class="muted">This month on one page, ready to share</span></span><span class="wl-go" aria-hidden="true">›</span></a>
     <details class="stats-more"${state.smore ? ' open' : ''}><summary>More: time chart, mood, sleep, cardio${on('cardio') ? ' history' : ''}</summary>
       ${more || '<p class="empty">Nothing more to show yet.</p>'}
-      <a class="card weeklink" href="#insights/week"><span class="wl-ico" aria-hidden="true">${ico('week')}</span><span><b>Week by week</b><span class="muted">Each week's numbers and notes</span></span><span class="wl-go" aria-hidden="true">›</span></a>
     </details>`;
   }
 
@@ -1595,45 +1609,53 @@ ${y}`);
     </section>
     ${syncCard()}
     <div class="row end"><a class="btn big" href="#family">Back to the days</a></div>`;
+    const theme = `<section class="card">
+      <div class="card-head"><div><h2>Appearance</h2><span class="muted">Saved on this device</span></div></div>
+      ${seg('theme', '', { system: 'Match device', light: 'Light', dark: 'Dark' }, getTheme())}
+    </section>`;
+    // Small numbers that only matter while their switch is on sit right under that switch.
+    const more = {
+      water: `<div class="two">
+        <label class="field"><span>Water goal (glasses)</span><input type="number" min="1" max="20" data-in="set" data-k="waterGoal" value="${s.waterGoal}"></label>
+        <label class="field"><span>Glass size (ml)</span><input type="number" min="50" max="1000" step="50" data-in="set" data-k="glassMl" value="${s.glassMl}"></label></div>`,
+      cardio: `<label class="field"><span>Cardio holidays allowed per month</span><input type="number" min="0" max="31" inputmode="numeric" data-in="set" data-k="restAllowance" value="${s.restAllowance}"></label>`,
+      steps: `<label class="field"><span>Daily step goal</span><input type="number" min="1000" max="50000" step="500" data-in="set" data-k="stepGoal" value="${s.stepGoal}"></label>`,
+    };
+    const pushed = pushBlock();
+    // Five groups, Profile open the first time. Which are open is remembered on this device.
     return `
     <div class="datebar"><div class="datebar-mid"><h1>Settings</h1></div></div>
-    <section class="card">
+    ${sgroup('profile', 'Your name and how Daylog looks', `<section class="card">
       <label class="field"><span>Your name</span><input data-in="set" data-k="name" value="${esc(s.name)}" maxlength="40" autocomplete="off"></label>
-      <div class="two"${on('water') ? '' : ' hidden'}>
-        <label class="field"><span>Water goal (glasses)</span><input type="number" min="1" max="20" data-in="set" data-k="waterGoal" value="${s.waterGoal}"></label>
-        <label class="field"><span>Glass size (ml)</span><input type="number" min="50" max="1000" step="50" data-in="set" data-k="glassMl" value="${s.glassMl}"></label>
-      </div>
-      <label class="field"${on('cardio') ? '' : ' hidden'}><span>Cardio holidays allowed per month</span><input type="number" min="0" max="31" inputmode="numeric" data-in="set" data-k="restAllowance" value="${s.restAllowance}"></label>
     </section>
-    <section class="card" id="track">
-      <div class="card-head"><div><h2>What you track</h2><span class="muted">Switch off anything you don't log. It leaves Today and Insights; what you already logged is kept and comes back if you switch it on again.</span></div></div>
+    ${theme}`)}
+    ${sgroup('reminders', 'Goal pings, phone reminders and nudges', `${focusCard()}
+    ${appCard()}
+    ${pushed ? `<section class="card">${pushed}</section>` : ''}
+    <section class="card"><div class="card-head"><div><h2>Nudges</h2><span class="muted">Gentle reminders when they help: low steps by 6 pm, a deadline in 2 days, no diary for 3 days, and a 10 pm reminder to log your steps.</span></div>
+      <button class="tog${s.nudges ? ' on' : ''}" role="switch" aria-checked="${s.nudges}" aria-label="Nudges" data-act="nudgeToggle"><i></i></button></div></section>
+    ${inboxCard()}`)}
+    ${sgroup('track', 'Switch parts of the day on or off', `<section class="card" id="track">
+      <p class="muted">Switch off anything you don't log. It leaves Today and Insights; what you already logged is kept and comes back if you switch it on again.</p>
       <ul class="sws">${Object.entries(TRACK).map(([k, [name, hint]]) => `<li><span><b>${name}</b><small>${hint}</small></span>
-        <button class="tog${on(k) ? ' on' : ''}" role="switch" aria-checked="${on(k)}" aria-label="${name}" data-act="track" data-v="${k}"><i></i></button></li>`).join('')}</ul>
+        <button class="tog${on(k) ? ' on' : ''}" role="switch" aria-checked="${on(k)}" aria-label="${name}" data-act="track" data-v="${k}"><i></i></button>
+        ${more[k] && on(k) ? `<div class="sw-more">${more[k]}</div>` : ''}</li>`).join('')}</ul>
     </section>
     ${routinesCard()}
     ${on('time') ? basicsCard() : ''}
-    ${focusCard()}
-    ${appCard()}
-    <section class="card">
-      <div class="card-head"><div><h2>Appearance</h2><span class="muted">Saved on this device</span></div></div>
-      ${seg('theme', '', { system: 'Match device', light: 'Light', dark: 'Dark' }, getTheme())}
-    </section>
-    <section class="card">
-      <div class="card-head"><div><h2>Follow button</h2><span class="muted">Shown on your channel and on every day. It opens this link in a new tab.</span></div></div>
-      <label class="field"><span>Your profile link</span><input type="url" inputmode="url" data-in="set" data-k="followUrl" value="${esc(s.followUrl)}" placeholder="instagram.com/yourname" maxlength="300" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-    </section>
-    ${dietSettings()}
-    ${inboxCard()}
-    <section class="card"><div class="card-head"><div><h2>Nudges</h2><span class="muted">Gentle reminders when they help: low steps by 6 pm, a deadline in 2 days, no diary for 3 days, and a 10 pm reminder to log your steps.</span></div>
-      <button class="tog${db.settings.nudges ? ' on' : ''}" role="switch" aria-checked="${db.settings.nudges}" aria-label="Nudges" data-act="nudgeToggle"><i></i></button></div></section>
-    ${syncCard()}
+    ${dietSettings()}`)}
+    ${sgroup('account', 'Sign-in, sync and who follows your days', `${syncCard()}
     ${familyCard()}
     <section class="card">
+      <div class="card-head"><div><h2>Follow link</h2><span class="muted">Family sees a Follow button on your days. It opens this link in a new tab.</span></div></div>
+      <label class="field"><span>Your profile link</span><input type="url" inputmode="url" data-in="set" data-k="followUrl" value="${esc(s.followUrl)}" placeholder="Link for family to follow you" maxlength="300" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+    </section>`)}
+    ${sgroup('data', 'Backup, import and erase', `<section class="card">
       <div class="card-head"><div><h2>Your data</h2><span class="muted">${sync.user ? 'Saved in this browser and in your account.' : 'Stored only in this browser.'} A backup file is still worth exporting now and then.</span></div></div>
       <div class="row"><button class="btn" data-act="export">Export backup</button>
         <label class="btn ghost">Import backup<input type="file" accept="application/json,.json" data-file hidden></label>
         <button class="btn danger" data-act="reset">Erase everything</button></div>
-    </section>`;
+    </section>`)}`;
   }
 
   function routinesCard() {
@@ -1991,6 +2013,37 @@ ${y}`);
     return out;
   }
   const weekLine = start => { const w = weekData(start); return w.total ? `${w.done} of ${w.total} tasks · ${hrs(w.mins)} worked so far` : 'Nothing logged this week yet'; };
+  // Week tab: that week's letter from Tara (letters are kept by the Monday they start), with older ones folded below.
+  // Letters are private, so none of this shows while family is reading.
+  function weekLetter(start) {
+    if (viewing) return '';
+    const now = mondayOf(today()), lw = letterWeek();
+    // This week's page shows the newest letter: on Monday that is still last week's, written Sunday evening or after.
+    const shown = db.letters[start] ? start : start === now && db.letters[lw] ? lw : null;
+    const cta = start === now || start === lw ? letterCard() : '';
+    const others = Object.entries(db.letters).filter(([wk]) => wk !== shown).sort((a, b) => b[0].localeCompare(a[0]));
+    const old = others.length ? `<details class="letters-old"><summary>Other weeks' letters (${others.length})</summary>${others.map(([wk, o]) => `<details class="letter"><summary>Week of ${nice(wk, { day: 'numeric', month: 'short', year: 'numeric' })}</summary><div class="letter-body">${md(o.text)}</div></details>`).join('')}</details>` : '';
+    const body = shown ? `<div class="letter-body">${md(db.letters[shown].text)}</div>`
+      : cta ? ''
+      : start === lw && sync.user ? `<p class="empty">No letter for this week yet.</p><div class="row end"><button class="btn ghost" data-act="writeLetter" data-w="${start}" ${coach.busy ? 'disabled' : ''}>${coach.busy ? 'Writing…' : 'Write one now'}</button></div>`
+      : `<p class="empty">${!sync.user ? `Sign in under Settings → Account and ${esc(her())} writes you a letter every week.` : start === now ? `${esc(her())} writes this week's letter on Sunday evening.` : 'No letter for this week.'}</p>`;
+    if (cta && !old) return cta;
+    return `${cta}<section class="card"><div class="card-head"><div><h2>${shown && shown !== start ? 'Last week’s letter' : 'Letter'} from ${esc(her())}</h2><span class="muted">What went well, what slipped, one experiment for next week</span></div></div>
+      ${body}
+      ${coach.err && !cta ? `<p class="cap-err" role="alert">${esc(coach.err)}</p>` : ''}
+      ${old}
+    </section>`;
+  }
+  function futureCard() {
+    if (viewing) return '';
+    const t = today(), fut = [...db.future].sort((a, b) => a.openOn.localeCompare(b.openOn));
+    return `<section class="card"><div class="card-head"><div><h2>Letters to future you</h2><span class="muted">Write to yourself now. It stays sealed until the day you pick.</span></div></div>
+      ${fut.length ? `<ul class="future">${fut.map(f => f.openOn <= t ? `<li class="open"><details><summary>✉️ Written ${f.written ? nice(f.written) : ''} · opened ${nice(f.openOn)}</summary><p class="prose">${esc(f.text)}</p></details></li>`
+        : `<li class="sealed">🔒 Sealed until ${nice(f.openOn, { day: 'numeric', month: 'long', year: 'numeric' })}<span class="muted"> · ${diff(f.openOn, t)} days to go</span></li>`).join('')}</ul>` : ''}
+      <form class="goal-form" data-form="addFuture"><label class="field"><span>Dear future me…</span><textarea name="text" rows="3" maxlength="6000" required placeholder="By the time you read this, I hope you've…"></textarea></label>
+        <div class="two"><label class="field"><span>Open on</span><input type="date" name="openOn" value="${add(t, 90)}" min="${add(t, 1)}" required></label><div class="row end"><button class="btn">Seal it</button></div></div></form>
+    </section>`;
+  }
   function viewWeek() {
     const start = mondayOf(state.date), end = add(start, 6), w = weekData(start), isNow = start === mondayOf(today()), note = db.weeks[start] || { well: '', change: '' };
     const avg = a => (a.length ? Math.round(a.reduce((x, y) => x + y, 0) / a.length) : 0);
@@ -2031,7 +2084,9 @@ ${y}`);
       <div class="card-head"><div><h2>Reflect</h2><span class="muted">Saved as you type</span></div></div>
       <label class="field"><span>What went well this week</span><textarea rows="2" data-in="wkwell" data-d="${start}">${esc(note.well)}</textarea></label>
       <label class="field"><span>What to change next week</span><textarea rows="2" data-in="wkchange" data-d="${start}">${esc(note.change)}</textarea></label>
-    </section>`;
+    </section>
+    ${weekLetter(start)}
+    ${futureCard()}`;
   }
 
   // ---------- install + reminders (per device) ----------
@@ -2117,7 +2172,7 @@ ${y}`);
         <label class="field"><span>Plan your day at</span><input type="time" data-in="set" data-k="morningAt" value="${db.settings.morningAt}"></label>
         <label class="field"><span>Night review at</span><input type="time" data-in="set" data-k="nightAt" value="${db.settings.nightAt}"></label>
       </div>
-      <p class="muted small">Morning note lists today's tasks, deadlines and placement steps. The night one only comes if you haven't reviewed yet. Clear a time to turn that one off. The times sync to all your devices. With phone reminders on (Settings → Diet), they arrive even when Daylog is closed.</p>` : ''}
+      <p class="muted small">Morning note lists today's tasks, deadlines and placement steps. The night one only comes if you haven't reviewed yet. Clear a time to turn that one off. The times sync to all your devices. With phone reminders on (just below), they arrive even when Daylog is closed.</p>` : ''}
     </section>`;
   }
 
@@ -2199,7 +2254,7 @@ ${y}`);
         body: JSON.stringify({ mode: 'coach', buddy: her(), week: wk, messages: [{ role: 'user', content: `Write my weekly letter for ${wk} to ${add(wk, 6)}.` }], data: chatData(), today: today(), weekday: WEEKDAY[wdOf(today())] }) });
       const out = await res.json().catch(() => ({}));
       if (!res.ok || !out.reply) throw new Error(out.error || 'Could not write the letter. Try again.');
-      db.letters[wk] = { text: out.reply, at: new Date().toISOString() }; commit(); go('plan/goals');
+      db.letters[wk] = { text: out.reply, at: new Date().toISOString() }; commit(); go('insights/week', wk);
       toast('Your weekly letter is ready');
     } catch (err) { coach.err = navigator.onLine === false ? 'You are offline.' : err.message; }
     coach.busy = false; render();
@@ -2228,8 +2283,6 @@ ${y}`);
             : `<i class="cc ${fut ? 'fut' : hit ? 'hit' : 'miss'}${d === t ? ' now' : ''}" title="${nice(d)}${fut ? '' : hit ? ': done' : ': missed'}"></i>`; }).join('')}</div>
         <div class="row end"><span class="muted small">${c.habit === 'custom' ? 'Tap a day to tick it' : 'Fills in by itself from what you log'}</span><button class="btn ghost" data-act="chDel" data-id="${c.id}">Remove</button></div></li>`;
     };
-    const letters = Object.entries(db.letters).sort((a, b) => b[0].localeCompare(a[0]));
-    const fut = [...db.future].sort((a, b) => a.openOn.localeCompare(b.openOn));
     return `<div class="datebar"><div class="datebar-mid"><h1>Goals</h1><span class="muted">What you're working towards, and the habits that get you there</span></div></div>
     <section class="card"><div class="card-head"><div><h2>Goals</h2><span class="muted">Up to 3 at a time. Link each to the daily habits that move it forward.</span></div></div>
       ${gs.length ? `<ul class="goal-list">${gs.map(goalCard).join('')}</ul>` : '<p class="empty">No goals yet. Try "Crack the placement OA" with DSA practice, or "Lose 4 kg" with steps and no sugar.</p>'}
@@ -2247,21 +2300,9 @@ ${y}`);
         <label class="field"><span>Name (for "something else")</span><input name="title" maxlength="80" placeholder="2 DSA problems a day"></label></div>
         <div class="row end"><button class="btn">Start 30 days</button></div></form>
     </section>
-    <section class="card"><div class="card-head"><div><h2>Letters from ${esc(her())}</h2><span class="muted">She writes you one every week. Reread them to see how far you've come.</span></div></div>
-      ${letterCard()}
-      ${letters.length ? letters.map(([wk, l], i) => `<details class="letter"${i === 0 ? ' open' : ''}><summary>Week of ${nice(wk, { day: 'numeric', month: 'short', year: 'numeric' })}</summary><div class="letter-body">${md(l.text)}</div></details>`).join('')
-        : `<p class="empty">Your first letter comes after a week of logging (Sunday evening to Tuesday).</p>${sync.user ? `<div class="row end"><button class="btn ghost" data-act="writeLetter" data-w="${letterWeek()}" ${coach.busy ? 'disabled' : ''}>${coach.busy ? 'Writing…' : 'Write one now'}</button></div>` : ''}`}
-      ${coach.err && !letterCard() ? `<p class="cap-err" role="alert">${esc(coach.err)}</p>` : ''}
-    </section>
     <section class="card"><div class="card-head"><div><h2>Reading list</h2><span class="muted">Tap a book to move it along: want → reading → finished.</span></div></div>
       ${db.books.length ? `<ul class="books">${db.books.map(b => `<li><button type="button" class="book b-${b.status}" data-act="bookNext" data-id="${b.id}">${esc(b.title)}<span>${BOOK[b.status]}</span></button><button class="x" data-act="bookDel" data-id="${b.id}" aria-label="Remove ${esc(b.title)}">×</button></li>`).join('')}</ul>` : ''}
       <form class="inline-add" data-form="addBook"><input name="title" maxlength="120" placeholder="Atomic Habits" aria-label="Book title" required><button class="btn">Add</button></form>
-    </section>
-    <section class="card"><div class="card-head"><div><h2>Letters to future you</h2><span class="muted">Write to yourself now. It stays sealed until the day you pick.</span></div></div>
-      ${fut.length ? `<ul class="future">${fut.map(f => f.openOn <= t ? `<li class="open"><details><summary>✉️ Written ${f.written ? nice(f.written) : ''} · opened ${nice(f.openOn)}</summary><p class="prose">${esc(f.text)}</p></details></li>`
-        : `<li class="sealed">🔒 Sealed until ${nice(f.openOn, { day: 'numeric', month: 'long', year: 'numeric' })}<span class="muted"> · ${diff(f.openOn, t)} days to go</span></li>`).join('')}</ul>` : ''}
-      <form class="goal-form" data-form="addFuture"><label class="field"><span>Dear future me…</span><textarea name="text" rows="3" maxlength="6000" required placeholder="By the time you read this, I hope you've…"></textarea></label>
-        <div class="two"><label class="field"><span>Open on</span><input type="date" name="openOn" value="${add(t, 90)}" min="${add(t, 1)}" required></label><div class="row end"><button class="btn">Seal it</button></div></div></form>
     </section>`;
   }
 
@@ -2305,8 +2346,7 @@ ${y}`);
     if (!on('steps')) return '';
     if (sync.user && inbox.has === null) { inbox.has = false; sync.client.from('daylog_inbox').select('created_at').maybeSingle().then(({ data, error }) => { inbox.has = error ? 'missing' : !!data; if (state.view === 'settings') render(); }); }
     return `<section class="card" id="steps-inbox"><div class="card-head"><div><h2>Steps from your phone</h2><span class="muted">A private link your phone can send steps to. Once set up, steps fill in by themselves.</span></div></div>
-      <label class="field"><span>Daily step goal</span><input type="number" min="1000" max="50000" step="500" data-in="set" data-k="stepGoal" value="${db.settings.stepGoal}"></label>
-      ${!sync.user ? '<p class="muted">Sign in to get your link.</p>'
+      ${!sync.user ? '<p class="muted">Sign in under Account &amp; family to get your link.</p>'
         : inbox.has === 'missing' ? '<p class="muted">The steps inbox needs its database tables first (see supabase.sql).</p>'
         : inbox.link ? `<p class="muted small">Your link (shown once, keep it private):</p><div class="inbox-link"><code>${esc(inbox.link)}</code><button class="btn ghost" data-act="inboxCopy">Copy</button></div>
             <p class="muted small">Add the day's step count to the end, e.g. <code>…&amp;steps=8432</code>, and have your phone open it each evening. Making a new link turns this one off.</p>`
@@ -2387,7 +2427,6 @@ ${y}`);
   function her() { return db.settings.buddy || 'Tara'; }
   const MIC_ICO = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>';
   const SPEAK_ICO = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></svg>';
-  const headless = h => `<div class="card-head"><div><h2>${h}</h2></div></div>`;
 
   // A compact copy of your data for the assistant: everything except private notes (db.priv) and photos.
   // Tasks, events and placements carry their ids so the assistant can point at the exact one to change.
@@ -2653,7 +2692,8 @@ ${y}`);
     const name = esc(her()), who = esc(db.settings.name.trim().split(' ')[0]);
     const head = `<div class="tara-head">${taraAv(56)}<div><h1>${name}</h1><span class="muted">Keeps an eye on your days and cheers you on to your goals</span></div></div>`;
     if (!sync.on) return head + `<section class="card"><p class="empty">${name} needs sync to be set up on this site.</p></section>`;
-    if (!sync.user) return head + `<section class="card">${headless(`Sign in to talk to ${name}`)}${authForm()}</section>`;
+    if (!sync.user) return head + `<section class="card"><p>Sign in under Settings → Account to talk to ${name}. Your days stay on this phone until then.</p>
+      <div class="row end"><a class="btn" href="#settings/account">Open Settings</a></div></section>`;
     const busy = chat.busy, dis = busy ? 'disabled' : '';
     const imgs = chat.imgs.map((src, i) => `<span class="cap-img"><img src="${esc(src)}" alt="Photo ${i + 1}"><button type="button" class="cap-x" data-act="aiImgDel" data-i="${i}" aria-label="Remove photo ${i + 1}">×</button></span>`).join('');
     const thinking = `<div class="msg-row">${taraAv(30)}<div class="msg ai typing"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span> ${name} is ${/\bopus\b/i.test(chat.msgs.at(-1)?.content || '') ? 'thinking hard' : 'typing'}…</div></div>`;
@@ -2824,7 +2864,7 @@ ${y}`);
         <label class="field"><span>Rule repeated with every meal</span><input type="text" data-in="dietRule" value="${esc(db.diet.rule)}" maxlength="120" placeholder="No sugar"></label>
         <label class="field"><span>Evening check ("${esc(checkRule() || 'No sugar')} today?") at</span><input type="time" data-in="dietCheck" value="${db.diet.checkAt}"></label>
       </div>
-      ${pushBlock()}
+      ${sync.on ? '<p class="muted small">Meal reminders come as phone reminders: turn them on under Reminders.</p>' : ''}
       <details class="dplan-old"><summary>Same meal every day (used when a day above is empty)</summary>
         ${Object.entries(MEALS).map(([k, v]) => `<label class="field"><span>${v}</span><textarea rows="1" data-in="plan" data-k="${k}">${esc(db.plan[k])}</textarea></label>`).join('')}</details>
     </section>`;
@@ -2861,9 +2901,12 @@ ${y}`);
     const t = state.itab;
     return subTabs('insights', ITABS, t, 'Insights sections') + ({ week: viewWeek, month: viewReport, money: viewMoney, days: viewDays }[t] || viewStats)();
   }
-  // Every day you logged, newest first, with the search box at the top of the page and a few filters.
+  // Every day you logged, newest first, with a search box and a few filters on top. Typing redraws only the grid.
   function viewDays() {
-    return `<div class="chips" role="tablist">${Object.entries(CHIPS).filter(([k]) => k !== 'cardio' || on('cardio')).map(([k, v]) => `<button class="${state.chip === k ? 'on' : ''}" data-act="chip" data-v="${k}" role="tab" aria-selected="${state.chip === k}">${v}</button>`).join('')}</div>
+    return `<form class="search" data-form="search" role="search">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input id="q" name="q" type="search" value="${esc(state.q)}" placeholder="Search your days" autocomplete="off" enterkeyhint="search" aria-label="Search your days"></form>
+    <div class="chips" role="tablist">${Object.entries(CHIPS).filter(([k]) => k !== 'cardio' || on('cardio')).map(([k, v]) => `<button class="${state.chip === k ? 'on' : ''}" data-act="chip" data-v="${k}" role="tab" aria-selected="${state.chip === k}">${v}</button>`).join('')}</div>
     <div class="grid-feed" id="grid">${gridHtml()}</div>`;
   }
   const onDays = () => state.view === 'insights' && state.itab === 'days';
@@ -3313,7 +3356,7 @@ ${y}`);
     },
     reset() {
       const where = sync.user ? ' It will also be erased from your account and your other devices.' : '';
-      if (confirm(`Erase every day, task, thumbnail and date?${where} This cannot be undone.`)) { db = blankDb(); thumbs = {}; photos = {}; idb.clear(); idb.clear('photos'); commit(); toast('Everything erased'); }
+      if (confirm(`Erase every day, task, photo and date?${where} This cannot be undone.`)) { db = blankDb(); thumbs = {}; photos = {}; idb.clear(); idb.clear('photos'); commit(); toast('Everything erased'); }
     },
     syncNow() { runSync(); },
     // Only this device. The library's default ("global") ends the session on every device, which silently
@@ -3499,7 +3542,7 @@ ${y}`);
       const name = f.name.value.trim(); if (!name || db.basics.length >= MAX_BASICS) return;
       db.basics.push({ id: 'b' + uid(), name: name.slice(0, 40), mins: num(f.mins.value, 0, DAY_MIN, 60) }); commit();
     },
-    search() { document.getElementById('q').blur(); if (!onDays()) go('insights/days'); },
+    search() { document.getElementById('q')?.blur(); },
   };
 
   const I = {
@@ -3574,7 +3617,7 @@ ${y}`);
     const el = e.target;
     if (el.id === 'q') {
       state.q = el.value;
-      if (!onDays()) go('insights/days'); else document.getElementById('grid').innerHTML = gridHtml();
+      const g = document.getElementById('grid'); if (g) g.innerHTML = gridHtml();
       return;
     }
     if (el.tagName === 'TEXTAREA') grow(el);
@@ -3641,7 +3684,14 @@ ${y}`);
   });
   document.addEventListener('keydown', e => { if (e.key === 'Escape') closeMore(); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && (state.edit || state.jedit || state.sedit || state.tedit)) { state.edit = state.jedit = state.sedit = state.tedit = null; render(); } });
-  document.addEventListener('toggle', e => { if (e.target.matches?.('details.addjob')) state.jopen = e.target.open; if (e.target.matches?.('details.stats-more')) state.smore = e.target.open; }, true);
+  // Folded sections keep their state through the re-render that follows almost every tap.
+  document.addEventListener('toggle', e => {
+    const el = e.target; if (!el.matches) return;
+    if (el.matches('details.addjob')) state.jopen = el.open;
+    if (el.matches('details.stats-more')) state.smore = el.open;
+    if (el.matches('details[data-keep="cover"]')) state.coverOpen = el.open;
+    if (el.matches('details[data-sgroup]')) setGroup(el.dataset.sgroup, el.open);
+  }, true);
   function focusStartHash() {
     if (location.hash !== '#focus/start') return false;
     history.replaceState(null, '', '#focus'); parseHash(); render();

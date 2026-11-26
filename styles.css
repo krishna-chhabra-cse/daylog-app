@@ -62,7 +62,9 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
 .search svg { flex: none; }
 .search input { flex: 1; border: 0; border-radius: 0; background: none; padding: 0; outline: 0; min-width: 0; color: var(--ink); }
 .search input::-webkit-search-cancel-button { cursor: pointer; }
-.top-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+/* The search box now sits on Insights → Days, above the chips, not in the top bar. */
+main .search { margin: 0; width: 100%; }
+.top-actions { display: flex; align-items: center; gap: 8px; flex: none; margin-left: auto; }
 .tool { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; flex: none; }
 .tool:hover { background: var(--raised); }
 .create { gap: 6px; height: 40px; padding: 0 16px 0 12px; }
@@ -1551,3 +1553,27 @@ main.v-focus { max-width: 640px; }
 .focus-run { text-align: center; padding: 14px; border-radius: 14px; background: color-mix(in srgb, var(--accent) 10%, transparent); }
 .pings { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
 @media (max-width: 560px) { .pings { grid-template-columns: repeat(2, minmax(0, 1fr)); } .focus { gap: 18px; } }
+
+/* ---------- folding sections: Reflect's cover card and the Settings groups ---------- */
+details.card { display: block; }
+details.card > summary, .sgroup > summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+details.card > summary::-webkit-details-marker, .sgroup > summary::-webkit-details-marker { display: none; }
+details.card > summary > span, .sgroup > summary > span { display: grid; gap: 2px; min-width: 0; }
+details.card > summary b { font-size: 16px; font-weight: 600; }
+details.card > summary::after, .sgroup > summary::after { content: "+"; flex: none; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; background: var(--raised); color: var(--muted); font-size: 18px; line-height: 1; }
+details.card[open] > summary::after, .sgroup[open] > summary::after { content: "−"; }
+details.card[open] > summary { margin-bottom: 14px; }
+.cover-edit .post-edit { display: grid; }
+.pe-lbl { font-size: 13px; font-weight: 500; color: var(--muted); }
+.sgroup { border-top: 1px solid var(--line); }
+.sgroup:first-of-type { border-top: 0; }
+.sgroup > summary { padding: 14px 2px; }
+.sgroup > summary b { font-size: 18px; font-weight: 600; }
+.sg-body { display: grid; gap: 14px; padding-bottom: 18px; }
+.sws li { flex-wrap: wrap; }
+.sw-more { flex-basis: 100%; display: grid; gap: 10px; }
+.letters-old { border-top: 1px solid var(--line); padding-top: 10px; }
+.letters-old > summary { cursor: pointer; color: var(--muted); font-size: 14px; }
+.letters-old .letter:first-of-type { margin-top: 6px; }
+.why-hint { grid-column: 1 / -1; margin: 0; }
+.rv-note { text-align: center; margin-top: -4px; }

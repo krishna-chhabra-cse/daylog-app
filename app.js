@@ -2330,10 +2330,11 @@ ${y}`);
   const chat = (() => { let m = []; try { m = JSON.parse(localStorage.getItem(CHAT_KEY) || '[]'); } catch { m = []; }
     const cleared = Number(m?.cleared) || 0;
     return { msgs: cleanChat(Array.isArray(m) ? m : m?.msgs, cleared), cleared, busy: false, err: '', text: '', left: null, imgs: [], undo: null, listening: false, tap: null, phone: new Set() }; })();
-  const saveChatLocal = () => { try { localStorage.setItem(CHAT_KEY, JSON.stringify({ msgs: chat.msgs, cleared: chat.cleared })); } catch { /* this visit only */ } };
+  // A tab another tab wiped (sign-out or account switch) must not write the old account's chat back for the next person.
+  const saveChatLocal = () => { if (wipedHere()) return; try { localStorage.setItem(CHAT_KEY, JSON.stringify({ msgs: chat.msgs, cleared: chat.cleared })); } catch { /* this visit only */ } };
   const saveChat = () => {
     chat.msgs = stampMsgs(chat.msgs).slice(-CHAT_MAX);
-    try { localStorage.setItem(CHAT_KEY, JSON.stringify({ msgs: chat.msgs, cleared: chat.cleared })); } catch { /* this visit only */ }
+    if (!wipedHere()) try { localStorage.setItem(CHAT_KEY, JSON.stringify({ msgs: chat.msgs, cleared: chat.cleared })); } catch { /* this visit only */ }
     touch();
   };
   // Two devices' chats: every message from both, in time order. For the same message, the side where its
@@ -4104,7 +4105,9 @@ ${y}`);
 
   // Sign out uploads what is left, then removes this account's days, photos, notes, chat and phone reminders from the
   // device, so whoever uses it next starts empty. Theme and voice settings stay.
-  const PERSONAL_KEYS = [KEY, SKEY, TIMER_KEY, FIRED_KEY, 'daylog.stepslog', CHAT_KEY, JOIN_KEY, OWNER_KEY];
+  // The sync record goes first: once it is gone, other open tabs stop writing (see wipedHere), so they can't put
+  // the days back in the moment between removing it and removing the days.
+  const PERSONAL_KEYS = [SKEY, OWNER_KEY, KEY, TIMER_KEY, FIRED_KEY, 'daylog.stepslog', CHAT_KEY, JOIN_KEY];
   const unsynced = () => docKeys().filter(k => { const d = getDoc(k); if (d === undefined) return false; const h = hash(d); return h !== meta.shadow[k] && !(k === 'meta' && h === BLANK_META); }).length;
   async function forgetLocal() {
     for (const k of PERSONAL_KEYS) try { localStorage.removeItem(k); } catch { /* blocked storage: nothing to remove */ }

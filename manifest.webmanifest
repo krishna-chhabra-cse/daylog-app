@@ -17,8 +17,8 @@
   ],
   "shortcuts": [
     { "name": "Log water", "short_name": "Water", "url": "./#do-water" },
-    { "name": "Add expense", "short_name": "Expense", "url": "./#money" },
+    { "name": "Add expense", "short_name": "Expense", "url": "./#insights/money" },
     { "name": "Talk to Tara", "short_name": "Tara", "url": "./#ask" },
-    { "name": "Night review", "url": "./#review" }
+    { "name": "Night review", "url": "./#today/reflect" }
   ]
 }

@@ -988,17 +988,19 @@ ${y}`);
   }
   // Take back the copies a task was carried into: Mon to Tue to Wed is a chain (each copy's src is the one before),
   // so walk it forward. keepDone stops at a copy you already ticked, which stays with everything after it.
-  // The cap guards against a src loop in bad data.
+  // The cap guards against a src loop in bad data. Two devices carrying the same task can leave two copies on a day,
+  // so every copy of the ids being followed is taken back, not just the first.
   function takeBackCarries(d, id, keepDone) {
-    let cur = id, dd = d;
-    for (let i = 0; i < 60; i++) {
+    let front = [id], dd = d;
+    for (let i = 0; i < 60 && front.length; i++) {
       const nd = add(dd, 1); if (!db.days[nd]) break;
-      const y = day(nd), k = y.tasks.find(x => x.src === cur);
-      if (!k || (keepDone && k.done)) break;
-      const next = k.moved ? k.id : null;
-      y.tasks = dropWhere(y.tasks, x => x !== k);
-      if (!next) break;
-      cur = next; dd = nd;
+      const y = day(nd), hit = y.tasks.filter(x => front.includes(x.src) && !(keepDone && x.done));
+      if (!hit.length) break;
+      // a ticked "Revise:" copy moved the problem's next revision; taking it back undoes that, like un-ticking it
+      for (const k of hit) if (k.done && k.pid) revised(k.pid, true);
+      front = hit.filter(k => k.moved).map(k => k.id);
+      y.tasks = dropWhere(y.tasks, x => !hit.includes(x));
+      dd = nd;
     }
   }
   // The one way a task becomes done or not done: from its checkbox, the focus timer or Tara.

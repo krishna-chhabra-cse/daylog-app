@@ -315,16 +315,37 @@ ${y}`);
   const forget = (...ids) => { const d = today(); for (const id of ids) if (id) db.gone[id] = d; };
   // Like Array.filter, but every item it removes is remembered as deleted.
   const dropWhere = (list, keep) => list.filter(x => (keep(x) ? true : (forget(x?.id), false)));
+  // Routine and Revise copies used to get random ids, so two devices could each add today's copy and sync kept both.
+  // Collapse copies of one routine (or one problem's Revise task) into one, keeping the ticked one (or a carried one,
+  // so it is not open twice), else the smaller id so both devices settle on the same task. Its done/spent is folded in.
+  // Carried copies (from/src) are left alone. The extra ids are not marked deleted, so no device loses the kept one.
+  // Returns the tasks and old id -> kept id, so a slot in today's 3 follows the kept task.
+  const dedupeTasks = tasks => {
+    const out = [], at = new Map(), remap = new Map(), rank = t => (t.done ? 2 : t.moved ? 1 : 0);
+    for (const t of tasks) {
+      const key = t.from || t.src ? '' : t.rid ? 'r' + t.rid : t.pid && t.text.startsWith('Revise:') ? 'p' + t.pid : '';
+      if (!key || !at.has(key)) { if (key) at.set(key, out.length); out.push(t); continue; }
+      const i = at.get(key), k = out[i];
+      const keepK = rank(k) > rank(t) || (rank(k) === rank(t) && k.id <= t.id);
+      out[i] = keepK ? mergeTask(k, t) : mergeTask(t, k);
+      remap.set(keepK ? t.id : k.id, out[i].id);
+    }
+    // a kept task can lose to a later copy, so follow the chain to the task that stayed (capped, for safety)
+    const keptId = id => { for (let i = 0; i < 9 && remap.has(id); i++) id = remap.get(id); return id; };
+    return { tasks: out, keptId };
+  };
   const mergeDay = (mine, theirs) => {
     const a = fill(mine), b = fill(theirs), theirTask = new Map(b.tasks.map(t => [t.id, t])), ids = new Set(a.tasks.map(t => t.id));
+    const { tasks, keptId } = dedupeTasks([...a.tasks.map(t => (theirTask.has(t.id) ? mergeTask(t, theirTask.get(t.id)) : t)), ...b.tasks.filter(t => !ids.has(t.id))].filter(t => !db.gone[t.id]));
+    const top3 = [...new Set((a.top3.length ? a.top3 : b.top3).map(keptId))];
     return {
       ...a, title: a.title || b.title, desc: both(a.desc, b.desc), note: both(a.note, b.note),
       life: { ...b.life, ...a.life }, at: { ...b.at, ...a.at }, blocks: [...a.blocks, ...b.blocks.filter(k => !a.blocks.some(j => j.id === k.id))].slice(0, 12),
-      tasks: [...a.tasks.map(t => (theirTask.has(t.id) ? mergeTask(t, theirTask.get(t.id)) : t)), ...b.tasks.filter(t => !ids.has(t.id))].filter(t => !db.gone[t.id]),
+      tasks,
       applied: [...new Set([...a.applied, ...b.applied])],
       water: Math.max(a.water, b.water), cardio: a.cardio.status ? a.cardio : b.cardio,
       meals: Object.fromEntries(Object.keys(MEALS).map(k => [k, a.meals[k] || b.meals[k]])),
-      dietOk: a.dietOk || b.dietOk, nosugar: a.nosugar || b.nosugar, top3: a.top3.length ? a.top3 : b.top3, steps: Math.max(a.steps, b.steps), weight: a.weight || b.weight,
+      dietOk: a.dietOk || b.dietOk, nosugar: a.nosugar || b.nosugar, top3, steps: Math.max(a.steps, b.steps), weight: a.weight || b.weight,
       focus: a.focus || b.focus, briefed: a.briefed || b.briefed, sleep: a.sleep.wake ? a.sleep : b.sleep, mood: a.mood || b.mood,
       review: a.review.done ? a.review : b.review.done ? b.review
         : { done: false, well: a.review.well || b.review.well, fix: a.review.fix || b.review.fix, rating: a.review.rating || b.review.rating, grateful: a.review.grateful || b.review.grateful },
@@ -483,7 +504,8 @@ ${y}`);
     for (const r of db.routines) {
       if (!r.days.includes(wd) || d < r.start || done.includes(r.id)) continue;
       x = x || day(d);
-      x.tasks.push({ id: uid(), text: r.text, cat: r.cat, done: false, rid: r.id, ...(r.mins ? { mins: r.mins } : {}), ...(r.time ? { time: r.time } : {}) });
+      // The id comes from the day and the routine, so two devices that both add today's copy make the same task.
+      x.tasks.push({ id: safeId('r' + d.replace(/-/g, '') + r.id, uid()), text: r.text, cat: r.cat, done: false, rid: r.id, ...(r.mins ? { mins: r.mins } : {}), ...(r.time ? { time: r.time } : {}) });
       x.applied.push(r.id);
     }
     return !!x;
@@ -497,7 +519,7 @@ ${y}`);
     for (const p of due) {
       p.queued = d;
       if (open.has(p.id)) continue;      // still waiting on an earlier day's board
-      x.tasks.push({ id: uid(), text: 'Revise: ' + p.name, cat: 'placement', done: false, pid: p.id, mins: 30, ...(p.topic ? { topic: p.topic } : {}) });
+      x.tasks.push({ id: safeId('v' + d.replace(/-/g, '') + p.id, uid()), text: 'Revise: ' + p.name, cat: 'placement', done: false, pid: p.id, mins: 30, ...(p.topic ? { topic: p.topic } : {}) });
     }
     return true;
   }
@@ -643,10 +665,12 @@ ${y}`);
   // ---------- Focus mode: the one screen that matters ----------
   // Your why, today's 3 and one big Start button. The app opens here, so starting work takes one tap.
   const goalLine = () => db.settings.why || activeGoals()[0]?.title || '';
-  const topOf = d => { const x = peek(d); return x.top3.map(id => x.tasks.find(k => k.id === id)).filter(k => k && !k.dropped); };
+  // A task you dropped, deleted or carried to tomorrow no longer holds one of today's 3 slots.
+  const topOf = d => { const x = peek(d); return x.top3.map(id => x.tasks.find(k => k.id === id)).filter(k => k && !k.dropped && !k.moved); };
+  const liveTop3 = x => x.top3.filter(id => x.tasks.some(k => k.id === id && !k.dropped && !k.moved));
   const openOf = d => peek(d).tasks.filter(k => !k.done && !k.dropped && !k.moved);
   // What the Start button (and a goal ping) works on: the first unfinished of your 3, else the first open task.
-  const focusTarget = d => topOf(d).find(k => !k.done && !k.moved) || (topOf(d).length ? null : openOf(d)[0]) || null;
+  const focusTarget = d => topOf(d).find(k => !k.done) || (topOf(d).length ? null : openOf(d)[0]) || null;
   function focusCard() {
     const p = db.settings.pings, slots = [0, 1, 2, 3].map(i => p[i] || '');
     return `<section class="card"><div class="card-head"><div><h2>${ico('focus')} Focus</h2><span class="muted">The screen with your why, today's 3 and one Start button</span></div></div>
@@ -668,9 +692,9 @@ ${y}`);
           <button class="btn">Save</button></form>`
       : `<div class="why"><span class="focus-label">Your why</span><p class="why-text">${esc(goal)}</p>
           <button class="link" data-act="whyEdit">Change</button></div>`;
-    const row = k => `<li class="top${k.done ? ' done' : ''}">
+    const row = k => `<li class="ftop${k.done ? ' done' : ''}">
       <button class="check big" data-act="toggle" data-d="${t}" data-id="${k.id}" aria-pressed="${!!k.done}" aria-label="${k.done ? 'Mark not done' : 'Mark done'}: ${esc(k.text)}"></button>
-      <span class="top-t"><b>${esc(k.text)}</b><small>${[k.time ? fmtClock(k.time) : '', k.mins ? fmtDur(k.mins) : '', CATS[k.cat]].filter(Boolean).join(' · ')}</small></span>
+      <span class="ftop-t"><b>${esc(k.text)}</b><small>${[k.time ? fmtClock(k.time) : '', k.mins ? fmtDur(k.mins) : '', CATS[k.cat]].filter(Boolean).join(' · ')}</small></span>
       <button class="x" data-act="unpick" data-id="${k.id}" aria-label="Take ${esc(k.text)} off your 3" title="Take off your 3">×</button></li>`;
     return `<section class="focus">
       <p class="focus-date">${nice(t, LONG)}</p>
@@ -956,9 +980,36 @@ ${y}`);
     t.moved = true;
     const y = day(add(d, 1));
     if (t.rid && y.tasks.some(k => k.rid === t.rid && !k.done)) return false;
-    y.tasks.push({ id: uid(), text: t.text, cat: t.cat, done: false, from: d, src: t.id, ...(t.topic ? { topic: t.topic } : {}), ...(t.due ? { due: t.due } : {}), ...(t.mins ? { mins: t.mins } : {}), ...(t.rid ? { rid: t.rid } : {}) });
+    y.tasks.push({ id: uid(), text: t.text, cat: t.cat, done: false, from: d, src: t.id, ...(t.topic ? { topic: t.topic } : {}), ...(t.due ? { due: t.due } : {}), ...(t.mins ? { mins: t.mins } : {}), ...(t.rid ? { rid: t.rid } : {}),
+      // pid keeps a "Revise:" copy tied to its problem (no second Revise task tomorrow, and ticking it counts); time keeps its ping
+      ...(t.pid ? { pid: t.pid } : {}), ...(t.time ? { time: t.time } : {}) });
     if (t.rid && !y.applied.includes(t.rid)) y.applied.push(t.rid);
     return true;
+  }
+  // Take back the copies a task was carried into: Mon to Tue to Wed is a chain (each copy's src is the one before),
+  // so walk it forward. keepDone stops at a copy you already ticked, which stays with everything after it.
+  // The cap guards against a src loop in bad data.
+  function takeBackCarries(d, id, keepDone) {
+    let cur = id, dd = d;
+    for (let i = 0; i < 60; i++) {
+      const nd = add(dd, 1); if (!db.days[nd]) break;
+      const y = day(nd), k = y.tasks.find(x => x.src === cur);
+      if (!k || (keepDone && k.done)) break;
+      const next = k.moved ? k.id : null;
+      y.tasks = dropWhere(y.tasks, x => x !== k);
+      if (!next) break;
+      cur = next; dd = nd;
+    }
+  }
+  // The one way a task becomes done or not done: from its checkbox, the focus timer or Tara.
+  function setDone(d, t, done) {
+    t.done = done;
+    if (t.pid) revised(t.pid, !done);
+    if (done) {
+      delete t.dropped;
+      // done after all: take back the copies carried to later days, unless one is already ticked off
+      if (t.moved) { takeBackCarries(d, t.id, true); delete t.moved; }
+    }
   }
 
   // ---------- focus timer (per device) ----------
@@ -2051,7 +2102,7 @@ ${y}`);
       for (const at of db.settings.pings) if (due('goal-' + at, at)) {
         mark('goal-' + at); const k = focusTarget(t), top = topOf(t);
         if (top.length === 3 && top.every(x => x.done)) continue;   // the day is already won: no nagging
-        notify(`${her()}: ${goalLine() || 'your goals'}`, k ? `25 minutes of "${k.text}" now?` : 'Pick your 3 for today. Takes 30 seconds.', '#focus', 'daylog-goal-' + at);
+        notify(`${her()}: ${goalLine() || 'your goals'}`, k ? `25 minutes of "${k.text}" now?` : top.length ? 'Pick one more for today. Takes 30 seconds.' : 'Pick your 3 for today. Takes 30 seconds.', '#focus', 'daylog-goal-' + at);
       }
       for (const r of db.reminders) if (r.date === t && due('rem-' + r.id, r.time)) { mark('rem-' + r.id); notify(`${her()}: ${r.text}`, `It's ${fmtClock(r.time)}`, '#today', 'daylog-rem-' + r.id); }
       for (const k of counted(peek(t))) if (k.time && !k.done && !k.moved && due('task-' + k.id, k.time)) { mark('task-' + k.id); notify(`${her()}: ${k.text}`, `Now${k.mins ? ' · ' + fmtDur(k.mins) : ''}`, '#today', 'daylog-task-' + k.id); }
@@ -2487,8 +2538,7 @@ ${y}`);
       if (a === 'delete_task') { const x = day(d); x.tasks = dropWhere(x.tasks, k => k.id !== t.id); return true; }
       if (a === 'complete_task') {
         const done = op.done !== false; if (t.done === done) return true;
-        t.done = done;
-        if (done) { delete t.dropped; if (t.moved) { const y = day(add(d, 1)); y.tasks = dropWhere(y.tasks, k => k.src !== t.id || k.done); delete t.moved; } }
+        setDone(d, t, done);   // same path as ticking it yourself, so revisions and carried copies stay right
         return true;
       }
       // Move to tomorrow = the usual "carry" (it shows as moved in the review); any other day is a plain move.
@@ -2999,8 +3049,9 @@ ${y}`);
     },
     remindOff() { remind.on = false; saveRemind(); render(); },
     remindTest() { notify('Daylog', morningBody(), '#today', 'daylog-test'); },
-    pick({ id }) { const x = day(today()); if (x.top3.length < 3 && !x.top3.includes(id)) x.top3.push(id); commit(); },
-    unpick({ id }) { const x = day(today()); x.top3 = x.top3.filter(k => k !== id); commit(); },
+    // Stale ids (deleted, dropped or carried tasks) are pruned first so their slots can be picked again.
+    pick({ id, d }) { const x = day(d || today()); x.top3 = liveTop3(x); if (x.top3.length < 3 && !x.top3.includes(id)) x.top3.push(id); commit(); },
+    unpick({ id, d }) { const x = day(d || today()); x.top3 = liveTop3(x).filter(k => k !== id); commit(); },
     whyEdit() { state.whyEdit = true; state.focus = '#why-in'; render(); },
     focusStartOn() { db.settings.focusStart = !db.settings.focusStart; commit(); },
     focus({ d, id }) {
@@ -3011,7 +3062,8 @@ ${y}`);
       timer = { d, id, text: t.text, total: mins * 60, end: Date.now() + mins * 60000, used: 0 };
       saveTimer(); render(); paintTimer(); toast(`Focus for ${fmtDur(mins)}. Go.`);
     },
-    tPause() { if (!timer) return; timer.left = timeLeft(); timer.paused = true; saveTimer(); paintTimer(); },
+    // Paused right at 0:00: finish normally instead of freezing there with no chime or credit.
+    tPause() { if (!timer) return; if (timeLeft() <= 0) return paintTimer(); timer.left = timeLeft(); timer.paused = true; saveTimer(); paintTimer(); },
     tResume() { if (!timer) return; timer.end = Date.now() + timer.left * 1000; timer.paused = false; saveTimer(); paintTimer(); },
     tMore() { if (!timer) return; timer.total += 900; timer.end = Date.now() + 900000; timer.left = 900; timer.done = false; timer.paused = false; saveTimer(); paintTimer(); },
     tStop() {
@@ -3022,13 +3074,14 @@ ${y}`);
     tDone() {
       if (!timer) return; creditTimer();
       const x = db.days[timer.d] && day(timer.d), t = x && x.tasks.find(k => k.id === timer.id);
-      if (t) t.done = true;
+      if (t && !t.done) setDone(timer.d, t, true);
       timer = null; saveTimer(); paintTimer(); commit(); toast('Nice. Task done.');
     },
     pullPrev({ d }) {
       const prev = add(d, -1), list = carryable(prev); if (!list.length) return;
-      list.forEach(t => carryTask(prev, findTask(prev, t.id)));
-      commit(); toast(`Brought over ${list.length} task${list.length === 1 ? '' : 's'}`);
+      // carryTask skips a repeat whose copy is already on today, so count only the rows really added
+      const n = list.filter(t => carryTask(prev, findTask(prev, t.id))).length;
+      commit(); toast(`Brought over ${n} task${n === 1 ? '' : 's'}${n < list.length ? ' (repeats already on today)' : ''}`);
     },
     delRoutine({ id }) { const r = db.routines.find(k => k.id === id); db.routines = dropWhere(db.routines, k => k.id !== id); dropFuture(id); commit(); if (r) toast(`Stopped repeating "${r.text}"`); },
     jfilter({ v }) { state.jfilter = v; render(); },
@@ -3040,29 +3093,20 @@ ${y}`);
     },
     followSetup() { state.focus = '[data-k="followUrl"]'; toast('Paste your profile link to switch on the Follow button'); },
 
-    toggle({ d, id }) {
-      const t = findTask(d, id);
-      if (t) {
-        t.done = !t.done;
-        if (t.pid) revised(t.pid, !t.done);
-        if (t.done) {
-          delete t.dropped;
-          // done after all: take back the copy that was carried to tomorrow, unless that copy is already ticked off
-          if (t.moved) { const y = day(add(d, 1)); y.tasks = dropWhere(y.tasks, k => k.src !== id || k.done); delete t.moved; }
-        }
-      }
-      commit();
-    },
-    delTask({ d, id }) { const x = day(d); x.tasks = dropWhere(x.tasks, t => t.id !== id); commit(); },
+    toggle({ d, id }) { const t = findTask(d, id); if (t) setDone(d, t, !t.done); commit(); },
+    delTask({ d, id }) { const x = day(d); x.tasks = dropWhere(x.tasks, t => t.id !== id); x.top3 = x.top3.filter(k => k !== id); commit(); },
     carry({ d, id }) {
       const t = findTask(d, id); if (!t) return;
-      const added = carryTask(d, t); commit();
+      const added = carryTask(d, t);
+      // carried off today: free its slot in today's 3 (a past day's 3 stays as it was, for its history)
+      if (d === today()) { const x = day(d); x.top3 = x.top3.filter(k => k !== id); }
+      commit();
       if (!added) toast('Already on tomorrow (it repeats)');
     },
     drop({ d, id }) { const t = findTask(d, id); if (t) t.dropped = true; commit(); },
     undoTask({ d, id }) {
       const t = findTask(d, id); if (!t) return;
-      if (t.moved) { const y = day(add(d, 1)); y.tasks = dropWhere(y.tasks, k => k.src !== id); }
+      if (t.moved) takeBackCarries(d, id, false);
       delete t.moved; delete t.dropped; commit();
     },
 
@@ -3369,7 +3413,7 @@ ${y}`);
     pickNew(f) {
       const text = f.text.value.trim(); if (!text) return;
       const x = day(today()), t = { id: uid(), text: text.slice(0, 140), cat: 'personal', done: false };
-      x.tasks.push(t); if (x.top3.length < 3) x.top3.push(t.id);
+      x.tasks.push(t); x.top3 = liveTop3(x); if (x.top3.length < 3) x.top3.push(t.id);
       state.focus = 'form[data-form="pickNew"] [name="text"]'; commit();
     },
     addTimed(f, { d }) {

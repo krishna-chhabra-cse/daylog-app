@@ -387,7 +387,7 @@ button:disabled { opacity: .55; cursor: default; }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
 
 /* stats */
-.tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); overflow: hidden; }
+.tiles { display: grid; gap: 0; grid-template-columns: repeat(4, minmax(0, 1fr)); border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); overflow: hidden; }
 @media (max-width: 640px) { .tiles { grid-template-columns: 1fr 1fr; } }
 .tile { padding: 16px; display: grid; gap: 4px; align-content: start; box-shadow: 1px 1px 0 var(--line); }
 .tile b { font: 600 34px/1.05 var(--serif); letter-spacing: -0.02em; }
@@ -737,7 +737,7 @@ a.topic:hover { text-decoration: underline; }
 
 /* ---------- DSA topics ---------- */
 .tiles.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-@media (max-width: 640px) { .tiles.three { grid-template-columns: repeat(3, minmax(0, 1fr)); } .tiles.three .tile b { font-size: 26px; } }
+@media (max-width: 640px) { .tiles.three .tile b { font-size: 26px; } }
 .tile small { font: 500 15px/1 var(--sans); color: var(--muted); margin-left: 2px; letter-spacing: 0; }
 .weak .nb { border: 0; cursor: pointer; font: inherit; font-size: 14px; }
 .topics { list-style: none; margin: 0; padding: 0; display: grid; }
@@ -1583,17 +1583,19 @@ main.v-focus { max-width: 640px; }
 .why .link { font-size: 13px; padding: 2px 0; color: var(--muted); }
 .why-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; }
 .why-form .focus-label { grid-column: 1 / -1; margin: 0; }
-.three { display: grid; gap: 12px; }
-.three h2 { font-size: 18px; font-weight: 600; }
+/* .tiles.three (DSA, Money) share the class name, so keep this off them */
+.three:not(.tiles) { display: grid; gap: 12px; }
+.three:not(.tiles) h2 { font-size: 18px; font-weight: 600; }
 .tops { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-.top { display: flex; align-items: center; gap: 14px; padding: 14px 12px 14px 16px; border-radius: 14px; background: var(--surface); border: 1px solid var(--line); }
-.top-t { flex: 1; min-width: 0; display: grid; gap: 2px; }
-.top-t b { font-size: 17px; font-weight: 600; overflow-wrap: anywhere; }
-.top-t small { color: var(--muted); font-size: 13px; }
-.top.done .top-t b { text-decoration: line-through; color: var(--muted); }
+/* .ftop, not .top: .top is the sticky header */
+.ftop { display: flex; align-items: center; gap: 14px; padding: 14px 12px 14px 16px; border-radius: 14px; background: var(--surface); border: 1px solid var(--line); }
+.ftop-t { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.ftop-t b { font-size: 17px; font-weight: 600; overflow-wrap: anywhere; }
+.ftop-t small { color: var(--muted); font-size: 13px; }
+.ftop.done .ftop-t b { text-decoration: line-through; color: var(--muted); }
 .check.big { width: 30px; height: 30px; }
-.top.done .check.big { background: var(--ink); border-color: var(--ink); }
-.top.done .check.big::after { content: ""; position: absolute; left: 10px; top: 5px; width: 6px; height: 12px; border: solid var(--bg); border-width: 0 2.2px 2.2px 0; transform: rotate(45deg); }
+.ftop.done .check.big { background: var(--ink); border-color: var(--ink); }
+.ftop.done .check.big::after { content: ""; position: absolute; left: 10px; top: 5px; width: 6px; height: 12px; border: solid var(--bg); border-width: 0 2.2px 2.2px 0; transform: rotate(45deg); }
 .picks { display: flex; flex-wrap: wrap; gap: 8px; }
 .pickb { padding: 8px 12px; border-radius: 999px; border: 1px dashed var(--field); background: none; font-size: 14px; color: var(--ink); cursor: pointer; text-align: left; max-width: 100%; overflow-wrap: anywhere; }
 .pickb:hover { border-style: solid; border-color: var(--ink); }

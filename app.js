@@ -30,7 +30,7 @@
   const SPEND = { food: 'Food', travel: 'Travel', shop: 'Shopping', bills: 'Bills & recharge', study: 'Study', health: 'Health', fun: 'Fun', other: 'Other' };
   // Things you can log every day. Any of them can be switched off in Settings; what was already logged is kept.
   const TRACK = { sleep: ['Sleep', 'Bed and wake-up times'], water: ['Water', 'Glasses a day'], cardio: ['Cardio', 'Sessions, trainer and holidays'], diet: ['Diet', 'Meals and whether you stayed on plan'],
-    mood: ['Mood', 'How the day felt'], steps: ['Steps', 'Daily steps and your goal'], weight: ['Weight', 'Body weight, with a trend'], photos: ['Photos', 'Pictures in the diary'], time: ['Time chart', 'Where the 24 hours went'], spend: ['Quick expense box', 'Add an expense from Home and Today'] };
+    mood: ['Mood', 'How the day felt'], steps: ['Steps', 'Daily steps and your goal'], weight: ['Weight', 'Body weight, with a trend'], photos: ['Photos', 'Pictures in the diary'], time: ['Time chart', 'Where the 24 hours went'], spend: ['Quick expense box', 'Add an expense from Today'] };
   const WORTH = { yes: 'Worth it', ok: 'Okay', no: 'Not worth it' };
   // Diet plan: what to eat on each weekday (0 = Sunday), the meal times reminders follow, and one rule repeated with
   // every reminder. "nosugar" on a day is the evening check: yes = stayed off sugar.
@@ -3129,7 +3129,12 @@ ${y}`);
     probDel({ id }) { const p = db.problems.find(k => k.id === id); if (!p || !confirm(`Remove "${p.name}" from your problem log?`)) return; db.problems = dropWhere(db.problems, k => k.id !== id); commit(); },
     probAll() { state.pall = !state.pall; render(); },
     remDel({ id }) { db.reminders = dropWhere(db.reminders, r => r.id !== id); commit(); },
-    ttab({ v, top }) { state.ttab = v; render(); if (top) window.scrollTo(0, 0); },
+    // The address follows the tab, so a reload (or Back into a #today/reflect link) does not snap to an old tab.
+    ttab({ v, top }) {
+      state.ttab = v;
+      if (state.view === 'today') history.replaceState(null, '', '#today' + (state.date !== today() ? '/' + state.date : '') + (v === 'tasks' ? '' : '/' + v));
+      render(); if (top) window.scrollTo(0, 0);
+    },
     statPeriod({ v }) { state.sp = v; render(); },
     briefed() { day(today()).briefed = true; commit(); toast('Have a good day'); },
     writeLetter({ w }) { writeLetter(w); },
@@ -4216,10 +4221,12 @@ ${y}`);
   }
 
   // ---------- boot ----------
-  // Focus is the first screen (no address means Focus). "Open Daylog on Focus" also sends a fresh open of #today there.
+  // Focus is the first screen (no address means Focus). "Open Daylog on Focus" also sends a fresh open of #today there;
+  // with it switched off, a fresh open with no address goes to Today instead, so the setting still does something.
   try {
     const fresh = !sessionStorage.getItem('daylog.open'); sessionStorage.setItem('daylog.open', '1');
     if (db.settings.focusStart && fresh && location.hash === '#today') history.replaceState(null, '', '#focus');
+    else if (!db.settings.focusStart && fresh && !location.hash) history.replaceState(null, '', '#today');
   } catch { /* storage blocked: open where the link says */ }
   parseHash();
   setStatus('off');

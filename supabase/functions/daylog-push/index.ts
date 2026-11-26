@@ -64,7 +64,7 @@ const ruleOf = (meta: any) => (typeof meta?.diet?.rule === "string" ? meta.diet.
 function mealNote(meta: any, wd: number, k: string, from: string, to?: string): Note | null {
   const food = planFor(meta, wd, k); if (!food) return null;
   const rule = ruleOf(meta);
-  return { slot: "meal-" + k, title: `${MEALS[k]} · ${pretty(from)}${okClock(to) ? "–" + pretty(to) : ""}`, body: food + (rule ? ` · ${rule}` : ""), url: "#home",
+  return { slot: "meal-" + k, title: `${MEALS[k]} · ${pretty(from)}${okClock(to) ? "–" + pretty(to) : ""}`, body: food + (rule ? ` · ${rule}` : ""), url: "#today/health",
     actions: [{ action: "meal-ate-" + k, title: "Ate it" }, { action: "meal-skip-" + k, title: "Skipped" }] };
 }
 
@@ -106,7 +106,7 @@ async function dueFor(userId: string, meta: any, tz: string): Promise<{ date: st
   const at = meta?.diet?.checkAt;
   if (okClock(at) && now.mins >= toMin(at) && now.mins < toMin(at) + WINDOW_MIN) {
     const { data } = await db.from("daylog_docs").select("data").eq("user_id", userId).eq("key", "day:" + now.date).maybeSingle();
-    if (!data?.data?.nosugar) notes.push({ slot: "sugar", title: `${her}: ${ruleOf(meta).split("·")[0].trim() || "No sugar"} today? 🍬`, body: "Be honest with me 😄 Tap Yes or No. Every clean day counts.", url: "#home",
+    if (!data?.data?.nosugar) notes.push({ slot: "sugar", title: `${her}: ${ruleOf(meta).split("·")[0].trim() || "No sugar"} today? 🍬`, body: "Be honest with me 😄 Tap Yes or No. Every clean day counts.", url: "#today/health",
       actions: [{ action: "sugar-yes", title: "Yes" }, { action: "sugar-no", title: "No" }] });
   }
   let todayDoc: any;   // read once, only if a reminder below needs it
@@ -122,7 +122,7 @@ async function dueFor(userId: string, meta: any, tz: string): Promise<{ date: st
     const x = await today();
     if (!x?.review?.done) {
       const c = (Array.isArray(x?.tasks) ? x.tasks : []).filter((t: any) => t && !t.dropped);
-      notes.push({ slot: "night", title: `${her}: time to close the day 🌙`, url: "#review",
+      notes.push({ slot: "night", title: `${her}: time to close the day 🌙`, url: "#today/reflect",
         body: c.length ? `${c.filter((t: any) => t.done).length} of ${c.length} tasks done. Two minutes for your night review?` : "Two minutes for your night review?" });
     }
   }
@@ -169,7 +169,7 @@ async function dueFor(userId: string, meta: any, tz: string): Promise<{ date: st
         ...(Array.isArray(meta?.apps) ? meta.apps : []).filter((a: any) => a?.nextDate).map((a: any) => ({ date: a.nextDate, title: `${str(a.company)}${a.next ? " " + str(a.next) : ""}` })),
       ].filter((i) => typeof i.date === "string" && i.title).map((i) => ({ ...i, in: daysBetween(now.date, i.date) })).filter((i) => i.in >= 1 && i.in <= 2).sort((a, b) => a.in - b.in);
       if (items.length) notes.push({ slot: "nudge-deadline", title: `${her}: ${items[0].title} is ${items[0].in === 1 ? "tomorrow" : "in 2 days"} ⏰`,
-        body: items.length > 1 ? `And ${items.length - 1} more coming up. Give it one focused hour tonight, you've got this 💪` : "Give it one focused hour tonight and tomorrow-you will thank you 💪", url: "#board" });
+        body: items.length > 1 ? `And ${items.length - 1} more coming up. Give it one focused hour tonight, you've got this 💪` : "Give it one focused hour tonight and tomorrow-you will thank you 💪", url: "#plan/calendar" });
     }
     if (nearly(21 * 60)) {
       const keys = [0, 1, 2].map((n) => "day:" + shiftDay(now.date, -n));

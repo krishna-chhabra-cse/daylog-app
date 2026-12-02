@@ -48,11 +48,13 @@ self.addEventListener('fetch', e => {
     e.respondWith((async () => {
       const cache = await caches.open(VERSION);
       const hit = await cache.match(key, { ignoreSearch: true });
+      // Read the old copy now: once hit is handed to the page its body is in use and can no longer be cloned.
+      const before = hit && APP_FILES.has(key) ? hit.clone().text() : null;
       const fresh = fetch(req, { cache: 'no-cache' }).then(async r => {
         if (!r.ok || r.type !== 'basic') return r;
         // Compare with what was cached before storing, so pages hear about real changes only.
-        if (hit && APP_FILES.has(key)) {
-          const [a, b] = await Promise.all([hit.clone().text(), r.clone().text()]);
+        if (before) {
+          const [a, b] = await Promise.all([before, r.clone().text()]);
           await cache.put(key, r.clone());
           if (a !== b) announce();
         } else await cache.put(key, r.clone());

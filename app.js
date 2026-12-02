@@ -3866,6 +3866,8 @@ ${y}`);
   };
 
   const focusSel = el => '[data-act="' + el.dataset.act + '"]' + ['d', 'id', 'v', 'n', 'k', 'i', 'code'].map(k => (el.dataset[k] != null ? `[data-${k}="${CSS.escape(el.dataset[k])}"]` : '')).join('');
+  // The invite link selects itself on tap (a listener here, not an inline onclick, which the CSP would block).
+  document.addEventListener('click', e => { if (e.target.matches?.('.inv-url')) e.target.select(); });
   document.addEventListener('click', e => {
     const el = e.target.closest('[data-act]');
     if (!el || !A[el.dataset.act]) return;
@@ -4383,7 +4385,7 @@ ${y}`);
         <button class="btn ghost sm" data-act="famRemove" data-code="${r.code}" data-who="${esc(r.viewer_email || 'them')}">Remove</button></li>`).join('')}</ul>` : ''}
       ${open.map(r => `<div class="invite ${r.code === fam.fresh ? 'fresh' : ''}">
         <div class="inv-top"><b>Invite link</b><span class="muted small">Works once · expires in ${left(r)} day${left(r) === 1 ? '' : 's'}</span></div>
-        <input class="inv-url" readonly value="${esc(inviteUrl(r.code))}" aria-label="Invite link" onclick="this.select()">
+        <input class="inv-url" readonly value="${esc(inviteUrl(r.code))}" aria-label="Invite link">
         <div class="row"><button class="btn" data-act="${navigator.share ? 'famShare' : 'famCopy'}" data-code="${r.code}">${navigator.share ? 'Send to Mom' : 'Copy link'}</button>
           ${navigator.share ? `<button class="btn ghost" data-act="famCopy" data-code="${r.code}">Copy</button>` : ''}
           <button class="btn ghost" data-act="famRemove" data-code="${r.code}">Cancel</button></div></div>`).join('')}

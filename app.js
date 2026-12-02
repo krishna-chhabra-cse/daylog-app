@@ -3265,7 +3265,7 @@ ${y}`);
     // Focus shows Pause/Resume too, so it re-renders; the bar alone only needs paintTimer.
     tPause() { if (!timer) return; if (timeLeft() <= 0) return paintTimer(); timer.left = timeLeft(); timer.paused = true; saveTimer(); paintTimer(); if (state.view === 'focus') render(); },
     tResume() { if (!timer) return; timer.end = Date.now() + timer.left * 1000; timer.paused = false; saveTimer(); paintTimer(); if (state.view === 'focus') render(); },
-    tMore() { if (!timer) return; timer.total += 900; timer.end = Date.now() + 900000; timer.left = 900; timer.done = false; timer.paused = false; saveTimer(); paintTimer(); },
+    tMore() { if (!timer) return; timer.total += 900; timer.end = Date.now() + 900000; timer.left = 900; timer.done = false; timer.paused = false; saveTimer(); paintTimer(); if (state.view === 'focus') render(); },
     tStop() {
       if (!timer) return; creditTimer();
       const t = timer; timer = null; saveTimer(); paintTimer(); render();
@@ -3372,7 +3372,7 @@ ${y}`);
       inbox.busy = false; render();
     },
     async inboxCopy() { try { await navigator.clipboard.writeText(inbox.link); toast('Link copied'); } catch { toast('Select the link and copy it'); } },
-    tBreak() { timer = { d: today(), id: null, text: 'Break', total: 300, end: Date.now() + 300000, used: 0, brk: true }; saveTimer(); paintTimer(); toast('5 minutes. Stand up, stretch, drink water.'); },
+    tBreak() { timer = { d: today(), id: null, text: 'Break', total: 300, end: Date.now() + 300000, used: 0, brk: true }; saveTimer(); paintTimer(); if (state.view === 'focus') render(); toast('5 minutes. Stand up, stretch, drink water.'); },
     nudgeToggle() { db.settings.nudges = !db.settings.nudges; commit(); },
     trendPick({ v }) { state.tm = v; render(); },
     askIdea({ q }) { askSend(q); },

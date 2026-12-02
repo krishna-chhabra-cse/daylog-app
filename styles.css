@@ -1577,3 +1577,35 @@ details.card[open] > summary { margin-bottom: 14px; }
 .letters-old .letter:first-of-type { margin-top: 6px; }
 .why-hint { grid-column: 1 / -1; margin: 0; }
 .rv-note { text-align: center; margin-top: -4px; }
+
+/* ---------- quick add: [ task ][ time ][Add], the rest folded under More ---------- */
+.addrow.quick { flex-wrap: wrap; }
+.addrow.quick > input[name=text] { order: 1; flex: 1 1 200px; }
+.addrow.quick > .duepick.tpick { order: 2; flex: none; }
+.addrow.quick > .btn { order: 3; height: 44px; }
+.addrow.quick > .add-more { order: 4; flex: 1 1 100%; }
+.add-more > summary { list-style: none; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; padding: 2px 2px; }
+.add-more > summary::-webkit-details-marker { display: none; }
+.add-more > summary::before { content: "+"; font-weight: 600; }
+.add-more[open] > summary::before { content: "−"; }
+.add-more > summary:hover { color: var(--ink); }
+.add-more-body { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 8px; }
+@media (max-width: 560px) {
+  .addrow.quick > input[name=text] { flex: 1 1 100%; }
+  .addrow.quick > .duepick.tpick { flex: 1 1 0; min-width: 0; }
+  .addrow.quick > .duepick.tpick input { width: 100%; }
+}
+
+/* night review: star tomorrow's 3 */
+.star-hint { margin: 0 0 6px; }
+.x.star { font-size: 18px; }
+.x.star.on { color: var(--accent); }
+
+/* Focus: the running timer, leftovers and the welcome-back card */
+.focus-run { display: grid; gap: 6px; }
+.focus-run p { margin: 0; overflow-wrap: anywhere; }
+.frun-left { color: var(--muted); font-size: 14px; }
+.frun-left span { color: var(--ink); font: 600 28px/1.1 var(--sans); font-variant-numeric: tabular-nums; margin-right: 4px; }
+.focus-run .row { justify-content: center; margin-top: 4px; }
+.pickb.leftovers { justify-self: start; border-style: solid; }
+.tara-slot.welcome .row { flex-wrap: nowrap; }

@@ -626,6 +626,7 @@ ${y}`);
   }
   // Quick add: "DBMS revision 7pm 45m" becomes the task "DBMS revision" at 19:00 for 45 minutes, filed under Study.
   // Only words at the end are read (time, duration, tmrw), so "LC 2 graphs" keeps its 2. The guess is always shown in a toast.
+  // "tmrw" always means the real tomorrow, whichever day's list it was typed into.
   const QUICK_CATS = [
     ['placement', /\b(dsa|leetcode|lc|dp|graphs?|interviews?|resumes?|oa|placements?|aptitude|mock)\b/],
     ['study', /\b(dbms|os|cn|exams?|notes|study|revise|revision|chapter|syllabus)\b/],
@@ -634,11 +635,11 @@ ${y}`);
     // not in the plan's list, but "call mom" filed under Study would look broken
     ['personal', /\b(call|mom|dad|family|friends?|buy|groceries|laundry|clean|bank|pay|birthday|shopping)\b/],
   ];
-  function parseQuick(raw, d) {
+  function parseQuick(raw) {
     let text = str(raw).trim(), m;
     const out = {};
     for (let i = 0; i < 4; i++) {
-      if (!out.date && (m = /(?:^|\s)(tmrw|tmr|tomorrow)$/i.exec(text))) { out.date = add(d || today(), 1); }
+      if (!out.date && (m = /(?:^|\s)(tmrw|tmr|tomorrow)$/i.exec(text))) { out.date = add(today(), 1); }
       else if (!out.time && (m = /(?:^|\s)(?:at\s+|@\s*)?(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm)$/i.exec(text)) && +m[1] >= 1 && +m[1] <= 12 && +(m[2] || 0) < 60) {
         const h = (+m[1] % 12) + (m[3].toLowerCase() === 'pm' ? 12 : 0); out.time = `${pad(h)}:${pad(+(m[2] || 0))}`;
       }
@@ -789,30 +790,34 @@ ${y}`);
   // It is hidden on a welcome-back day: a broken streak is not the first thing to see after a gap.
   function ctxStrip() {
     const t = today(), late = deadlines().filter(k => k.t.due < t).length, { now, next } = nowAndNext();
-    const ss = peek(t).sessions, mins = deepMins(t), st = welcome?.d === t ? 0 : focusStreak();
+    const ss = peek(t).sessions, mins = deepMins(t), st = welcomeDay() ? 0 : focusStreak();
     return `<p class="ctx">${[nice(t, LONG), ss.length ? `${mins} deep minute${mins === 1 ? '' : 's'} today · ${ss.length} session${ss.length === 1 ? '' : 's'}` : '', st ? `focus streak ${st}` : '', next && next.from - now > 60 ? `Next: ${esc(next.name)} at ${clockOf(next.from)}` : '',
       late ? `<a class="ctx-late" href="#plan/calendar">${late} overdue</a>` : ''].filter(Boolean).join('<span aria-hidden="true"> · </span>')}</p>`;
   }
-  // Block 4 of Focus: exactly one thing from Tara, never a stack. In order: the morning briefing, closing the day
-  // after 6 pm, the weekly letter, then her one-line check-in. A primary button only when Focus has no Start button.
+  // Block 4 of Focus: exactly one thing from Tara, never a stack. In order: welcome back after a gap (it shows once,
+  // so it goes first), the morning briefing, closing the day after 6 pm, the weekly letter, then her one-line check-in.
+  // A primary button only when Focus has no Start button.
   function taraSlot(primary) {
     const t = today(), h = new Date().getHours();
+    const back = welcomeCard(primary); if (back) return back;
     const brief = briefingCard(); if (brief) return brief;
     if (!viewing && h >= 18 && !peek(t).review.done) return `<section class="card tara-slot">${taraAv(40)}<span class="ts-body"><b>Night review</b>
       <span class="muted">Two minutes: what got done, what moves to tomorrow, one line about today.</span></span>
       <a class="btn${primary ? '' : ' ghost'}" href="#today/reflect">Close the day</a></section>`;
-    return letterCard(!primary) || welcomeCard(primary) || taraCard();
+    return letterCard(!primary) || taraCard();
   }
 
   // ---------- coming back after a gap ----------
-  // daylog.lastOpen is the last moment this device had Daylog on screen. Three days or more away brings a one-time
-  // welcome-back card on Focus; ten minutes or more away during the day offers a 10-minute restart (once an hour).
+  // daylog.lastOpen is when this device last had Daylog on screen. Three days or more away brings a one-time
+  // welcome-back card on Focus; ten minutes or more hidden during the day offers a 10-minute restart (once an hour).
   const LAST_KEY = 'daylog.lastOpen', WELCOME_KEY = 'daylog.welcome', COMEBACK_KEY = 'daylog.comeback';
   const lsGet = k => { try { return localStorage.getItem(k); } catch { return null; } };
   const lsSet = (k, v) => { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, String(v)); } catch { /* this visit only */ } };
   // { d: the day it was shown, done: answered } — kept for the day so the streak stays hidden after the card goes
   let welcome = (() => { try { const v = JSON.parse(lsGet(WELCOME_KEY) || 'null'); return v && v.d === today() ? v : null; } catch { return null; } })();
   const saveWelcome = () => lsSet(WELCOME_KEY, welcome ? JSON.stringify(welcome) : null);
+  // A welcome-back day on this device, unless yesterday was logged on another one (then nobody was away).
+  const welcomeDay = () => !!welcome && welcome.d === today() && !didSomething(peek(add(today(), -1)));
   // Open tasks left on days more than 2 days back (the last month only, and none with a deadline still ahead).
   const parkedTasks = () => {
     const t = today(), from = add(t, -30), to = add(t, -2), out = [];
@@ -820,20 +825,26 @@ ${y}`);
     return out;
   };
   function welcomeCard(primary) {
-    if (viewing || !welcome || welcome.done || welcome.d !== today()) return '';
+    if (viewing || !welcomeDay() || welcome.done) return '';
     const t = today(), dl = deadlineItems().filter(i => i.date >= t).length, old = parkedTasks().length;
     return `<section class="card tara-slot welcome">${taraAv(40)}<span class="ts-body"><b>Welcome back.</b>
       <span class="muted">${dl} deadline${dl === 1 ? '' : 's'} ahead, ${old} old task${old === 1 ? '' : 's'} parked.</span></span>
       <span class="row">${old ? `<button class="btn${primary ? '' : ' ghost'}" data-act="freshStart">Fresh start</button>` : ''}<a class="btn ghost" href="#today" data-act="welcomeDone">Review them</a>
       <button class="x" data-act="welcomeDone" aria-label="Dismiss" title="Dismiss">×</button></span></section>`;
   }
+  // lastOpen is written on open, on coming back and every 30 minutes on screen. Not on hide or close: a reload
+  // would overwrite it then. Days matter here, so half an hour of slack is fine.
+  // How long the tab was hidden is kept in memory instead (hiddenAt), for the 10-minute restart offer.
+  const seen = () => lsSet(LAST_KEY, Date.now());
+  let hiddenAt = 0;
   // Called on boot and whenever Daylog comes back on screen. prev is when it was last seen.
-  function cameBack() {
-    const now = Date.now(), prev = +lsGet(LAST_KEY) || 0; lsSet(LAST_KEY, now);
-    if (!prev || viewing) return;
-    const gap = now - prev, t = today();
-    if (gap >= 3 * 864e5) { if (!welcome || welcome.d !== t) { welcome = { d: t, gap: Math.floor(gap / 864e5) }; saveWelcome(); render(); } return; }
-    if (gap < 10 * 60000 || now - (+lsGet(COMEBACK_KEY) || 0) < 3600000) return;
+  // The 10-minute restart offer is only for coming back to an open tab, not for a fresh open (boot).
+  function cameBack(boot) {
+    const now = Date.now(), prev = +lsGet(LAST_KEY) || 0, away = hiddenAt ? now - hiddenAt : 0; seen(); hiddenAt = 0;
+    if (viewing) return;
+    const t = today();
+    if (prev && now - prev >= 3 * 864e5) { if (!welcome || welcome.d !== t) { welcome = { d: t, gap: Math.floor((now - prev) / 864e5) }; saveWelcome(); render(); } return; }
+    if (boot || away < 10 * 60000 || now - (+lsGet(COMEBACK_KEY) || 0) < 3600000) return;
     // only between waking up and the night review, and never over a running timer or right after a session
     const d = new Date(), mins = d.getHours() * 60 + d.getMinutes(), wake = peek(t).sleep.wake || '07:00', bed = db.settings.nightAt || '23:00';
     if (mins < toMin(wake) || mins >= toMin(bed)) return;
@@ -849,8 +860,9 @@ ${y}`);
     const target = focusTarget(t), allDone = top.length === 3 && top.every(k => k.done);
     const pickable = openOf(t).filter(k => !x.top3.includes(k.id)), need = 3 - top.length;
     const running = timer && !timer.done, brief = briefingCard(), h = new Date().getHours();
-    // past your 3 (all done, or fewer picked and done): the Start button keeps going with the next open task
-    const keep = target && !top.some(k => k.id === target.id), startMins = target ? (target.mins ? Math.max(5, target.mins - (target.spent || 0)) : 25) : 0;
+    // past your 3 (all done, or fewer picked and done): the Start button keeps going with the next open task.
+    // With nothing picked yet it is a plain Start, as before.
+    const keep = target && top.length > 0 && !top.some(k => k.id === target.id), startMins = target ? (target.mins ? Math.max(5, target.mins - (target.spent || 0)) : 25) : 0;
     // tasks carried over from yesterday, offered as today's 3 in one tap when nothing is picked yet
     const left = top.length ? [] : openOf(t).filter(k => k.from);
     // Once the 3 are picked the why steps back to one quiet line; the form only shows when it is empty or being changed.
@@ -2238,6 +2250,8 @@ ${y}`);
     const steps = jobSteps().filter(a => a.nextDate === t || a.nextDate === add(t, 1));
     return [open ? `${open} task${open === 1 ? '' : 's'} planned` : 'No tasks planned yet', due ? `${due} due today` : '', late ? `${late} overdue` : '', ...steps.map(a => `${stepName(a)} ${a.nextDate === t ? 'today' : 'tomorrow'}`)].filter(Boolean).join(' · ');
   }
+  // Whether a timed task will actually ping: phone reminders from the server, or this device's own reminders.
+  const canPing = () => !!push.sub || (remind.on && canNotify() && Notification.permission === 'granted');
   // Fires each reminder once a day, within three hours of its time, while Daylog is open or in the background.
   function checkReminders() {
     if (!remind.on || !canNotify() || Notification.permission !== 'granted') return;
@@ -3233,13 +3247,19 @@ ${y}`);
       const t = findTask(d, id); if (!t) return;
       const prev = timer && !timer.done ? timer : null;
       if (timer) creditTimer();
-      const back = prev && !prev.brk && { ...prev };   // a break is just replaced
+      // a break, or the same task again (the comeback restart over a paused timer), is just replaced
+      const back = prev && !prev.brk && !(prev.d === d && prev.id === id) && { ...prev };
       const mins = +set >= 1 && +set <= 720 ? Math.round(+set) : t.mins ? Math.max(5, t.mins - (t.spent || 0)) : 25;
       timer = { d, id, text: t.text, total: mins * 60, end: Date.now() + mins * 60000, used: 0, start: Date.now() };
       saveTimer(); render(); paintTimer();
       if (!back) return toast(`Focus for ${fmtDur(mins)}. Go.`);
-      const n = Math.round((back.used || 0) / 60);
-      toast(`Switched to ${t.text}. ${back.text}: ${n} min logged`, () => { creditTimer(); timer = back; saveTimer(); render(); paintTimer(); });
+      const n = Math.round((back.used || 0) / 60), at = Date.now();
+      toast(`Switched to ${t.text}. ${back.text}: ${n} min logged`, () => {
+        creditTimer();   // whatever the new timer ran stays logged on its task
+        // a running first timer picks up where it was, not minus the seconds spent on the other one
+        if (!back.paused) back.end += Date.now() - at;
+        timer = back; saveTimer(); render(); paintTimer();
+      });
     },
     // Paused right at 0:00: finish normally instead of freezing there with no chime or credit.
     // Focus shows Pause/Resume too, so it re-renders; the bar alone only needs paintTimer.
@@ -3545,7 +3565,7 @@ ${y}`);
     },
     // The name is read for a time, a duration, "tmrw" and a category; anything set under More (or the time box) wins.
     addTask(f, { d }) {
-      const q = parseQuick(f.text.value, d); if (!q.text) return;
+      const q = parseQuick(f.text.value); if (!q.text) return;
       const due = okDate(f.due.value) ? f.due.value : undefined;
       const mins = okMins(+f.mins.value) ? +f.mins.value : q.mins, time = okClock(f.time.value) ? f.time.value : q.time;
       const topic = db.topics.some(k => k.id === f.topic.value) ? f.topic.value : '';
@@ -3602,11 +3622,17 @@ ${y}`);
       Object.assign(e, v); if (!e.sub) delete e.sub; if (!e.worth) delete e.worth; state.sedit = null; state.smonth = v.date.slice(0, 7); commit();
     },
     why(f) { db.settings.why = f.why.value.trim().slice(0, 120); state.whyEdit = false; commit(); },
+    // Same quick-add reading as Today: "LC 2 graphs" is filed under Placement, "gym 6pm" gets a time.
+    // "tmrw" puts it on tomorrow instead of in today's 3.
     pickNew(f) {
-      const text = f.text.value.trim(); if (!text) return;
-      const x = day(today()), t = { id: uid(), text: text.slice(0, 140), cat: 'personal', done: false };
-      x.tasks.push(t); x.top3 = liveTop3(x); if (x.top3.length < 3) x.top3.push(t.id);
+      const q = parseQuick(f.text.value); if (!q.text) return;
+      const on = q.date || today(), x = day(on), t = cleanTask({ id: uid(), text: q.text, cat: q.cat, done: false, mins: q.mins, time: q.time }, 0);
+      x.tasks.push(t);
+      if (on === today()) { x.top3 = liveTop3(x); if (x.top3.length < 3) x.top3.push(t.id); }
       state.focus = 'form[data-form="pickNew"] [name="text"]'; commit();
+      const where = on !== today() ? ' on tomorrow' : '';
+      if (q.time) toast(`${t.text} at ${fmtClock(q.time)}${where}.${canPing() ? " I'll ping you then." : ''}`);
+      else toast(`Filed under ${CATS[t.cat]}${where}`);
     },
     addTimed(f, { d }) {
       const text = f.text.value.trim(), time = f.time.value; if (!text || !okClock(time)) return;
@@ -3780,7 +3806,8 @@ ${y}`);
   });
   document.addEventListener('change', e => {
     const el = e.target;
-    if (el.name === 'cat' && el.form?.matches('.addrow, .editrow')) el.form.toggleAttribute('data-topic', TOPIC_CATS.has(el.value));
+    // the quick add row keeps its topic picker under More whatever the category (an empty one means "guess")
+    if (el.name === 'cat' && el.form?.matches('.addrow:not(.quick), .editrow')) el.form.toggleAttribute('data-topic', TOPIC_CATS.has(el.value));
     // A known item brings its usual category with it.
     if (el.name === 'item' && el.form?.dataset.form === 'addSpend') {
       const k = el.value.trim().toLowerCase(), hit = k && [...db.spend].sort((a, b) => b.date.localeCompare(a.date)).find(x => x.item.toLowerCase() === k);
@@ -3843,6 +3870,7 @@ ${y}`);
     const el = e.target; if (!el.matches) return;
     if (el.matches('details.addjob')) state.jopen = el.open;
     if (el.matches('details.stats-more')) state.smore = el.open;
+    if (el.matches('details.add-more')) state.addMore = el.open;
     if (el.matches('details[data-keep="cover"]')) state.coverOpen = el.open;
     if (el.matches('details[data-sgroup]')) setGroup(el.dataset.sgroup, el.open);
   }, true);
@@ -4438,8 +4466,10 @@ ${y}`);
   paintChrome();
   paintTimer();
   if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+  cameBack(true);
   setInterval(checkReminders, 30000); checkReminders();
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkReminders(); });
+  setInterval(() => { if (!document.hidden) seen(); }, 30 * 60000);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { hiddenAt = Date.now(); return; } checkReminders(); cameBack(); });
   matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', paintChrome);
   // Sync only starts once thumbnails are loaded, otherwise they would look deleted and be removed from the server.
   // Home-screen shortcut "Log water": adds a glass to today and lands on Focus.

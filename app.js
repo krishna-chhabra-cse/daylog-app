@@ -88,7 +88,7 @@
     cardio: { status: '', mins: 60, makeup: false },
     meals: mealsOf({}), dietOk: '',
     note: '', mood: 0, nosugar: '', life: {}, at: {}, blocks: [], top3: [],
-    steps: 0, weight: 0, focus: '', briefed: false,
+    steps: 0, weight: 0, focus: '', briefed: false, sessions: [],
     review: { done: false, well: '', fix: '', rating: 0, grateful: '' },
   });
   const blankDb = () => ({
@@ -285,6 +285,12 @@
   const diaryPhotos = d => photosOf(d).filter(p => !p.k.startsWith(d + ':m-'));
   const mealPhotos = (d, k) => photosOf(d).filter(p => p.k.startsWith(`${d}:m-${k}-`));
 
+  // Focus timer sessions on a day: when one started (ms), minutes focused, which task, and whether it was stopped early.
+  // One entry per timer, so start + taskId identifies it on every device. At most 50 a day.
+  const cleanSessions = v => (Array.isArray(v) ? v : []).map(s => {
+    s = obj(s); const start = num(s.start, 0, 4102444800000, 0), mins = num(s.mins, 0, DAY_MIN, 0);
+    return start && mins ? { start, mins, taskId: safeId(s.taskId, ''), early: !!s.early } : null;
+  }).filter(Boolean).sort((a, b) => a.start - b.start).slice(-50);
   const fill = x => {
     x = obj(x); const c = obj(x.cardio), m = obj(x.meals), r = obj(x.review);
     const review = { done: !!r.done, well: str(r.well), fix: str(r.fix), rating: num(r.rating, 0, 5, 0), grateful: str(r.grateful).slice(0, 500) };
@@ -299,7 +305,7 @@
       note: str(x.note), mood: num(x.mood, 0, 5, 0), nosugar: pick(x.nosugar, SUGAR), review,
       top3: [...new Set((Array.isArray(x.top3) ? x.top3 : []).map(v => safeId(v, '')).filter(Boolean))].slice(0, 3),
       steps: num(x.steps, 0, 200000, 0), weight: (w => (Number.isFinite(w) && w > 0 && w < 400 ? Math.round(w * 10) / 10 : 0))(Number(x.weight)),
-      focus: str(x.focus).slice(0, 200), briefed: !!x.briefed,
+      focus: str(x.focus).slice(0, 200), briefed: !!x.briefed, sessions: cleanSessions(x.sessions),
       life: Object.fromEntries(Object.entries(obj(x.life)).map(([k, v]) => [safeId(k, ''), num(v, 0, DAY_MIN, 0)]).filter(([k]) => k)),
       // from–to times for a basic on this day, e.g. classes 09:00 to 12:00
       // things that happen on this day only, e.g. Gym 18:00 to 19:00
@@ -338,6 +344,12 @@ ${y}`);
     const keptId = id => { for (let i = 0; i < 9 && remap.has(id); i++) id = remap.get(id); return id; };
     return { tasks: out, keptId };
   };
+  // Sessions from both devices: one per start + task, keeping the longer copy (a timer extended with +15 on one side).
+  const mergeSessions = (a, b) => {
+    const m = new Map();
+    for (const s of [...a, ...b]) { const k = s.start + ':' + s.taskId, o = m.get(k); if (!o || s.mins > o.mins) m.set(k, s); }
+    return cleanSessions([...m.values()]);
+  };
   const mergeDay = (mine, theirs) => {
     const a = fill(mine), b = fill(theirs), theirTask = new Map(b.tasks.map(t => [t.id, t])), ids = new Set(a.tasks.map(t => t.id));
     const { tasks, keptId } = dedupeTasks([...a.tasks.map(t => (theirTask.has(t.id) ? mergeTask(t, theirTask.get(t.id)) : t)), ...b.tasks.filter(t => !ids.has(t.id))].filter(t => !db.gone[t.id]));
@@ -350,7 +362,7 @@ ${y}`);
       water: Math.max(a.water, b.water), cardio: a.cardio.status ? a.cardio : b.cardio,
       meals: Object.fromEntries(Object.keys(MEALS).map(k => [k, a.meals[k] || b.meals[k]])),
       dietOk: a.dietOk || b.dietOk, nosugar: a.nosugar || b.nosugar, top3, steps: Math.max(a.steps, b.steps), weight: a.weight || b.weight,
-      focus: a.focus || b.focus, briefed: a.briefed || b.briefed, sleep: a.sleep.wake ? a.sleep : b.sleep, mood: a.mood || b.mood,
+      focus: a.focus || b.focus, briefed: a.briefed || b.briefed, sessions: mergeSessions(a.sessions, b.sessions), sleep: a.sleep.wake ? a.sleep : b.sleep, mood: a.mood || b.mood,
       review: a.review.done ? a.review : b.review.done ? b.review
         : { done: false, well: a.review.well || b.review.well, fix: a.review.fix || b.review.fix, rating: a.review.rating || b.review.rating, grateful: a.review.grateful || b.review.grateful },
     };
@@ -590,7 +602,8 @@ ${y}`);
   // Time a task counts for: the minutes focused, or the planned time if it was ticked off without the timer.
   const worked = t => (t.done ? Math.max(t.spent || 0, t.mins || 0) : t.spent || 0);
 
-  function taskItem(d, t, review) {
+  // star: the night review's "Plan tomorrow" list, where a star puts the task in that day's 3.
+  function taskItem(d, t, review, star) {
     if (state.edit === d + ':' + t.id) return `<li class="task editing">
       <form class="editrow" data-form="editTask" data-d="${d}" data-id="${t.id}" ${TOPIC_CATS.has(t.cat) || t.topic ? 'data-topic' : ''}>
         <input name="text" value="${esc(t.text)}" maxlength="140" required autocomplete="off" aria-label="Task">
@@ -604,16 +617,49 @@ ${y}`);
       ? (t.moved || t.dropped
         ? `<button class="link" data-act="undoTask" data-d="${d}" data-id="${t.id}">Undo</button>`
         : `<button class="mini" data-act="carry" data-d="${d}" data-id="${t.id}">→ Tomorrow</button><button class="mini ghost" data-act="drop" data-d="${d}" data-id="${t.id}">Drop</button>${edit}`)
-      : `${focusBtn(d, t)}${edit}<button class="x" data-act="delTask" data-d="${d}" data-id="${t.id}" aria-label="Delete task" title="Delete">×</button>`;
+      : `${star && !t.done && !t.dropped && !t.moved ? (s => `<button class="x star${s ? ' on' : ''}" data-act="${s ? 'unpick' : 'pick'}" data-d="${d}" data-id="${t.id}" aria-pressed="${s}" aria-label="${s ? 'Unstar' : 'Star'} ${esc(t.text)}" title="${s ? 'In tomorrow’s 3' : 'Star for tomorrow’s 3'}">${s ? '★' : '☆'}</button>`)(peek(d).top3.includes(t.id)) : focusBtn(d, t)}${edit}<button class="x" data-act="delTask" data-d="${d}" data-id="${t.id}" aria-label="Delete task" title="Delete">×</button>`;
     return `<li class="task ${t.done ? 'done' : ''} ${t.dropped ? 'dropped' : ''}">
       <button class="check" data-act="toggle" data-d="${d}" data-id="${t.id}" aria-label="${t.done ? 'Mark not done' : 'Mark done'}" aria-pressed="${!!t.done}"></button>
       <span class="t-text">${esc(t.text)}${t.from ? ` <span class="tag">from ${short(t.from)}</span>` : ''}</span>
       <span class="t-meta">${timeTag(t)}${repTag(t)}${durTag(t)}<span class="chip c-${t.cat}">${CATS[t.cat] || esc(t.cat)}</span>${topicTag(t)}${dueTag(t)}${status}</span>
       <span class="t-act">${actions}</span></li>`;
   }
-  const addTaskForm = (d, ph) => `<form class="addrow" data-form="addTask" data-d="${d}" data-topic>
+  // Quick add: "DBMS revision 7pm 45m" becomes the task "DBMS revision" at 19:00 for 45 minutes, filed under Study.
+  // Only words at the end are read (time, duration, tmrw), so "LC 2 graphs" keeps its 2. The guess is always shown in a toast.
+  const QUICK_CATS = [
+    ['placement', /\b(dsa|leetcode|lc|dp|graphs?|interviews?|resumes?|oa|placements?|aptitude|mock)\b/],
+    ['study', /\b(dbms|os|cn|exams?|notes|study|revise|revision|chapter|syllabus)\b/],
+    ['college', /\b(assignments?|labs?|class(es)?|college|lecture|project|submission)\b/],
+    ['health', /\b(gym|run|walk|sleep|workout|yoga|cardio|doctor)\b/],
+    // not in the plan's list, but "call mom" filed under Study would look broken
+    ['personal', /\b(call|mom|dad|family|friends?|buy|groceries|laundry|clean|bank|pay|birthday|shopping)\b/],
+  ];
+  function parseQuick(raw, d) {
+    let text = str(raw).trim(), m;
+    const out = {};
+    for (let i = 0; i < 4; i++) {
+      if (!out.date && (m = /(?:^|\s)(tmrw|tmr|tomorrow)$/i.exec(text))) { out.date = add(d || today(), 1); }
+      else if (!out.time && (m = /(?:^|\s)(?:at\s+|@\s*)?(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm)$/i.exec(text)) && +m[1] >= 1 && +m[1] <= 12 && +(m[2] || 0) < 60) {
+        const h = (+m[1] % 12) + (m[3].toLowerCase() === 'pm' ? 12 : 0); out.time = `${pad(h)}:${pad(+(m[2] || 0))}`;
+      }
+      else if (!out.time && (m = /(?:^|\s)(?:at\s+|@\s*)?(\d{1,2}):(\d{2})$/i.exec(text)) && okClock(`${pad(+m[1])}:${m[2]}`)) { out.time = `${pad(+m[1])}:${m[2]}`; }
+      else if (!out.mins && (m = /(?:^|\s)(\d{1,2}(?:\.\d)?)\s*(?:h|hr|hrs|hours?)\s*(?:(\d{1,2})\s*(?:m|min|mins)?)?$/i.exec(text)) && okMins(Math.round(+m[1] * 60 + +(m[2] || 0)))) { out.mins = Math.round(+m[1] * 60 + +(m[2] || 0)); }
+      else if (!out.mins && (m = /(?:^|\s)(\d{1,3})\s*(?:m|min|mins|minutes)$/i.exec(text)) && okMins(+m[1])) { out.mins = +m[1]; }
+      else break;
+      text = text.slice(0, m.index).trim();
+    }
+    // nothing but a time or a duration was typed: keep it as the task name rather than add an empty task
+    out.text = (text || str(raw).trim()).slice(0, 140);
+    const low = out.text.toLowerCase();
+    out.cat = (QUICK_CATS.find(([, re]) => re.test(low)) || ['study'])[0];
+    return out;
+  }
+  // Name, time and Add by default. Category, duration, repeat, deadline and topic wait under More.
+  const addTaskForm = (d, ph) => `<form class="addrow quick" data-form="addTask" data-d="${d}" data-topic>
     <input name="text" placeholder="${ph}" maxlength="140" required autocomplete="off" aria-label="New task">
-    <select name="cat" aria-label="Category">${catOptions()}</select>${durInput(0)}${repeatInput('')}${dueInput('', d)}${topicInput('')}<button class="btn">Add</button></form>`;
+    <label class="duepick tpick" title="Time (optional)"><input type="time" name="time" aria-label="Time (optional)"></label><button class="btn">Add</button>
+    <details class="add-more"${state.addMore ? ' open' : ''}><summary>More</summary><div class="add-more-body">
+      <select name="cat" aria-label="Category"><option value="">Category: guess</option>${catOptions()}</select>${durInput(0)}${repeatInput('')}${dueInput('', d)}${topicInput('')}</div></details></form>`;
 
   // Open tasks that carry a deadline, wherever they were assigned. Moved tasks are skipped: their copy on the next day counts.
   function deadlines() {
@@ -706,8 +752,16 @@ ${y}`);
   const topOf = d => { const x = peek(d); return x.top3.map(id => x.tasks.find(k => k.id === id)).filter(k => k && !k.dropped && !k.moved); };
   const liveTop3 = x => x.top3.filter(id => x.tasks.some(k => k.id === id && !k.dropped && !k.moved));
   const openOf = d => peek(d).tasks.filter(k => !k.done && !k.dropped && !k.moved);
-  // What the Start button (and a goal ping) works on: the first unfinished of your 3, else the first open task.
-  const focusTarget = d => topOf(d).find(k => !k.done) || (topOf(d).length ? null : openOf(d)[0]) || null;
+  // What the Start button (and a goal ping) works on: the first unfinished of your 3, else the first open task,
+  // so finishing the 3 early keeps you going instead of leaving an empty screen.
+  const focusTarget = d => topOf(d).find(k => !k.done) || openOf(d)[0] || null;
+  // Focus sessions (logged by the timer) on a day, and days in a row with at least 25 of those minutes.
+  const deepMins = d => peek(d).sessions.reduce((n, s) => n + s.mins, 0);
+  const focusStreak = () => {
+    let n = 0, d = deepMins(today()) >= 25 ? today() : add(today(), -1);
+    while (db.days[d] && deepMins(d) >= 25 && n < 3650) { n++; d = add(d, -1); }
+    return n;
+  };
   function focusCard() {
     const p = db.settings.pings, slots = [0, 1, 2, 3].map(i => p[i] || '');
     return `<section class="card"><div class="card-head"><div><h2>${ico('focus')} Focus and goal pings</h2><span class="muted">The screen with your why, today's 3 and one Start button</span></div></div>
@@ -731,9 +785,12 @@ ${y}`);
   }
   // The line under your why: date, streak, the next timetable item (when it is more than an hour away, so it never
   // repeats the now/next line) and anything overdue, which links to the calendar's deadline list.
+  // The streak here is the focus streak (25+ timer minutes a day), so logging water no longer keeps it alive.
+  // It is hidden on a welcome-back day: a broken streak is not the first thing to see after a gap.
   function ctxStrip() {
-    const t = today(), st = logStreak(), late = deadlines().filter(k => k.t.due < t).length, { now, next } = nowAndNext();
-    return `<p class="ctx">${[nice(t, LONG), st ? `${st}-day streak` : '', next && next.from - now > 60 ? `Next: ${esc(next.name)} at ${clockOf(next.from)}` : '',
+    const t = today(), late = deadlines().filter(k => k.t.due < t).length, { now, next } = nowAndNext();
+    const ss = peek(t).sessions, mins = deepMins(t), st = welcome?.d === t ? 0 : focusStreak();
+    return `<p class="ctx">${[nice(t, LONG), ss.length ? `${mins} deep minute${mins === 1 ? '' : 's'} today · ${ss.length} session${ss.length === 1 ? '' : 's'}` : '', st ? `focus streak ${st}` : '', next && next.from - now > 60 ? `Next: ${esc(next.name)} at ${clockOf(next.from)}` : '',
       late ? `<a class="ctx-late" href="#plan/calendar">${late} overdue</a>` : ''].filter(Boolean).join('<span aria-hidden="true"> · </span>')}</p>`;
   }
   // Block 4 of Focus: exactly one thing from Tara, never a stack. In order: the morning briefing, closing the day
@@ -744,13 +801,58 @@ ${y}`);
     if (!viewing && h >= 18 && !peek(t).review.done) return `<section class="card tara-slot">${taraAv(40)}<span class="ts-body"><b>Night review</b>
       <span class="muted">Two minutes: what got done, what moves to tomorrow, one line about today.</span></span>
       <a class="btn${primary ? '' : ' ghost'}" href="#today/reflect">Close the day</a></section>`;
-    return letterCard(!primary) || taraCard();
+    return letterCard(!primary) || welcomeCard(primary) || taraCard();
+  }
+
+  // ---------- coming back after a gap ----------
+  // daylog.lastOpen is the last moment this device had Daylog on screen. Three days or more away brings a one-time
+  // welcome-back card on Focus; ten minutes or more away during the day offers a 10-minute restart (once an hour).
+  const LAST_KEY = 'daylog.lastOpen', WELCOME_KEY = 'daylog.welcome', COMEBACK_KEY = 'daylog.comeback';
+  const lsGet = k => { try { return localStorage.getItem(k); } catch { return null; } };
+  const lsSet = (k, v) => { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, String(v)); } catch { /* this visit only */ } };
+  // { d: the day it was shown, done: answered } — kept for the day so the streak stays hidden after the card goes
+  let welcome = (() => { try { const v = JSON.parse(lsGet(WELCOME_KEY) || 'null'); return v && v.d === today() ? v : null; } catch { return null; } })();
+  const saveWelcome = () => lsSet(WELCOME_KEY, welcome ? JSON.stringify(welcome) : null);
+  // Open tasks left on days more than 2 days back (the last month only, and none with a deadline still ahead).
+  const parkedTasks = () => {
+    const t = today(), from = add(t, -30), to = add(t, -2), out = [];
+    for (const d of Object.keys(db.days)) if (d >= from && d < to) for (const k of peek(d).tasks) if (!k.done && !k.dropped && !k.moved && !(k.due && k.due >= t)) out.push({ d, id: k.id });
+    return out;
+  };
+  function welcomeCard(primary) {
+    if (viewing || !welcome || welcome.done || welcome.d !== today()) return '';
+    const t = today(), dl = deadlineItems().filter(i => i.date >= t).length, old = parkedTasks().length;
+    return `<section class="card tara-slot welcome">${taraAv(40)}<span class="ts-body"><b>Welcome back.</b>
+      <span class="muted">${dl} deadline${dl === 1 ? '' : 's'} ahead, ${old} old task${old === 1 ? '' : 's'} parked.</span></span>
+      <span class="row">${old ? `<button class="btn${primary ? '' : ' ghost'}" data-act="freshStart">Fresh start</button>` : ''}<a class="btn ghost" href="#today" data-act="welcomeDone">Review them</a>
+      <button class="x" data-act="welcomeDone" aria-label="Dismiss" title="Dismiss">×</button></span></section>`;
+  }
+  // Called on boot and whenever Daylog comes back on screen. prev is when it was last seen.
+  function cameBack() {
+    const now = Date.now(), prev = +lsGet(LAST_KEY) || 0; lsSet(LAST_KEY, now);
+    if (!prev || viewing) return;
+    const gap = now - prev, t = today();
+    if (gap >= 3 * 864e5) { if (!welcome || welcome.d !== t) { welcome = { d: t, gap: Math.floor(gap / 864e5) }; saveWelcome(); render(); } return; }
+    if (gap < 10 * 60000 || now - (+lsGet(COMEBACK_KEY) || 0) < 3600000) return;
+    // only between waking up and the night review, and never over a running timer or right after a session
+    const d = new Date(), mins = d.getHours() * 60 + d.getMinutes(), wake = peek(t).sleep.wake || '07:00', bed = db.settings.nightAt || '23:00';
+    if (mins < toMin(wake) || mins >= toMin(bed)) return;
+    if (timer && !timer.done && !timer.paused) return;
+    const ping = db.settings.pings.filter(p => toMin(p) <= mins).pop() || wake, since = new Date(); since.setHours(...ping.split(':').map(Number), 0, 0);
+    if (!(timer && (timer.done || timer.paused)) && peek(t).sessions.some(s => s.start >= +since)) return;
+    const k = focusTarget(t); if (!k) return;
+    lsSet(COMEBACK_KEY, now);
+    toast(`Back? 10 minutes of ${k.text} to restart.`, () => A.focus({ d: t, id: k.id, mins: 10 }), 'Start');
   }
   function viewFocus() {
     const t = today(), x = peek(t), top = topOf(t), goal = goalLine();
     const target = focusTarget(t), allDone = top.length === 3 && top.every(k => k.done);
     const pickable = openOf(t).filter(k => !x.top3.includes(k.id)), need = 3 - top.length;
-    const running = timer && !timer.done, brief = briefingCard();
+    const running = timer && !timer.done, brief = briefingCard(), h = new Date().getHours();
+    // past your 3 (all done, or fewer picked and done): the Start button keeps going with the next open task
+    const keep = target && !top.some(k => k.id === target.id), startMins = target ? (target.mins ? Math.max(5, target.mins - (target.spent || 0)) : 25) : 0;
+    // tasks carried over from yesterday, offered as today's 3 in one tap when nothing is picked yet
+    const left = top.length ? [] : openOf(t).filter(k => k.from);
     // Once the 3 are picked the why steps back to one quiet line; the form only shows when it is empty or being changed.
     const why = state.whyEdit || !goal
       ? `<form class="why-form" data-form="why"><label class="focus-label" for="why-in">Your why</label>
@@ -770,10 +872,12 @@ ${y}`);
       <div class="three">
         <h2>${allDone ? 'All 3 done. That’s the day won.' : top.length ? 'Today’s 3' : 'Pick your 3 for today'}</h2>
         ${top.length ? `<ul class="tops">${top.map(row).join('')}</ul>` : '<p class="muted">The three things that would make today count. Everything else can wait.</p>'}
+        ${left.length ? `<button class="pickb leftovers" data-act="leftovers">Use yesterday's leftovers (${Math.min(3, left.length)})</button>` : ''}
         ${need > 0 ? `${pickable.length && !brief ? `<div class="picks">${pickable.slice(0, 8).map(pickChip).join('')}</div>` : ''}
           <form class="pickform" data-form="pickNew"><input name="text" placeholder="${top.length ? 'Add another' : 'Type the first one'}…" maxlength="140" required autocomplete="off" aria-label="Add to today's 3"><button class="btn ghost">Add</button></form>` : ''}
-        ${running ? `<p class="focus-run">Timer running: <b>${esc(timer.text)}</b></p>`
-          : target ? `<button class="btn focus-go" data-act="focus" data-d="${t}" data-id="${target.id}"><span>Start ${target.mins ? fmtDur(Math.max(5, target.mins - (target.spent || 0))) : '25 min'}</span><small>${esc(target.text)}</small></button>` : ''}
+        ${running ? focusRun()
+          : target ? `<button class="btn focus-go" data-act="focus" data-d="${t}" data-id="${target.id}"><span>${keep ? 'Keep going · ' : 'Start '}${fmtDur(startMins)}</span><small>${esc(target.text)}</small></button>`
+          : top.length && h < 18 ? '<a class="link center" href="#today">Add one more thing</a>' : ''}
       </div>
       ${nowNext()}
       ${taraSlot(!target && !running)}
@@ -781,6 +885,10 @@ ${y}`);
     </section>`;
   }
   const pickChip = k => `<button class="pickb" data-act="pick" data-id="${k.id}">+ ${esc(k.text)}</button>`;
+  // While a timer runs, Focus shows it with Pause and Done; paintTimer keeps the time left ticking.
+  const focusRun = () => `<div class="focus-run"><p>${timer.paused ? 'Paused' : timer.brk ? 'Break' : 'Focusing on'}: <b>${esc(timer.text)}</b></p>
+    <p class="frun-left"><span aria-live="off">${hms(timeLeft())}</span> left</p>
+    <div class="row">${timer.paused ? '<button class="btn ghost" data-act="tResume">Resume</button>' : '<button class="btn ghost" data-act="tPause">Pause</button>'}${timer.brk ? '<button class="btn" data-act="tStop">Back to work</button>' : '<button class="btn" data-act="tDone">Done</button>'}</div></div>`;
 
   // ---------- timetable: the day hour by hour ----------
   // Everything with a clock time on day d: tasks with a time, basics (classes, commute…), extra time blocks,
@@ -1076,7 +1184,17 @@ ${y}`);
     if (add <= 0) return;
     timer.used = (timer.used || 0) + add * 60;
     const x = db.days[timer.d] && day(timer.d), t = x && x.tasks.find(k => k.id === timer.id);
-    if (t) { t.spent = Math.min(1440, (t.spent || 0) + add); save(); }
+    if (t) t.spent = Math.min(1440, (t.spent || 0) + add);
+    // The session log behind "deep minutes": one entry per timer (breaks don't count), on the day it started.
+    // Timers saved before this had no start; their end minus their length is the same moment.
+    if (!timer.brk) {
+      const start = timer.start || Math.round(timer.end - timer.total * 1000), sd = day(iso(new Date(start))), id = safeId(timer.id, '');
+      const s = sd.sessions.find(k => k.start === start && k.taskId === id);
+      if (s) { s.mins = Math.min(DAY_MIN, s.mins + add); s.early = timeLeft() > 0; }
+      else sd.sessions = cleanSessions([...sd.sessions, { start, mins: add, taskId: id, early: timeLeft() > 0 }]);
+      timer.start = start;
+    }
+    save();
   }
   function chime() {
     try {
@@ -1119,6 +1237,7 @@ ${y}`);
       const n = timeLeft();
       if (n <= 0) return paintTimer();
       bar.querySelector('.ttime').textContent = hms(n);
+      const fl = document.querySelector('#app .frun-left span'); if (fl) fl.textContent = hms(n);
       bar.querySelector('.tprog i').style.width = Math.min(100, (timer.total - n) / timer.total * 100) + '%';
       document.title = `${hms(n)} · ${timer.text}`;
     }, 1000);
@@ -1380,7 +1499,7 @@ ${y}`);
     <section class="card">
       <div class="card-head"><div><h2>3 · Plan tomorrow</h2><span class="muted">${nice(tm)} · ${y.tasks.length} task${y.tasks.length === 1 ? '' : 's'}${sumMins(y.tasks) ? ` · ${fmtDur(sumMins(y.tasks))} planned` : ''}</span></div></div>
       ${eventsOn(tm).length ? `<div class="banner inset">${eventsOn(tm).map(e => `<span><span class="dot e-${e.type}"></span>${esc(e.title)}</span>`).join('')}</div>` : ''}
-      ${y.tasks.length ? `<ul class="tasks">${(y.tasks).map(t => taskItem(tm, t)).join('')}</ul>` : ''}
+      ${y.tasks.length ? `<p class="muted small star-hint">Star the 3 that matter most. They'll be waiting on Focus.</p><ul class="tasks">${(y.tasks).map(t => taskItem(tm, t, false, true)).join('')}</ul>` : ''}
       ${addTaskForm(tm, 'Task for tomorrow…')}
     </section>
 
@@ -3008,11 +3127,12 @@ ${y}`);
 
   // A toast can carry an Undo button. It then stays a little longer and can be tapped.
   let toastTimer;
-  function toast(msg, undo) {
+  // label renames the button, e.g. Start on the comeback offer.
+  function toast(msg, undo, label = 'Undo') {
     const el = document.getElementById('toast');
     el.textContent = msg; el.classList.add('show'); el.classList.toggle('act', !!undo);
     if (undo) {
-      const b = document.createElement('button'); b.textContent = 'Undo'; b.className = 'toast-undo';
+      const b = document.createElement('button'); b.textContent = label; b.className = 'toast-undo';
       b.onclick = () => { el.classList.remove('show', 'act'); undo(); };
       el.append(b);
     }
@@ -3086,21 +3206,45 @@ ${y}`);
     remindOff() { remind.on = false; saveRemind(); render(); },
     remindTest() { notify('Daylog', morningBody(), '#today', 'daylog-test'); },
     // Stale ids (deleted, dropped or carried tasks) are pruned first so their slots can be picked again.
-    pick({ id, d }) { const x = day(d || today()); x.top3 = liveTop3(x); if (x.top3.length < 3 && !x.top3.includes(id)) x.top3.push(id); commit(); },
+    pick({ id, d }) {
+      const x = day(d || today()); x.top3 = liveTop3(x);
+      if (x.top3.length >= 3 && !x.top3.includes(id)) return toast('Three are picked. Unstar one first.');
+      if (!x.top3.includes(id)) x.top3.push(id); commit();
+    },
     unpick({ id, d }) { const x = day(d || today()); x.top3 = liveTop3(x).filter(k => k !== id); commit(); },
+    leftovers() {
+      const t = today(), x = day(t), list = openOf(t).filter(k => k.from && !x.top3.includes(k.id));
+      x.top3 = liveTop3(x); for (const k of list) if (x.top3.length < 3) x.top3.push(k.id);
+      commit(); toast(`Picked ${Math.min(3, list.length)} from yesterday`);
+    },
+    // Welcome back: drop the parked tasks the usual way (marked dropped, never deleted), with one Undo for all of them.
+    freshStart() {
+      const list = parkedTasks(); welcome = { ...welcome, done: true }; saveWelcome();
+      for (const { d, id } of list) { const k = findTask(d, id); if (k) k.dropped = true; }
+      commit();
+      toast(`Fresh start: ${list.length} old task${list.length === 1 ? '' : 's'} dropped`, () => { for (const { d, id } of list) { const k = findTask(d, id); if (k) delete k.dropped; } commit(); });
+    },
+    welcomeDone() { if (welcome) { welcome = { ...welcome, done: true }; saveWelcome(); } render(); },
     whyEdit() { state.whyEdit = true; state.focus = '#why-in'; render(); },
     focusStartOn() { db.settings.focusStart = !db.settings.focusStart; commit(); },
-    focus({ d, id }) {
+    // mins: a set length (the 10-minute comeback restart). Starting over a running timer switches straight away;
+    // the toast says what was logged and its Undo brings the first timer back as it was.
+    focus({ d, id, mins: set }) {
       const t = findTask(d, id); if (!t) return;
-      if (timer && !timer.done && !confirm(`Stop the timer for "${timer.text}" and start this one?`)) return;
+      const prev = timer && !timer.done ? timer : null;
       if (timer) creditTimer();
-      const mins = t.mins ? Math.max(5, t.mins - (t.spent || 0)) : 25;
-      timer = { d, id, text: t.text, total: mins * 60, end: Date.now() + mins * 60000, used: 0 };
-      saveTimer(); render(); paintTimer(); toast(`Focus for ${fmtDur(mins)}. Go.`);
+      const back = prev && !prev.brk && { ...prev };   // a break is just replaced
+      const mins = +set >= 1 && +set <= 720 ? Math.round(+set) : t.mins ? Math.max(5, t.mins - (t.spent || 0)) : 25;
+      timer = { d, id, text: t.text, total: mins * 60, end: Date.now() + mins * 60000, used: 0, start: Date.now() };
+      saveTimer(); render(); paintTimer();
+      if (!back) return toast(`Focus for ${fmtDur(mins)}. Go.`);
+      const n = Math.round((back.used || 0) / 60);
+      toast(`Switched to ${t.text}. ${back.text}: ${n} min logged`, () => { creditTimer(); timer = back; saveTimer(); render(); paintTimer(); });
     },
     // Paused right at 0:00: finish normally instead of freezing there with no chime or credit.
-    tPause() { if (!timer) return; if (timeLeft() <= 0) return paintTimer(); timer.left = timeLeft(); timer.paused = true; saveTimer(); paintTimer(); },
-    tResume() { if (!timer) return; timer.end = Date.now() + timer.left * 1000; timer.paused = false; saveTimer(); paintTimer(); },
+    // Focus shows Pause/Resume too, so it re-renders; the bar alone only needs paintTimer.
+    tPause() { if (!timer) return; if (timeLeft() <= 0) return paintTimer(); timer.left = timeLeft(); timer.paused = true; saveTimer(); paintTimer(); if (state.view === 'focus') render(); },
+    tResume() { if (!timer) return; timer.end = Date.now() + timer.left * 1000; timer.paused = false; saveTimer(); paintTimer(); if (state.view === 'focus') render(); },
     tMore() { if (!timer) return; timer.total += 900; timer.end = Date.now() + 900000; timer.left = 900; timer.done = false; timer.paused = false; saveTimer(); paintTimer(); },
     tStop() {
       if (!timer) return; creditTimer();
@@ -3399,16 +3543,25 @@ ${y}`);
       const text = f.text.value.trim(), when = f.openOn.value; if (!text || !okDate(when) || when <= today()) { toast('Pick a day after today'); return; }
       db.future.push({ id: uid(), text: text.slice(0, 6000), openOn: when, written: today() }); commit(); toast(`Sealed until ${nice(when)}`);
     },
+    // The name is read for a time, a duration, "tmrw" and a category; anything set under More (or the time box) wins.
     addTask(f, { d }) {
-      const text = f.text.value.trim(); if (!text) return;
+      const q = parseQuick(f.text.value, d); if (!q.text) return;
       const due = okDate(f.due.value) ? f.due.value : undefined;
-      const mins = +f.mins.value;
-      const tp = TOPIC_CATS.has(f.cat.value) && db.topics.some(k => k.id === f.topic.value) ? f.topic.value : '';
-      const t = { id: uid(), text, cat: f.cat.value, done: false, ...(due ? { due } : {}), ...(okMins(mins) ? { mins } : {}), ...(tp ? { topic: tp } : {}) };
-      day(d).tasks.push(t);
-      if (DAYSETS[f.rep.value]) { makeRoutine(t, f.rep.value, d); toast(`Repeats ${REPEAT[f.rep.value].toLowerCase()}. Manage it in Settings.`); }
-      state.focus = `form[data-form="addTask"][data-d="${d}"] input`;
+      const mins = okMins(+f.mins.value) ? +f.mins.value : q.mins, time = okClock(f.time.value) ? f.time.value : q.time;
+      const topic = db.topics.some(k => k.id === f.topic.value) ? f.topic.value : '';
+      // a DSA topic with no category chosen files the task under Placement, where topics belong
+      const cat = CATS[f.cat.value] ? f.cat.value : topic && !TOPIC_CATS.has(q.cat) ? 'placement' : q.cat, guessed = !CATS[f.cat.value];
+      const on = q.date || d;
+      const t = cleanTask({ id: uid(), text: q.text, cat, done: false, due, mins, time, topic: TOPIC_CATS.has(cat) ? topic : undefined }, 0);
+      day(on).tasks.push(t);
+      const rep = DAYSETS[f.rep.value] ? makeRoutine(t, f.rep.value, on) : null;
+      if (rep && time) rep.time = time;
+      state.focus = `form[data-form="addTask"][data-d="${d}"] input[name="text"]`;
       commit();
+      const where = on !== d ? ` on ${rel(on).toLowerCase() === 'tomorrow' ? 'tomorrow' : nice(on)}` : '';
+      if (rep) toast(`Repeats ${REPEAT[f.rep.value].toLowerCase()}. Manage it in Settings.`);
+      else if (time) toast(`${t.text} at ${fmtClock(time)}${where}.${canPing() ? " I'll ping you then." : ''}`);
+      else if (guessed || where) toast(`Filed under ${CATS[cat]}${where}`);
     },
     editTask(f, { d, id }) {
       const t = findTask(d, id), text = f.text.value.trim(); if (!t || !text) return;

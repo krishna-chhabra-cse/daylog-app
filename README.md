@@ -92,7 +92,15 @@ It's a static site, so any static host works. This one is deployed on [Vercel](h
 vercel --prod
 ```
 
-`.vercelignore` keeps the dev server, the SQL file and tooling out of the deployment. The service worker ([`sw.js`](sw.js)) loads the newest version when online and serves the cached app when offline.
+`.vercelignore` keeps the dev server, the SQL file and tooling out of the deployment. The service worker ([`sw.js`](sw.js)) opens the cached app at once (online or offline), fetches the newest files in the background, and shows "New version ready · Refresh" when they changed. Bump `VERSION` in `sw.js` when you change which files it precaches.
+
+The sync library is meant to be served from this site as `vendor/supabase-2.45.4.js`. Add it once with:
+
+```bash
+mkdir -p vendor && curl -L -o vendor/supabase-2.45.4.js https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js
+```
+
+Until that file exists, the app loads the same version from jsDelivr. Once it is committed, remove `SDK_CDN` from `app.js` and `sw.js` and `https://cdn.jsdelivr.net` from `vercel.json`. [`vercel.json`](vercel.json) sends a report-only Content Security Policy: check the browser console for reports before switching it to enforcing.
 
 ## Project layout
 

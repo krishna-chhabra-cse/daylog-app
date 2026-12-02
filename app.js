@@ -246,7 +246,16 @@
   // A tab that was signed in but whose sync record is gone was wiped by another tab (sign-out or account switch):
   // never write its old account's days back. meta is declared further down; the try covers any call before that.
   const wipedHere = () => { try { return !!meta.uid && localStorage.getItem(SKEY) === null; } catch { return false; } };
-  const persist = () => { if (wipedHere()) return; try { localStorage.setItem(KEY, JSON.stringify(db)); } catch { toast('Could not save — storage is full or blocked'); } };
+  // rev goes up on every change to the data (an edit, a sync, a photo), so scans over every day (postDates, peek)
+  // can be remembered until something changes. dirty: day rows whose remembered sync hash is out of date (docHash).
+  let rev = 0;
+  const dirty = new Set();
+  // Writing the whole log on every keystroke gets slow as it grows: write at most every 300 ms, and straight away
+  // when the page is hidden or closed (see flushPersist at boot).
+  let persistTimer = 0;
+  const persistNow = () => { clearTimeout(persistTimer); persistTimer = 0; if (wipedHere()) return; try { localStorage.setItem(KEY, JSON.stringify(db)); } catch { toast('Could not save — storage is full or blocked'); } };
+  const persist = () => { rev++; clearTimeout(persistTimer); persistTimer = setTimeout(persistNow, 300); };
+  const flushPersist = () => { if (persistTimer) persistNow(); };
   const save = () => { persist(); touch(); };
 
   // Thumbnails and photos are images, so they live in IndexedDB instead of localStorage.
@@ -278,10 +287,24 @@
     clear(name) { this.store('readwrite', name)?.clear(); },
   };
   const okImg = v => typeof v === 'string' && v.startsWith('data:image/');
-  const setThumb = (d, url) => { if (okImg(url)) { thumbs[d] = url; idb.put(d, url); } else { delete thumbs[d]; idb.del(d); } };
+  const setThumb = (d, url) => { rev++; if (okImg(url)) { thumbs[d] = url; idb.put(d, url); } else { delete thumbs[d]; idb.del(d); } };
   const okPhotoKey = k => /^\d{4}-\d{2}-\d{2}:[\w-]{1,24}$/.test(k) && okDate(k.slice(0, 10));
-  const setPhoto = (k, url) => { if (!okPhotoKey(k)) return; if (okImg(url)) { photos[k] = url; idb.put(k, url, 'photos'); } else { delete photos[k]; idb.del(k, 'photos'); } };
-  const photosOf = d => Object.keys(photos).filter(k => k.startsWith(d + ':')).sort().map(k => ({ k, img: photos[k] }));
+  // Photo keys by day, so finding a day's photos doesn't scan every photo. One index per photos object (yours, or a
+  // family member's while their days are shown), built on first use and kept current by setPhoto.
+  const photoIdx = new WeakMap();
+  const idxOf = () => {
+    let m = photoIdx.get(photos);
+    if (!m) { m = new Map(); for (const k of Object.keys(photos)) if (k[10] === ':') { const d = k.slice(0, 10); if (!m.has(d)) m.set(d, []); m.get(d).push(k); } photoIdx.set(photos, m); }
+    return m;
+  };
+  const setPhoto = (k, url) => {
+    if (!okPhotoKey(k)) return;
+    rev++;
+    const m = photoIdx.get(photos), d = k.slice(0, 10), keys = m?.get(d) || [];
+    if (okImg(url)) { if (m && !photos[k]) { keys.push(k); m.set(d, keys); } photos[k] = url; idb.put(k, url, 'photos'); }
+    else { if (m && photos[k]) m.set(d, keys.filter(x => x !== k)); delete photos[k]; idb.del(k, 'photos'); }
+  };
+  const photosOf = d => (idxOf().get(d) || []).slice().sort().map(k => ({ k, img: photos[k] }));
   const diaryPhotos = d => photosOf(d).filter(p => !p.k.startsWith(d + ':m-'));
   const mealPhotos = (d, k) => photosOf(d).filter(p => p.k.startsWith(`${d}:m-${k}-`));
 
@@ -367,14 +390,29 @@ ${y}`);
         : { done: false, well: a.review.well || b.review.well, fix: a.review.fix || b.review.fix, rating: a.review.rating || b.review.rating, grateful: a.review.grateful || b.review.grateful },
     };
   };
-  const peek = d => (db.days[d] ? fill(db.days[d]) : blankDay());           // read only
-  const day = d => (db.days[d] = fill(db.days[d] || {}));                   // for writes
+  // read only: the copy is remembered until the data changes (rev), so never change what peek returns
+  let peeked = { db: null, rev: -1, m: new Map() };
+  const peek = d => {
+    if (peeked.db !== db || peeked.rev !== rev) peeked = { db, rev, m: new Map() };
+    let x = peeked.m.get(d);
+    if (!x) { x = db.days[d] ? fill(db.days[d]) : blankDay(); peeked.m.set(d, x); }
+    return x;
+  };
+  const day = d => { rev++; dirty.add('day:' + d); return (db.days[d] = fill(db.days[d] || {})); };   // for writes
 
   const hasContent = (x, d) => x.tasks.length || x.sleep?.wake || x.water || x.cardio.status || Object.values(x.meals).some(Boolean) || x.note || x.mood || x.review.done || x.title || x.desc || thumbs[d] || photosOf(d).length;
   const counted = x => x.tasks.filter(t => !t.dropped);
   const pct = x => { const c = counted(x); return c.length ? c.filter(t => t.done).length / c.length : null; };
   const titleOf = (d, x) => x.title || nice(d, LONG);
-  const postDates = () => { const t = today(); return Object.keys(db.days).filter(d => d <= t && hasContent(peek(d), d)).sort().reverse(); };
+  // Days with something logged, newest first. Remembered until the data, the date or whose days are shown changes.
+  let posted = null;
+  const postDates = () => {
+    const t = today(), p = posted;
+    if (p && p.db === db && p.rev === rev && p.t === t && p.thumbs === thumbs && p.photos === photos) return p.out.slice();
+    const out = Object.keys(db.days).filter(d => d <= t && hasContent(peek(d), d)).sort().reverse();
+    posted = { db, rev, t, thumbs, photos, out };
+    return out.slice();
+  };
   const streak = () => {
     let n = 0, s = db.days[today()]?.review?.done ? today() : add(today(), -1);
     while (db.days[s]?.review?.done) { n++; s = add(s, -1); }
@@ -446,10 +484,13 @@ ${y}`);
   // ---------- theme (a per-device preference, not synced) ----------
   const TKEY = 'daylog.theme';
   const getTheme = () => { try { return localStorage.getItem(TKEY) || 'system'; } catch { return 'system'; } };
-  // Keeps the phone's browser bar the same colour as the page.
+  // Sets the theme in use (data-scheme, which the dark palette keys on) and keeps the phone's browser bar the same
+  // colour as the page. Both theme-color tags get it: they differ only by the system setting, and your choice wins.
   const paintChrome = () => {
-    const m = document.querySelector('meta[name=theme-color]');
-    if (m) m.content = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
+    const root = document.documentElement, t = root.dataset.theme;
+    root.dataset.scheme = t === 'light' || t === 'dark' ? t : matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    const bg = getComputedStyle(root).getPropertyValue('--bg').trim();
+    if (bg) document.querySelectorAll('meta[name=theme-color]').forEach(m => { m.content = bg; });
   };
   function applyTheme(t) {
     try { t === 'system' ? localStorage.removeItem(TKEY) : localStorage.setItem(TKEY, t); } catch { /* still applies for this visit */ }
@@ -719,6 +760,7 @@ ${y}`);
         <p class="vmeta">${rel(d)} · ${nice(d, { day: 'numeric', month: 'short', year: 'numeric' })}</p>
         ${f ? `<p class="flairs">${f}</p>` : ''}</div></a>`;
   }
+  const FEED_STEP = 40;
   function gridHtml() {
     const q = state.q.trim().toLowerCase(), ym = today().slice(0, 7);
     const all = postDates();
@@ -735,7 +777,10 @@ ${y}`);
     const ghost = needToday ? `<a class="vcard ghost" href="#today/${t}"><div class="thumb"><div class="gen empty"><span class="plus">+</span><span>Log today</span></div></div>
       <div class="vbody"><h3>${nice(t, LONG)}</h3><p class="vmeta">Nothing logged yet today</p></div></a>` : '';
     if (!list.length && !ghost) return `<p class="empty wide">${all.length ? 'No days match that.' : 'No days yet.'}</p>`;
-    return ghost + list.map(vcard).join('');
+    // 40 cards at a time: each one carries a cover picture, so a year of days would make every keystroke slow
+    const max = state.feedMax || FEED_STEP, left = list.length - max;
+    return ghost + list.slice(0, max).map(vcard).join('')
+      + (left > 0 ? `<button type="button" class="btn ghost feed-more" data-act="feedMore">Show more (${left} more ${left === 1 ? 'day' : 'days'})</button>` : '');
   }
   // ---------- where the 24 hours go ----------
   const fmtT = m => (m < 60 ? m + 'm' : fmtHM(m));
@@ -1382,8 +1427,8 @@ ${y}`);
     ${d !== today() ? `<a class="link center" href="#today">Jump to today</a>` : ''}
     ${todays.length ? `<div class="banner">${todays.map(e => `<span><span class="dot e-${e.type}"></span>${esc(e.title)} <span class="muted">${EVT[e.type]}</span></span>`).join('')}</div>` : ''}
 
-    <div class="ttabs" role="tablist" aria-label="Parts of the day">${tabs.map(([k, label]) =>
-      `<button role="tab" class="${k === tab ? 'on' : ''}" aria-selected="${k === tab}" data-act="ttab" data-v="${k}"><b>${label}</b><span>${sub[k]}</span></button>`).join('')}</div>
+    <div class="ttabs" role="group" aria-label="Parts of the day">${tabs.map(([k, label]) =>
+      `<button type="button" class="${k === tab ? 'on' : ''}" aria-pressed="${k === tab}" data-act="ttab" data-v="${k}"><b>${label}</b><span>${sub[k]}</span></button>`).join('')}</div>
 
     ${tab === 'tasks' ? `<div class="seg tview" role="group" aria-label="Show tasks as">${[['list', 'List'], ['board', 'Board']].map(([k, l]) =>
       `<button type="button" class="${k === tv ? 'on' : ''}" data-act="taskView" data-v="${k}" aria-pressed="${k === tv}">${l}</button>`).join('')}</div>` : ''}
@@ -1861,7 +1906,7 @@ ${y}`);
       <div class="ptiles">${Object.entries(JOB).map(([k, v]) => `<div class="ptile j-${k}"><b>${count(k)}</b><span>${v}</span></div>`).join('')}</div>
     </section>` : ''}
     <details class="card addjob" ${apps.length && !state.jopen ? '' : 'open'}><summary><span class="plus" aria-hidden="true">+</span> Add a company</summary>${state.jedit ? '' : jobForm()}</details>
-    ${apps.length ? `<div class="chips" role="tablist">${Object.entries(JFILTER).map(([k, [v, fn]]) => `<button class="${state.jfilter === k ? 'on' : ''}" data-act="jfilter" data-v="${k}" role="tab" aria-selected="${state.jfilter === k}">${v} <span class="cnt">${apps.filter(fn).length}</span></button>`).join('')}</div>` : ''}
+    ${apps.length ? `<div class="chips" role="group" aria-label="Filter applications">${Object.entries(JFILTER).map(([k, [v, fn]]) => `<button class="${state.jfilter === k ? 'on' : ''}" type="button" data-act="jfilter" data-v="${k}" aria-pressed="${state.jfilter === k}">${v} <span class="cnt">${apps.filter(fn).length}</span></button>`).join('')}</div>` : ''}
     <div class="jobs">${list.length ? list.map(jobCard).join('') : apps.length ? '<p class="empty wide">Nothing in this list.</p>' : ''}</div>`;
   }
 
@@ -2271,8 +2316,9 @@ ${y}`);
     }
     if (!push.sub && db.settings.nudges) {
       if (on('steps') && due('nudge-steps', '18:00') && stepsOf(t) < db.settings.stepGoal / 2) { mark('nudge-steps'); notify(`${stepsOf(t).toLocaleString('en-IN')} steps so far`, 'A 20-minute walk adds about 2,000. Go for it.', '#today', `daylog-nudge-steps-${t}`); }
-      const soon = deadlineItems().filter(i => diff(i.date, t) >= 1 && diff(i.date, t) <= 2);
-      if (soon.length && due('nudge-deadline', '20:00')) { mark('nudge-deadline'); notify(`${soon[0].title} ${rel(soon[0].date).toLowerCase()}`, soon.length > 1 ? `And ${soon.length - 1} more coming up. An hour tonight helps.` : 'An hour tonight makes it easier.', '#plan/calendar', `daylog-nudge-deadline-${t}`); }
+      // the time check first: scanning every day's deadlines every 30 s is wasted work outside 20:00-23:00
+      const soon = due('nudge-deadline', '20:00') ? deadlineItems().filter(i => diff(i.date, t) >= 1 && diff(i.date, t) <= 2) : [];
+      if (soon.length) { mark('nudge-deadline'); notify(`${soon[0].title} ${rel(soon[0].date).toLowerCase()}`, soon.length > 1 ? `And ${soon.length - 1} more coming up. An hour tonight helps.` : 'An hour tonight makes it easier.', '#plan/calendar', `daylog-nudge-deadline-${t}`); }
       if (due('nudge-diary', '21:00') && [0, 1, 2].every(n => !peek(add(t, -n)).note.trim())) { mark('nudge-diary'); notify('No diary for 3 days', 'One line about today?', `#today/${t}`, `daylog-nudge-diary-${t}`); }
       if (on('steps') && due('nudge-logsteps', '22:00') && !stepsOf(t)) { mark('nudge-logsteps'); notify("Log today's steps", 'Check your pedometer and add the number. Takes 10 seconds.', `#today/${t}/steps`, `daylog-nudge-logsteps-${t}`); }
     }
@@ -2719,7 +2765,7 @@ ${y}`);
         db.problems.push({ id: 'p' + uid(), name: txt(op.title).slice(0, 100), diff: pick(op.diff, DIFF) || 'medium', reps: 0, added: today(), next: add(today(), REVISE[0]),
           ...(cleanUrl(op.link) ? { link: cleanUrl(op.link) } : {}), ...(topic ? { topic } : {}) }); return true; }
       case 'revise_problem': { if (!db.problems.some(k => k.id === op.id)) return false; revised(op.id);
-        for (const y of Object.values(db.days)) for (const t of y.tasks || []) if (t.pid === op.id && !t.done && !t.moved && !t.dropped) t.done = true; return true; }
+        for (const [dd, y] of Object.entries(db.days)) for (const t of y.tasks || []) if (t.pid === op.id && !t.done && !t.moved && !t.dropped) { t.done = true; dirty.add('day:' + dd); } return true; }
       case 'add_deadline': case 'add_event': {
         const type = a === 'add_deadline' ? (op.type === 'eval' ? 'eval' : 'deadline') : (['holiday', 'home', 'other'].includes(op.type) ? op.type : 'other');
         const e = cleanEvents([{ id: uid(), date: op.date, end: a === 'add_event' ? op.end : '', title: txt(op.title).slice(0, 140), type }])[0];
@@ -3040,7 +3086,7 @@ ${y}`);
     return `<form class="search" data-form="search" role="search">
       <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
       <input id="q" name="q" type="search" value="${esc(state.q)}" placeholder="Search your days" autocomplete="off" enterkeyhint="search" aria-label="Search your days"></form>
-    <div class="chips" role="tablist">${Object.entries(CHIPS).filter(([k]) => k !== 'cardio' || on('cardio')).map(([k, v]) => `<button class="${state.chip === k ? 'on' : ''}" data-act="chip" data-v="${k}" role="tab" aria-selected="${state.chip === k}">${v}</button>`).join('')}</div>
+    <div class="chips" role="group" aria-label="Filter days">${Object.entries(CHIPS).filter(([k]) => k !== 'cardio' || on('cardio')).map(([k, v]) => `<button class="${state.chip === k ? 'on' : ''}" type="button" data-act="chip" data-v="${k}" aria-pressed="${state.chip === k}">${v}</button>`).join('')}</div>
     <div class="grid-feed" id="grid">${gridHtml()}</div>`;
   }
   const onDays = () => state.view === 'insights' && state.itab === 'days';
@@ -3067,31 +3113,59 @@ ${y}`);
       + `<button class="more-b" data-act="more" aria-haspopup="dialog" aria-label="More sections">${ico('more')}<span>More</span></button>`;
     sheetItems = items.filter(([v]) => !PHONE.has(v));
   }
-  let sheetItems = [];
+  let sheetItems = [], sheetBack = null;
+  // The More sheet is a modal: Tab stays inside it, and closing it puts focus back where it was (the More button).
   function openMore() {
     closeMore();
+    sheetBack = document.activeElement;
     const el = document.createElement('div'); el.className = 'sheet-wrap'; el.id = 'more';
     const sub = { plan: 'Calendar, deadlines, placements and goals', ask: 'Checks on you, plans with you, cheers you on', insights: 'Stats, your week, the month, money and past days', settings: 'Name, reminders, tracking, family, sync', family: 'Days shared with you' };
     el.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-label="More sections"><span class="sheet-grip" aria-hidden="true"></span>
       ${sheetItems.map(([v, label]) => `<a href="#${v}" class="sheet-i${v === navActive() ? ' on' : ''}">${ico(v)}<span><b>${esc(label)}</b><small>${sub[v] || ''}</small></span></a>`).join('')}</div>`;
     el.addEventListener('click', e => { if (e.target === el || e.target.closest('a')) closeMore(); });
+    el.addEventListener('keydown', e => {
+      if (e.key !== 'Tab') return;
+      const links = el.querySelectorAll('.sheet a'), first = links[0], last = links[links.length - 1];
+      if (!first) return;
+      if (e.shiftKey && (document.activeElement === first || !el.contains(document.activeElement))) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && (document.activeElement === last || !el.contains(document.activeElement))) { e.preventDefault(); first.focus(); }
+    });
     document.body.append(el); requestAnimationFrame(() => el.classList.add('open'));
     el.querySelector('a')?.focus();
   }
-  function closeMore() { document.getElementById('more')?.remove(); }
+  function closeMore() {
+    const el = document.getElementById('more'); if (!el) return;
+    el.remove();
+    const back = sheetBack; sheetBack = null;
+    if (back?.isConnected) back.focus({ preventScroll: true });
+  }
   // Which menu item lights up: reading a past day belongs to Insights (the Days feed), an invite to Family.
   const navActive = () => ({ day: 'insights', join: 'family' }[state.view] || state.view);
 
   // A re-render can arrive while you are typing (a sync finishing). Remember the field and caret so nothing is lost.
+  // A focused button or link (a task's checkbox, a filter) is found again by what it does and what it acts on;
+  // if it is gone (the task was deleted), the next item in its list, the one before, or the add field takes focus.
+  let byKeys = false;
+  document.addEventListener('keydown', e => { if (e.key === 'Tab' || e.key === ' ' || e.key === 'Enter') byKeys = true; }, true);
+  document.addEventListener('pointerdown', () => { byKeys = false; }, true);
+  function heldButton(a) {
+    const near = el => (el?.matches('[data-act]') ? el : el?.querySelector('button[data-act], a[data-act]'));
+    const li = a.closest('li'), next = near(li?.nextElementSibling), prev = near(li?.previousElementSibling);
+    const add = a.closest('.card, section, .board, main')?.querySelector('form [name=text]');
+    // The add field only for keyboard users: focusing a field on a phone pops the keyboard up.
+    const sels = [focusSel(a), next && focusSel(next), prev && focusSel(prev), byKeys && add?.form?.dataset.form && `form[data-form="${add.form.dataset.form}"] [name=text]`].filter(Boolean);
+    return { sels, s: null, e: null, value: null };
+  }
   function heldFocus() {
     const a = document.activeElement;
+    if (a && app.contains(a) && /^(BUTTON|A)$/.test(a.tagName) && a.dataset.act) return heldButton(a);
     if (!a || !app.contains(a) || !/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) || a.type === 'file') return null;
     const at = k => (a.dataset[k] ? `[data-${k}="${a.dataset[k]}"]` : '');
     const f = a.form?.dataset.form ? `form[data-form="${a.form.dataset.form}"]${a.form.dataset.d ? `[data-d="${a.form.dataset.d}"]` : ''} ` : '';
     const sel = a.dataset.in ? `[data-in="${a.dataset.in}"]${at('d')}${at('k')}` : f && a.name ? `${f}[name="${a.name}"]` : '';
     if (!sel) return null;
     let s = null, e = null; try { s = a.selectionStart; e = a.selectionEnd; } catch { /* number and date fields have no caret */ }
-    return { sel, s, e, value: a.dataset.in ? null : a.value };
+    return { sels: [sel], s, e, value: a.dataset.in ? null : a.value };
   }
   function render() {
     const held = state.focus ? null : heldFocus(), strip = app.querySelector('.chips')?.scrollLeft || 0;
@@ -3124,11 +3198,11 @@ ${y}`);
       if (el) setTimeout(() => { el.scrollIntoView({ block: 'center' }); el.focus({ preventScroll: true }); }, 80);
     }
     else if (state.refocus && Date.now() < state.refocus.until && (!document.activeElement || document.activeElement === document.body)) {
-      const el = app.querySelector(state.refocus.sel); state.refocus = null;
+      const el = app.querySelector(state.refocus.sel) || (held?.value === null && held.sels.slice(1).map(q => app.querySelector(q)).find(Boolean)); state.refocus = null;
       el?.focus({ preventScroll: true });
     }
     else if (held) {
-      const el = app.querySelector(held.sel);
+      const el = held.sels.map(q => app.querySelector(q)).find(Boolean);
       if (el) {
         if (held.value != null) el.value = held.value;
         el.focus({ preventScroll: true });
@@ -3188,7 +3262,15 @@ ${y}`);
     shift({ n }) { state.date = add(state.date, +n); history.replaceState(null, '', `#${state.view}/${state.date}`); render(); },
     goTab({ v }) { go(v); },
     taskView({ v }) { setTaskView(v); render(); },
-    chip({ v }) { state.chip = v; render(); },
+    chip({ v }) { state.chip = v; state.feedMax = FEED_STEP; render(); },
+    // The next 40 cards, drawn into the grid alone; focus lands on the first new card so the keyboard keeps its place.
+    feedMore() {
+      const g = document.getElementById('grid'); if (!g) return;
+      const n = state.feedMax || FEED_STEP; state.feedMax = n + FEED_STEP; state.refocus = null;
+      const ghost = g.querySelector('.vcard.ghost') ? 1 : 0;
+      g.innerHTML = gridHtml();
+      g.querySelectorAll('a.vcard')[n + ghost]?.focus({ preventScroll: true });
+    },
     theme({ v }) { applyTheme(v); render(); },
     themeFlip() {
       const t = getTheme(), dark = t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
@@ -3331,7 +3413,8 @@ ${y}`);
     more() { openMore(); },
     probRevised({ id }) {
       revised(id);
-      for (const y of Object.values(db.days)) for (const t of y.tasks || []) if (t.pid === id && !t.done && !t.moved && !t.dropped) t.done = true;   // its board note too
+      // its board note too (changed in place, so the day is marked for sync by hand)
+      for (const [dd, y] of Object.entries(db.days)) for (const t of y.tasks || []) if (t.pid === id && !t.done && !t.moved && !t.dropped) { t.done = true; dirty.add('day:' + dd); }
       commit(); const p = db.problems.find(k => k.id === id); toast(p?.next ? `Next revision ${nice(p.next)}` : 'Mastered. Nice.');
     },
     probDel({ id }) { const p = db.problems.find(k => k.id === id); if (!p || !confirm(`Remove "${p.name}" from your problem log?`)) return; db.problems = dropWhere(db.problems, k => k.id !== id); commit(); },
@@ -3793,11 +3876,12 @@ ${y}`);
     const f = e.target.closest('[data-form]'); if (!f) return;
     e.preventDefault(); document.activeElement?.blur?.(); F[f.dataset.form]?.(f, f.dataset, e);
   });
+  let qTimer = 0;
   document.addEventListener('input', e => {
     const el = e.target;
-    if (el.id === 'q') {
-      state.q = el.value;
-      const g = document.getElementById('grid'); if (g) g.innerHTML = gridHtml();
+    if (el.id === 'q') {   // redraw the grid once typing pauses, not on every key
+      state.q = el.value; state.feedMax = FEED_STEP;
+      clearTimeout(qTimer); qTimer = setTimeout(() => { const g = document.getElementById('grid'); if (g) g.innerHTML = gridHtml(); }, 150);
       return;
     }
     if (el.tagName === 'TEXTAREA') grow(el);
@@ -3895,11 +3979,14 @@ ${y}`);
   // `shadow` holds a hash of what last agreed with the server and `at` the server timestamp we saw, so a sync
   // only downloads rows that changed and can tell local edits from remote ones.
   const SKEY = 'daylog.sync', TABLE = 'daylog_docs';
-  const SDK = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js';
+  // The sync library is served from this site (and cached by the service worker), so no third-party script runs here.
+  // Until vendor/supabase-2.45.4.js is committed, the same version comes from jsDelivr instead; delete SDK_CDN then.
+  const SDK = 'vendor/supabase-2.45.4.js', SDK_CDN = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js';
   const cfg = window.DAYLOG_CONFIG || {};
-  const sync = { on: !!(cfg.supabaseUrl && cfg.supabaseAnonKey), client: null, user: null, status: 'off', msg: '', busy: false, again: false, timer: 0, last: 0, wiping: false };
+  const sync = { on: !!(cfg.supabaseUrl && cfg.supabaseAnonKey), client: null, user: null, status: 'off', msg: '', busy: false, again: false, timer: 0, last: 0, wiping: false, cleanRev: -1, fullAt: 0 };
   let meta = (() => { try { return JSON.parse(localStorage.getItem(SKEY)) || {}; } catch { return {}; } })();
-  meta = { uid: meta.uid || null, shadow: meta.shadow || {}, at: meta.at || {} };
+  // imgh: 1 once the photo and cover hashes in shadow use the short form (see imgHash)
+  meta = { uid: meta.uid || null, shadow: meta.shadow || {}, at: meta.at || {}, imgh: meta.imgh || 0 };
   // While this device is being cleared for another account, nothing may write the old account's sync record back.
   const saveMeta = () => { if (sync.wiping) return; try { localStorage.setItem(SKEY, JSON.stringify(meta)); } catch { /* retried next sync */ } };
   // Whose days this device holds, kept apart from the sync record so a wiped or half-written record can't hide it.
@@ -3907,7 +3994,7 @@ ${y}`);
   const readOwner = () => { try { return localStorage.getItem(OWNER_KEY); } catch { return null; } };
   const saveOwner = id => { try { localStorage.setItem(OWNER_KEY, id); } catch { /* meta.uid still guards */ } };
   // Another tab signed out or switched account and cleared this device: reload so this tab drops the old days too.
-  window.addEventListener('storage', e => { if ((e.key === KEY || e.key === SKEY || e.key === null) && e.newValue === null) location.reload(); });
+  window.addEventListener('storage', e => { if ((e.key === KEY || e.key === SKEY || e.key === null) && e.newValue === null) { clearTimeout(persistTimer); persistTimer = 0; location.reload(); } });
 
   const sortKeys = v => Array.isArray(v) ? v.map(sortKeys)
     : v && typeof v === 'object' ? Object.keys(v).sort().reduce((o, k) => { if (v[k] !== undefined) o[k] = sortKeys(v[k]); return o; }, {}) : v;
@@ -3952,6 +4039,7 @@ ${y}`);
     : isGrowth(k) ? (hasGrowth() ? { letters: db.letters, future: db.future } : undefined)
     : isPriv(k) ? (db.priv[k.slice(8)] ? { text: db.priv[k.slice(8)] } : undefined) : db.days[k.slice(4)]);
   const setDoc = (k, v) => {
+    rev++;
     if (isThumb(k)) return setThumb(k.slice(6), v?.img);
     if (isPhoto(k)) return setPhoto(k.slice(6), v?.img);
     if (isSpend(k)) return setSpend(k.slice(14), v?.items);
@@ -3967,7 +4055,23 @@ ${y}`);
     // and the next sync uploads them to the private row and a meta row without them.
     if (v.letters || v.future) { if (mergeGrowth(v.letters, v.future)) touch(); }
   };
-  const delDoc = k => { if (isThumb(k)) setThumb(k.slice(6), null); else if (isPhoto(k)) setPhoto(k.slice(6), null); else if (isSpend(k)) setSpend(k.slice(14), []); else if (isTara(k)) db.memories = []; else if (isGrowth(k)) { db.letters = {}; db.future = []; } else if (isPriv(k)) delete db.priv[k.slice(8)]; else if (k !== 'meta') delete db.days[k.slice(4)]; };
+  // Sync hashes. A photo or cover never changes under its key, so it is known by its size and last characters instead
+  // of hashing a 200 KB picture. Other rows are remembered: a day until its object is replaced (day(), a sync) or
+  // marked dirty, everything else until the data changes at all (rev).
+  const isImg = k => isThumb(k) || isPhoto(k);
+  const imgHash = img => 'i' + img.length + ':' + img.slice(-64);
+  const hashCache = new Map(); let hashDb = null;
+  const docHash = (k, d = getDoc(k)) => {
+    if (d === undefined) return null;
+    if (isImg(k)) return typeof d?.img === 'string' ? imgHash(d.img) : hash(d);
+    if (hashDb !== db) { hashCache.clear(); hashDb = db; }   // the whole log was swapped (restore, undo, erase)
+    const isDay = k.startsWith('day:'), e = hashCache.get(k);
+    if (e && (isDay ? e.v === d && !dirty.has(k) : e.rev === rev)) return e.h;
+    const h = hash(d); hashCache.set(k, { h, v: d, rev }); if (isDay) dirty.delete(k);
+    return h;
+  };
+  const remoteHash = (k, r) => (isImg(k) && typeof r?.img === 'string' ? imgHash(r.img) : hash(r));
+  const delDoc = k => { rev++; if (isThumb(k)) setThumb(k.slice(6), null); else if (isPhoto(k)) setPhoto(k.slice(6), null); else if (isSpend(k)) setSpend(k.slice(14), []); else if (isTara(k)) db.memories = []; else if (isGrowth(k)) { db.letters = {}; db.future = []; } else if (isPriv(k)) delete db.priv[k.slice(8)]; else if (k !== 'meta') delete db.days[k.slice(4)]; };
 
   const STATUS = { off: 'Sync is off', out: 'Not signed in', syncing: 'Syncing…', ok: 'Synced', error: 'Sync failed', offline: 'Offline — changes will sync when you are back online' };
   const statusText = () => STATUS[sync.status] + (sync.status === 'error' && sync.msg ? `: ${sync.msg}` : '')
@@ -3981,6 +4085,7 @@ ${y}`);
   }
 
   function touch() {
+    rev++;   // something wants syncing (the chat saves without save()), so the next sync can't skip its checks
     if (!sync.user || sync.wiping) return;
     clearTimeout(sync.timer); sync.timer = setTimeout(runSync, 800);
   }
@@ -4018,12 +4123,25 @@ ${y}`);
         if (data.length < 1000) break;
       }
       const need = [...at.keys()].filter(k => sh[k] == null || seen[k] !== at.get(k));
+      // Nothing new on the server and nothing changed here since the last full sync: skip the merge and the hashing.
+      // Every 5 minutes a full pass runs anyway and re-hashes everything, in case a change slipped past the cache.
+      const full = Date.now() - sync.fullAt > 5 * 60000;
+      if (!full && !need.length && sync.cleanRev === rev && Object.keys(sh).every(k => !syncable(k) || at.has(k))) {
+        sync.last = Date.now(); setStatus('ok'); pullSteps(); return;
+      }
+      if (full) { hashCache.clear(); sync.fullAt = Date.now(); }
       for (let i = 0; i < need.length; i += 40) {
         const { data, error } = await tbl().select('key,data').eq('user_id', uid).in('key', need.slice(i, i + 40));
         if (error) throw error;
         data.forEach(r => remote.set(r.key, r.data));
       }
       if (sync.user?.id !== uid) return;
+      // Photo and cover hashes used to be full hashes of the picture: switch the ones that still match to the short
+      // form once, so no picture is uploaded again just because the hash changed shape.
+      if (meta.imgh !== 1) {
+        for (const k of Object.keys(sh)) if (isImg(k) && syncable(k)) { const d = getDoc(k); if (d && hash(d) === sh[k]) sh[k] = docHash(k, d); }
+        meta.imgh = 1;
+      }
 
       // 2. merge into local. Local edits not yet uploaded win; everything else follows the server.
       let changed = false;
@@ -4031,12 +4149,12 @@ ${y}`);
         // While Tara is replying the chat is mid-change: leave its row alone (shadow and seen too), so it is fetched
         // and merged after the reply, when send() saves and syncs again.
         if (isChat(k) && chat.busy) continue;
-        const loc = getDoc(k), lh = loc === undefined ? null : hash(loc);
-        const dirty = lh !== (sh[k] ?? (k === 'meta' ? BLANK_META : null));
+        const loc = getDoc(k), lh = docHash(k, loc);
+        const edited = lh !== (sh[k] ?? (k === 'meta' ? BLANK_META : null));
         if (at.has(k)) {
-          const r = remote.get(k), rh = remote.has(k) ? hash(r) : sh[k];
+          const r = remote.get(k), rh = remote.has(k) ? remoteHash(k, r) : sh[k];
           if (lh === rh) sh[k] = rh;
-          else if (!dirty && remote.has(k)) { setDoc(k, r); sh[k] = rh; changed = true; }
+          else if (!edited && remote.has(k)) { setDoc(k, r); sh[k] = rh; changed = true; }
           else if (k === 'meta' && remote.has(k) && sh[k] !== rh) {   // both sides changed: keep local settings, union the dates
             const ids = new Set(db.events.map(e => e.id));
             cleanEvents(r?.events).forEach(e => { if (!ids.has(e.id)) db.events.push(e); });
@@ -4055,7 +4173,7 @@ ${y}`);
             changed = true;
           }
           else if (k.startsWith('day:') && remote.has(k) && sh[k] !== rh && loc !== undefined) {   // the same day changed here and on another device: keep both
-            db.days[k.slice(4)] = fill(mergeDay(loc, r)); sh[k] = rh; changed = true;
+            db.days[k.slice(4)] = fill(mergeDay(loc, r)); dirty.add(k); sh[k] = rh; changed = true;
           }
           else if (isSpend(k) && remote.has(k) && sh[k] !== rh && loc !== undefined) {   // same month edited on two devices: keep every expense
             const ids = new Set(loc.items.map(e => e.id));
@@ -4076,7 +4194,7 @@ ${y}`);
           }
           seen[k] = at.get(k);
         } else if (sh[k] != null) {                                   // was synced before, now gone from the server
-          if (!dirty && !isSpend(k) && !isTara(k) && !isChat(k) && !isGrowth(k)) { delDoc(k); changed = true; }
+          if (!edited && !isSpend(k) && !isTara(k) && !isChat(k) && !isGrowth(k)) { delDoc(k); changed = true; }
           delete sh[k]; delete seen[k];
         }
       }
@@ -4084,10 +4202,11 @@ ${y}`);
       if (sync.user?.id !== uid || sync.wiping) return;
 
       // 3. push what differs from the server
-      const up = [], pending = {}, now = new Date().toISOString(), local = new Set(docKeys());
+      const up = [], pending = {}, now = new Date().toISOString(), local = new Set(docKeys()), pushRev = rev;
       for (const k of local) {
         if (isChat(k) && chat.busy) continue;   // pushed once the reply is in and merged
-        const d = getDoc(k), h = hash(d);
+        const d = getDoc(k), h = docHash(k, d);   // remembered from step 2 unless it changed since
+        if (h === null) continue;
         if (sh[k] === h || (k === 'meta' && sh[k] == null && h === BLANK_META)) continue;
         up.push({ user_id: uid, key: k, data: sortKeys(d), updated_at: now }); pending[k] = h;
       }
@@ -4104,7 +4223,7 @@ ${y}`);
         if (error) throw error;
         part.forEach(k => { delete sh[k]; delete seen[k]; });
       }
-      sync.last = Date.now(); setStatus('ok'); pullSteps();
+      sync.last = Date.now(); sync.cleanRev = pushRev; setStatus('ok'); pullSteps();
     } catch (err) {
       setStatus(navigator.onLine === false ? 'offline' : 'error', err?.message || '');
     } finally {
@@ -4206,6 +4325,7 @@ ${y}`);
     if (error) { o.photoDays.delete(d); return; }
     for (const k of Object.keys(o.photos)) if (k.startsWith(d + ':')) delete o.photos[k];
     data.forEach(r => { const k = r.key.slice(6); if (okPhotoKey(k) && okImg(r.data?.img)) o.photos[k] = r.data.img; });
+    photoIdx.delete(o.photos); rev++;   // changed in place: rebuild its photo index and the remembered day lists
     if (state.view === 'family' && state.fday === d) render();
   }
   // Renders a family member's days with the same pages you use for your own, read-only.
@@ -4307,7 +4427,7 @@ ${y}`);
     const moods = mdays.map(x => x.mood).filter(Boolean), avgMood = moods.length ? MOOD[Math.round(moods.reduce((a, b) => a + b, 0) / moods.length)] : '–';
     const cardio = mdays.filter(x => x.cardio.status === 'done').length;
     const apps = db.apps.filter(openApp), offers = db.apps.filter(a => a.status === 'offer');
-    const pick = fam.owners.length > 1 ? `<div class="chips">${fam.owners.map(x => `<button class="${x === o ? 'on' : ''}" data-act="famPick" data-id="${x.id}">${esc(x.db.settings.name || 'Someone')}</button>`).join('')}</div>` : '';
+    const pick = fam.owners.length > 1 ? `<div class="chips" role="group" aria-label="Whose days">${fam.owners.map(x => `<button type="button" class="${x === o ? 'on' : ''}" data-act="famPick" data-id="${x.id}" aria-pressed="${x === o}">${esc(x.db.settings.name || 'Someone')}</button>`).join('')}</div>` : '';
     const first = (s.name || '').split(' ')[0] || 'Their';
     const tday = peek(today()), tc = counted(tday), tdone = tc.filter(t => t.done).length;
     const todayLine = !hasContent(tday, today()) ? `${esc(first)} hasn't logged anything today yet.`
@@ -4373,8 +4493,9 @@ ${y}`);
   // The sync record goes first: once it is gone, other open tabs stop writing (see wipedHere), so they can't put
   // the days back in the moment between removing it and removing the days.
   const PERSONAL_KEYS = [SKEY, OWNER_KEY, KEY, TIMER_KEY, FIRED_KEY, 'daylog.stepslog', CHAT_KEY, JOIN_KEY];
-  const unsynced = () => docKeys().filter(k => { const d = getDoc(k); if (d === undefined) return false; const h = hash(d); return h !== meta.shadow[k] && !(k === 'meta' && h === BLANK_META); }).length;
+  const unsynced = () => docKeys().filter(k => { const h = docHash(k); if (h === null) return false; return h !== meta.shadow[k] && !(k === 'meta' && h === BLANK_META); }).length;
   async function forgetLocal() {
+    clearTimeout(persistTimer); persistTimer = 0;   // a write still waiting must not put the days back
     for (const k of PERSONAL_KEYS) try { localStorage.removeItem(k); } catch { /* blocked storage: nothing to remove */ }
     try { idb.db?.close(); idb.db = null; } catch { /* already closed */ }
     await new Promise(res => { try { const r = indexedDB.deleteDatabase('daylog'); r.onsuccess = r.onerror = r.onblocked = () => res(); } catch { res(); } });
@@ -4409,7 +4530,7 @@ ${y}`);
       }
       sync.user = u;
       if (u) {
-        if (meta.uid !== u.id) { meta = { uid: u.id, shadow: {}, at: {} }; saveMeta(); }
+        if (meta.uid !== u.id) { meta = { uid: u.id, shadow: {}, at: {}, imgh: 1 }; sync.cleanRev = -1; saveMeta(); }
         if (readOwner() !== u.id) saveOwner(u.id);
         runSync(); startLive(u.id);
         claimInvite().then(loadFamily).catch(() => {});
@@ -4446,10 +4567,14 @@ ${y}`);
     if (!sync.on) return;
     setStatus('out');
     if (window.supabase) return initSync();
-    const s = document.createElement('script');
-    s.src = SDK; s.onload = () => { initSync(); if (state.view === 'settings') render(); };
-    s.onerror = () => setStatus('offline');
-    document.head.append(s);
+    const load = (src, next) => {
+      const s = document.createElement('script');
+      s.src = src; if (/^https:/.test(src)) s.crossOrigin = 'anonymous';   // CORS, so the service worker may cache it
+      s.onload = () => { initSync(); if (state.view === 'settings') render(); };
+      s.onerror = () => { s.remove(); if (next) load(next); else setStatus('offline'); };
+      document.head.append(s);
+    };
+    load(SDK, SDK_CDN);
   }
 
   // ---------- boot ----------
@@ -4465,11 +4590,17 @@ ${y}`);
   render();
   paintChrome();
   paintTimer();
-  if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+    // The service worker cached a newer version than the one running (it opens from cache, then checks): offer it.
+    navigator.serviceWorker.addEventListener('message', e => { if (e.data?.type === 'daylog-update') toast('New version ready', () => location.reload(), 'Refresh'); });
+  }
   cameBack(true);
   setInterval(checkReminders, 30000); checkReminders();
   setInterval(() => { if (!document.hidden) seen(); }, 30 * 60000);
-  document.addEventListener('visibilitychange', () => { if (document.hidden) { hiddenAt = Date.now(); return; } checkReminders(); cameBack(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { hiddenAt = Date.now(); flushPersist(); return; } checkReminders(); cameBack(); });
+  // Saving waits 300 ms for typing to pause; a phone may kill a hidden or closing page before that, so write now.
+  window.addEventListener('pagehide', flushPersist);
   matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', paintChrome);
   // Sync only starts once thumbnails are loaded, otherwise they would look deleted and be removed from the server.
   // Home-screen shortcut "Log water": adds a glass to today and lands on Focus.

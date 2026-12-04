@@ -1022,7 +1022,8 @@ ${y}`);
       <div class="dial-in"><span class="kicker">${timer.paused ? 'Paused' : timer.brk ? 'Break' : 'Focusing on'}</span><b class="dial-task">${esc(timer.text)}</b>
         <span class="dial-time${tl.length > 5 ? ' long' : ''}" aria-live="off">${tl}</span><span class="sr-only">left</span></div></div>
     ${top.length ? `<p class="dial-3"><span aria-hidden="true">${[0, 1, 2].map(i => { const k = top[i]; return `<i class="${k?.done ? 'on' : ''}${k?.done && fx.tick === k.id ? ' just' : ''}"></i>`; }).join('')}</span><span class="sr-only">${n} of 3 done</span></p>` : ''}
-    <div class="row">${timer.paused ? '<button class="btn ghost" data-act="tResume">Resume</button>' : '<button class="btn ghost" data-act="tPause">Pause</button>'}${timer.brk ? '<button class="btn" data-act="tStop">Back to work</button>' : '<button class="btn" data-act="tDone">Done</button>'}</div></div>`;
+    <div class="row">${timer.paused ? '<button class="btn ghost" data-act="tResume">Resume</button>' : '<button class="btn ghost" data-act="tPause">Pause</button>'}${timer.brk ? '<button class="btn" data-act="tStop">Back to work</button>' : '<button class="btn" data-act="tDone">Done</button>'}</div>
+    <button class="linkbtn dial-stop" data-act="tStop">Stop the timer</button></div>`;
   };
 
   // ---------- timetable: the day hour by hour ----------

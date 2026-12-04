@@ -1586,86 +1586,6 @@ button.cc { cursor: pointer; } .cc.now { outline: 2px solid var(--ink); outline-
 .fam-label input { height: 32px; padding: 4px 10px; font-size: 14px; max-width: 160px; }
 @media (prefers-reduced-motion: reduce) { .pill.heart svg { transition: none; } }
 
-/* ---------- timetable ---------- */
-.sched { display: grid; gap: 12px; }
-.schlist { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
-.sch { display: grid; grid-template-columns: 76px 4px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 8px 10px; border-radius: 10px; min-height: 52px; }
-.sch-t { display: grid; justify-items: end; font-variant-numeric: tabular-nums; line-height: 1.2; }
-.sch-t b { font-size: 14px; font-weight: 600; }
-.sch-t small { font-size: 12px; color: var(--muted); }
-.sch-bar { align-self: stretch; border-radius: 3px; background: var(--k); }
-.sch-what { display: grid; gap: 1px; min-width: 0; }
-.sch-what b { font-weight: 600; overflow-wrap: anywhere; }
-.sch-what small { font-size: 12.5px; color: var(--muted); }
-.sch.past { opacity: .5; }
-.sch.now { background: color-mix(in srgb, var(--accent) 9%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent); }
-.sch.now .sch-what small { color: var(--accent); font-weight: 600; }
-.sch.next .sch-what small { color: var(--ink); }
-.sch-check { flex: none; }
-.loose { display: grid; gap: 6px; padding-top: 4px; border-top: 1px solid var(--line); }
-.loose-i { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 0; }
-.loose-i span { min-width: 0; overflow-wrap: anywhere; }
-.loose-i input { width: 130px; flex: none; height: 38px; padding: 4px 10px; }
-.schform { display: grid; grid-template-columns: minmax(0, 1fr) 120px auto 120px auto; gap: 8px; align-items: center; }
-.ttime { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
-.tpick input { border: 0; background: none; padding: 0 6px; height: 100%; width: 118px; }
-.rems { display: grid; gap: 10px; }
-.rem-ico { --k: var(--accent); }
-.remform { display: grid; grid-template-columns: minmax(0, 1fr) 150px 120px auto; gap: 8px; }
-@media (max-width: 720px) {
-  .sch { grid-template-columns: 62px 4px minmax(0, 1fr) auto; gap: 10px; padding: 8px 6px; }
-  .schform, .remform { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  .schform input[name=text], .remform input[name=text] { grid-column: 1 / -1; }
-  .schform .btn, .remform .btn { grid-column: 1 / -1; }
-}
-.sch-t b, .sch-t small { white-space: nowrap; }
-@media (max-width: 720px) { .sch { grid-template-columns: 70px 4px minmax(0, 1fr) auto; } .sch-t b { font-size: 13px; } }
-
-/* ---------- Focus mode ---------- */
-main.v-focus { max-width: 640px; }
-.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
-.fhead { display: grid; gap: 10px; }
-.ctx { font-size: 13.5px; color: var(--muted); }
-.ctx-late { color: var(--lo); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
-.why-mini { font-size: 15px; color: var(--muted); overflow-wrap: anywhere; }
-.why-mini .link { font-size: 13px; padding: 2px 4px; color: var(--muted); }
-.nownext { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; padding: 12px 14px; border-radius: 14px; border: 1px solid var(--line); font-size: 14.5px; }
-.nownext b { font: 600 11.5px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--accent); margin-right: 6px; }
-.nownext .link { margin-left: auto; font-size: 13px; padding: 2px 0; }
-.tara-slot { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
-.ts-body { flex: 1; min-width: 12em; display: grid; gap: 2px; }
-.ts-body .muted { font-size: 13.5px; }
-.focus { display: grid; gap: 22px; padding: 8px 0 24px; }
-.focus-label { margin-bottom: 8px; }
-.why { display: grid; justify-items: start; gap: 2px; }
-.why-text { font: 600 clamp(28px, 6vw, 42px)/1.1 var(--serif); letter-spacing: -0.025em; overflow-wrap: anywhere; }
-.why .link { font-size: 13px; padding: 2px 0; color: var(--muted); }
-.why-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; }
-.why-form .focus-label { grid-column: 1 / -1; margin: 0; }
-/* .tiles.three (DSA, Money) share the class name, so keep this off them */
-.three:not(.tiles) { display: grid; gap: 12px; }
-.tops { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-/* .ftop, not .top: .top is the sticky header */
-.ftop { display: flex; align-items: center; gap: 14px; padding: 14px 12px 14px 16px; border-radius: var(--r-lg); background: var(--surface); border: 1px solid var(--line); }
-.ftop-t { flex: 1; min-width: 0; display: grid; gap: 2px; }
-.ftop-t b { font-size: 17px; font-weight: 600; overflow-wrap: anywhere; }
-.ftop-t small { color: var(--muted); font-size: 13px; }
-.picks { display: flex; flex-wrap: wrap; gap: 8px; }
-.pickb { position: relative; display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 8px 14px; border-radius: var(--r-sm); border: 1px dashed var(--field); background: none;
-  font: 500 13px/18px var(--sans); color: var(--ink); cursor: pointer; text-align: left; max-width: 100%; overflow-wrap: anywhere; transition: border-color var(--d1), background-color var(--d1); }
-.pickb::before { content: ""; position: absolute; inset: -4px 0; }
-.pickb .pk { color: var(--accent); font-weight: 600; }
-.pickb:hover { border-style: solid; border-color: var(--ink); background: var(--surface); }
-@media (min-width: 720px) { .pickb { min-height: 36px; padding-block: 7px; } }
-.pickform { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
-.focus-go { display: grid; gap: 2px; justify-items: center; height: auto; min-height: 76px; padding: 14px 24px; border-radius: 18px; background: var(--accent); border-color: var(--accent); color: var(--on-accent); white-space: normal; text-align: center; }
-.focus-go span { font: 600 22px/1.1 var(--sans); }
-.focus-go small { font-size: 14px; font-weight: 500; opacity: .85; overflow-wrap: anywhere; }
-.focus-go:hover { background: var(--ink); border-color: var(--ink); color: var(--bg); }
-.focus-run { text-align: center; padding: 14px; border-radius: 14px; background: color-mix(in srgb, var(--accent) 10%, transparent); }
-.pings { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
-@media (max-width: 560px) { .pings { grid-template-columns: repeat(2, minmax(0, 1fr)); } .focus { gap: 18px; } }
-
 /* ---------- folding sections: Reflect's cover card and the Settings groups ---------- */
 details.card { display: block; }
 details.card > summary, .sgroup > summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
@@ -1718,30 +1638,298 @@ details.card[open] > summary { margin-bottom: 14px; }
 .x.star { font-size: 18px; }
 .x.star.on { color: var(--accent); }
 
-/* Focus: the running timer, leftovers and the welcome-back card */
-.focus-run { display: grid; gap: 6px; }
-.focus-run p { margin: 0; overflow-wrap: anywhere; }
-.frun-left { color: var(--muted); font-size: 14px; }
-.frun-left span { color: var(--ink); font: 600 28px/1.1 var(--sans); font-variant-numeric: tabular-nums; margin-right: 4px; }
-.focus-run .row { justify-content: center; margin-top: 4px; }
-.pickb.leftovers { justify-self: start; border-style: solid; }
-.tara-slot.welcome .row { flex-wrap: nowrap; }
+/* ---------- timetable, reminders and loose tasks (Today → Time) ---------- */
+.sched { display: grid; gap: 16px; }
+.schlist { list-style: none; margin: 0; padding: 0; display: grid; }
+/* a timeline: time | a 2px hairline rail with a square marker in the item's colour | what | check */
+.sch { position: relative; display: grid; grid-template-columns: 64px 12px minmax(0, 1fr) auto; align-items: stretch; gap: 0 12px; min-height: 52px; padding: 0; border-radius: 0; }
+.sch-t { display: grid; align-content: start; justify-items: start; padding: 14px 0; }
+.sch-t b { font: 500 17px/22px var(--serif); letter-spacing: -0.01em; white-space: nowrap; }
+.sch-t small { font: 400 12px/16px var(--sans); color: var(--muted); white-space: nowrap; }
+.sch-bar { position: relative; align-self: stretch; width: 12px; background: none; }
+.sch-bar::before { content: ""; position: absolute; left: 5px; top: 0; bottom: 0; width: 2px; background: var(--line); }
+.sch-bar::after { content: ""; position: absolute; left: 2px; top: 21px; width: 8px; height: 8px; border-radius: 2px; background: var(--k); }
+.schlist .sch:first-child .sch-bar::before { top: 21px; }
+.schlist .sch:last-child .sch-bar::before { bottom: auto; height: 25px; }
+.schlist .sch:only-child .sch-bar::before { display: none; }
+.sch-what { display: grid; gap: 2px; align-content: start; min-width: 0; padding: 14px 0; }
+.sch-what b { font: 600 15px/22px var(--sans); overflow-wrap: anywhere; }
+.sch-what small { font: 500 11px/16px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.sch-check { align-self: center; flex: none; }
+/* the row you are in: washed in accent-soft to the card's edges, its marker red and a NOW kicker */
+.sch.now { background: var(--accent-soft); margin: 0 calc(-1 * var(--card-pad)); padding: 0 var(--card-pad); }
+.sch.now .sch-bar::after { background: var(--accent); }
+.now-k { color: var(--accent); font-weight: 600; margin-right: 4px; }
+.sch.past .sch-t b, .sch.past .sch-what b, .sch.past .sch-what small { color: var(--muted); }
+.sch.past .sch-bar::after { background: var(--rule); }
+.loose { display: grid; gap: 6px; padding-top: 12px; border-top: 1px solid var(--line); }
+.loose-i { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 52px; padding: 4px 0; border-top: 1px solid var(--line); }
+.loose .plog-h + .loose-i { border-top: 0; }
+.loose-i span { min-width: 0; overflow-wrap: anywhere; }
+.loose-i input { width: 136px; flex: none; }
+.schform { display: grid; grid-template-columns: minmax(0, 1fr) 120px auto 120px auto; gap: 8px; align-items: center; }
+.ttime { color: var(--ink); font-weight: 600; font-variant-numeric: lining-nums tabular-nums; }
+.tpick input { border: 0; background: none; padding: 0 6px; height: 100%; width: 118px; }
+.rems { display: grid; gap: 10px; }
+.rem-ico { --k: var(--accent); }
+.remform { display: grid; grid-template-columns: minmax(0, 1fr) 150px 120px auto; gap: 8px; }
+@media (max-width: 720px) {
+  .schform, .remform { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .schform input[name=text], .remform input[name=text] { grid-column: 1 / -1; }
+  .schform .btn, .remform .btn { grid-column: 1 / -1; }
+}
+@media (max-width: 420px) { .sch { grid-template-columns: 58px 12px minmax(0, 1fr) auto; gap: 0 10px; } .sch-t b { font-size: 16px; } }
+/* the 24-hour strip: 10px, hairline ticks every 3 hours under it, now as a short ink line standing through it */
+.strip { gap: 6px; margin-top: 4px; }
+.strip-track { position: relative; padding-bottom: 5px; }
+.strip-bar { position: relative; height: 10px; border-radius: 3px; background: var(--raised); overflow: hidden; }
+.strip-bar i { border-right: 1px solid var(--surface); }
+.strip-track s { position: absolute; top: 12px; width: 1px; height: 4px; margin-left: -.5px; background: var(--rule); }
+.strip-track s:first-of-type { margin-left: 0; } .strip-track s:last-of-type { margin-left: -1px; }
+.strip-now { position: absolute; top: -3px; height: 16px; width: 2px; margin-left: -1px; background: var(--ink); }
+.strip-ticks { font: 500 10px/14px var(--mono); letter-spacing: .06em; text-transform: uppercase; }
+.donut circle { stroke-width: 5; }
+.donut .d-big { font-weight: 500; }
+
+/* ---------- margin sketches: pen outlines over one off-register spot of colour ---------- */
+.illus { display: block; flex: none; width: 96px; height: 72px; color: var(--ink-2); overflow: visible; }
+.illus path, .illus circle { vector-effect: non-scaling-stroke; }
+.illus .spot { fill: var(--accent-soft); stroke: none; }
+.illus .spot.tara { fill: var(--tara-soft); }
+.illus .ac { fill: var(--accent); stroke: none; }
+.card .illus, .card-head .illus, .board-empty .illus { width: 72px; height: 54px; }
+.card-head > .illus { margin: -4px 0; }
+.fleuron { display: block; width: 40px; height: 8px; margin: 0 auto; stroke: var(--rule); stroke-width: 1.25; stroke-linecap: round; }
+/* empty states: the sketch, an italic line, a hint */
+.empty { max-width: 32ch; padding: 32px 0; }
+.card .empty { padding: 16px 0 8px; }
+.empty .illus { margin-bottom: 4px; }
+/* the notice board's empty state keeps its handwriting */
+.board-empty { display: grid; justify-items: center; gap: 6px; text-align: center; padding: 20px 2px 24px; color: var(--muted); }
+.board-empty p { font: 500 22px/1.2 var(--hand); color: var(--ink-2); margin: 0; }
+.board-empty small { font: 400 13px/18px var(--sans); color: var(--muted); }
+
+/* ---------- Focus ----------
+   Phone: one column. 720 to 1099: a 680 column. 1100+: the page gets a 300px margin column (.focus-side). */
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+main.v-focus { max-width: calc(680px + 2 * var(--pad)); padding-top: 24px; }
+.focus { display: grid; gap: 40px; padding-bottom: 24px; }
+.focus-main { display: grid; min-width: 0; }
+.focus-side { display: grid; gap: 40px; align-content: start; min-width: 0; }
+/* 1. the masthead: the issue line (date, day of the year, streak in red) and one line of context */
+.fmast { display: grid; gap: 8px; }
+.issue { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; font: 500 11px/14px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); font-variant-numeric: lining-nums tabular-nums; }
+.issue .streak { color: var(--accent); }
+.ctx { font: 400 14px/20px var(--sans); color: var(--ink-2); }
+.ctx-late { color: var(--lo); font-weight: 500; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+/* 2. his why, set large in italic and underlined by hand in red */
+.why { display: grid; justify-items: start; gap: 0; margin-top: 32px; }
+.why .focus-label { margin-bottom: 10px; }
+.why-ink { display: inline-grid; justify-items: stretch; max-width: 100%; }
+.why-text { font: italic 500 32px/38px var(--serif); letter-spacing: -0.02em; max-width: 22ch; text-wrap: balance; overflow-wrap: anywhere; color: var(--ink); }
+.why-line { display: block; width: 100%; height: 10px; margin-top: 4px; color: var(--accent); overflow: visible; }
+.why-line path { fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.why-line.draw path { stroke-dasharray: 1; animation: ink-draw 700ms var(--ease-out) 200ms both; }
+.why .link, .why-mini .link { font-size: 13px; color: var(--muted); text-decoration-color: color-mix(in srgb, var(--muted) 40%, transparent); margin-top: 6px; }
+.why .link:hover, .why-mini .link:hover { color: var(--ink); text-decoration-color: var(--ink); }
+.why-mini { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin-top: 28px; }
+.why-mini .why-ink { max-width: 100%; }
+.why-s { font: italic 400 17px/26px var(--serif); color: var(--ink-2); overflow-wrap: anywhere; }
+.why-mini .why-line { height: 6px; margin-top: 1px; }
+.why-mini .link { margin-top: 0; }
+.why-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; margin-top: 32px; }
+.why-form .focus-label { grid-column: 1 / -1; margin: 0; }
+.why-hint { grid-column: 1 / -1; margin: 0; }
+@media (max-width: 479px) { .why-form { grid-template-columns: 1fr; } .why-form .btn { justify-self: start; } }
+/* 3. the double rule, then 4. today's 3 as a ruled ledger */
+.three:not(.tiles) { display: grid; gap: 16px; margin-top: 32px; padding-top: 32px; border-top: 3px double var(--rule); min-width: 0; }
+.three-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; }
+.three-h h2 { font-size: 22px; line-height: 28px; }
+.three-n { margin-left: auto; font: 500 11px/14px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); font-variant-numeric: lining-nums tabular-nums; }
+/* "That's the day won.", written in the margin in his own hand, with its own underline */
+.won { display: inline-grid; font: 700 26px/1 var(--hand); color: var(--accent); transform: rotate(-2deg); transform-origin: left center; margin: 0; }
+.won svg { width: 100%; height: 8px; margin-top: 2px; overflow: visible; }
+.won path { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.won.just { animation: fade-in 200ms linear both; }
+.won.just path { stroke-dasharray: 1; animation: ink-draw 500ms var(--ease-ink) 150ms both; }
+.tops { list-style: none; margin: 0; padding: 0; display: grid; border-top: 1px solid var(--ink); counter-reset: top; }
+/* .ftop, not .top: .top is the sticky header */
+.ftop { display: grid; grid-template-columns: 22px 28px minmax(0, 1fr) auto; align-items: center; gap: 14px; padding: 18px 0; border-bottom: 1px solid var(--line); background: none; border-radius: 0; min-height: 64px; }
+.ftop::before { counter-increment: top; content: counter(top); font: italic 500 28px/1 var(--serif); color: var(--accent); text-align: center; font-variant-numeric: lining-nums; }
+.ftop-t { display: grid; gap: 4px; min-width: 0; }
+.ftop-t b { font: 600 16px/22px var(--sans); overflow-wrap: anywhere; }
+.ftop-t small { font: 500 11px/14px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.ftop-t small:empty { display: none; }
+.ftop .x { margin-right: -8px; }
+.picks { display: flex; flex-wrap: wrap; gap: 8px; }
+.pickb { position: relative; display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 8px 14px; border-radius: var(--r-sm); border: 1px dashed var(--field); background: none;
+  font: 500 13px/18px var(--sans); color: var(--ink); cursor: pointer; text-align: left; max-width: 100%; overflow-wrap: anywhere; transition: border-color var(--d1), background-color var(--d1); }
+.pickb::before { content: ""; position: absolute; inset: -4px 0; }
+.pickb .pk { color: var(--accent); font-weight: 600; }
+.pickb:hover { border-style: solid; border-color: var(--ink); background: var(--surface); }
+.pickb.leftovers { justify-self: start; border-style: solid; border-color: var(--rule); }
+@media (min-width: 720px) { .pickb { min-height: 36px; padding-block: 7px; } }
+.pickform { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+.three .empty { padding: 16px 0 4px; }
+/* 5. Start: the one red thing on Focus. A flat red slab with a hard pressed edge, text left, a play disc right. */
+.btn.focus-go { display: grid; grid-template-columns: minmax(0, 1fr) 48px; align-items: center; gap: 16px; width: 100%; height: auto; min-height: 88px; margin-top: 32px; padding: 16px 20px 16px 24px;
+  border-radius: var(--r-lg); background: var(--accent); border-color: var(--accent); color: var(--on-accent); text-align: left; white-space: normal; letter-spacing: 0;
+  box-shadow: inset 0 -3px 0 rgb(0 0 0 / .18); transition: background-color var(--d1), border-color var(--d1), transform 100ms, box-shadow 100ms; }
+.btn.focus-go:hover { background: var(--accent-press); border-color: var(--accent-press); color: var(--on-accent); }
+.btn.focus-go:active { transform: translateY(2px); box-shadow: inset 0 0 0 rgb(0 0 0 / .18); }
+.fg-t { display: grid; gap: 6px; min-width: 0; }
+.fg-t b { font: 500 24px/28px var(--serif); letter-spacing: -0.01em; }
+.fg-t small { font: 500 11px/14px var(--mono); letter-spacing: .1em; text-transform: uppercase; opacity: .85; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fg-play { width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; background: color-mix(in srgb, var(--on-accent) 16%, var(--accent)); }
+.fg-play::before { content: ""; width: 0; height: 0; margin-left: 4px; border-style: solid; border-width: 8px 0 8px 13px; border-color: transparent transparent transparent var(--on-accent); }
+.focus-main > .link.center { margin-top: 32px; }
+/* 6. running: Start becomes a thin red dial with serif digits, and three small squares for the day's 3 */
+.focus-run { margin-top: 32px; padding: 28px 24px; border-radius: var(--r-lg); display: grid; justify-items: center; gap: 20px; text-align: center; }
+.dial { position: relative; width: 180px; height: 180px; }
+.dial svg { display: block; width: 100%; height: 100%; }
+.dial-bg { fill: none; stroke: var(--line); stroke-width: 4; }
+.dial-fg { fill: none; stroke: var(--accent); stroke-width: 4; stroke-linecap: round; stroke-dasharray: 100; stroke-dashoffset: calc(100 - var(--p, 0)); transition: stroke-dashoffset 1s linear; }
+.focus-run.brk .dial-fg { stroke: var(--water); }
+.dial-in { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 4px; padding: 0 24px; }
+.dial-task { font: 600 15px/22px var(--sans); max-width: 140px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.dial-time { font: 500 48px/48px var(--serif); letter-spacing: -0.02em; font-variant-numeric: lining-nums tabular-nums; margin-top: 2px; }
+.dial-time.long { font-size: 36px; line-height: 48px; }
+.dial-3 { display: flex; justify-content: center; margin: -4px 0 0; }
+.dial-3 > span { display: flex; gap: 8px; }
+.dial-3 i { width: 8px; height: 8px; border-radius: 2px; border: 1.5px solid var(--rule); }
+.dial-3 i.on { background: var(--accent); border-color: var(--accent); }
+.dial-3 i.on.just { animation: square-in var(--d2) var(--ease-out) both; }
+.focus-run .row { justify-content: center; flex-wrap: nowrap; gap: 8px; }
+.focus-run .row .btn { height: 44px; flex: 0 1 auto; min-width: 112px; }
+@media (min-width: 720px) { .dial { width: 200px; height: 200px; } .dial-time { font-size: 56px; line-height: 56px; } .dial-time.long { font-size: 42px; } .fg-t b { font-size: 28px; line-height: 32px; } }
+/* 7. now / next: a margin note in pen blue, not a box */
+.nownext { display: grid; justify-items: start; gap: 6px; margin: 0; padding: 4px 0 4px 14px; border: 0; border-left: 2px solid var(--pen); border-radius: 0; font: 400 14px/20px var(--sans); color: var(--ink); }
+.nownext p { margin: 0; overflow-wrap: anywhere; }
+.nownext b { font: 500 11px/14px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--pen); margin-right: 8px; }
+.nownext .link { padding: 2px 0; margin: 0; font-size: 13px; }
+/* 8. the Tara slot: never more than one; her line in italic, the action as a link */
+.tara-slot, .focus-side .tara-card { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; align-items: start; gap: 6px 14px;
+  background: var(--tara-soft); border: 1px solid color-mix(in srgb, var(--tara) 30%, var(--line)); box-shadow: none; }
+.tara-slot .tara-av, .focus-side .tara-av { width: 36px; height: 36px; }
+.ts-body, .focus-side .tc-body { grid-column: 2; display: grid; gap: 2px; min-width: 0; }
+.ts-body b, .focus-side .tc-body b { font: 600 15px/22px var(--sans); }
+.ts-line, .focus-side .tc-body span { font: italic 400 16px/24px var(--serif); color: var(--ink-2); }
+.tara-slot > .btn, .tara-slot > .link, .tara-slot > .row { grid-column: 2; justify-self: start; }
+.tara-slot > .row { gap: 6px 20px; flex-wrap: wrap; }
+.tara-slot > .x { grid-column: 3; grid-row: 1; margin: -10px -10px 0 0; }
+.focus-side .tara-card .wl-go { grid-column: 3; grid-row: 1; align-self: center; }
+.focus-side > .link.center { justify-self: center; }
+/* the morning briefing and the weekly letter fit the margin column */
+.focus-side .brief-grid { grid-template-columns: 1fr; }
+@media (min-width: 720px) and (max-width: 1099px) { main.v-focus { padding-top: 48px; } }
+@media (min-width: 1100px) {
+  main.v-focus { max-width: calc(1040px + 2 * var(--pad)); padding-top: 48px; }
+  .focus { grid-template-columns: minmax(0, 1fr) 300px; column-gap: 56px; align-items: start; }
+  .focus-side { position: sticky; top: calc(var(--top) + 32px); gap: 28px; align-content: start; padding-left: 32px; border-left: 1px solid var(--line); min-width: 0; }
+  .focus-side > .link.center { justify-self: start; margin-top: 0; }
+}
+/* the signed-out card: compact, red edge and kicker, the broken-cloud sketch at the right from 720px */
+.signin-card .card-head > .illus { display: none; }
+@media (min-width: 720px) { .signin-card .card-head > .illus { display: block; } }
+.pings { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+@media (max-width: 560px) { .pings { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* ---------- Today ----------
+   A 720 column. The masthead (.datebar.mast): hairline-circle arrows, a mono kicker over the serif date, a double rule. */
+main.v-today { max-width: calc(720px + 2 * var(--pad)); }
+.datebar.mast { align-items: center; padding-bottom: 16px; border-bottom: 3px double var(--rule); }
+.datebar.mast .datebar-mid { display: grid; gap: 6px; justify-items: center; }
+.datebar.mast .kicker { margin: 0; }
+.datebar.mast h1 { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 719px) { .datebar.mast { gap: 4px; } .datebar.mast h1 { font-size: clamp(20px, 5.6vw, 28px); } }
+main.v-today > .link.center { margin-top: -8px; }
+/* the day's events: a hairline-ruled line, no fill */
+.banner { padding: 10px 0; border-radius: 0; background: none; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); font: 400 14px/20px var(--sans); }
+.banner .dot { width: 8px; height: 8px; }
+.card .banner { border-bottom: 0; padding-bottom: 0; }
+/* Tasks */
+.meta-k { font: 500 11px/16px var(--mono); letter-spacing: .08em; text-transform: uppercase; font-variant-numeric: lining-nums tabular-nums; }
+.pullbar { min-height: 48px; padding: 0 14px; border: 1px dashed var(--field); border-radius: var(--r); background: none; color: var(--ink-2); font: 500 14px/20px var(--sans); transition: border-color var(--d1), color var(--d1); }
+.pullbar svg { color: var(--pen); }
+.pullbar:hover { border-style: solid; border-color: var(--ink); color: var(--ink); }
+.add-more > summary { min-height: 32px; padding: 0; font: 500 11px/16px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--pen); }
+.add-more > summary:hover { color: var(--pen); text-decoration: underline; text-underline-offset: 4px; }
+@media (max-width: 719px) { .add-more > summary { min-height: 44px; } }
+.wl-ico { border-radius: var(--r-sm); background: var(--accent-soft); color: var(--accent); }
+.weeklink b { font: 600 15px/22px var(--sans); }
+/* phone: [check][text ......][actions] on the first line, the meta (time, length, category) on one line under the words.
+   Night-review rows (.rv) carry wider buttons (→ Tomorrow, Drop) and keep the wrapping layout. */
+@media (max-width: 560px) {
+  .task:not(.editing, .rv) { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; }
+  .task:not(.editing, .rv) > .check { grid-row: 1; grid-column: 1; }
+  .task:not(.editing, .rv) > .t-text { grid-row: 1; grid-column: 2; }
+  .task:not(.editing, .rv) > .t-act { grid-row: 1; grid-column: 3; margin: -6px -8px -6px 0; }
+  .task:not(.editing, .rv) > .t-meta { grid-row: 2; grid-column: 2 / -1; padding-left: 0; }
+}
+/* Health: Sleep, Steps, Weight and Water two to a row from 720px; each card's value sits big at the right */
+.hval, .hcard .sleep-sum { flex: none; font: 500 28px/32px var(--serif); letter-spacing: -0.02em; font-variant-numeric: lining-nums tabular-nums; white-space: nowrap; }
+.hval small { font: 500 13px/1 var(--sans); color: var(--muted); letter-spacing: 0; margin-left: 2px; }
+.hcard { align-content: start; }
+.hcard .card-head { align-items: flex-start; }
+.hcard .card-head h2 { font-size: 20px; line-height: 26px; }
+.hfoot { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.hfoot .bbar { flex: 1 1 120px; }
+.hfoot.water { align-items: flex-end; }
+@media (min-width: 720px) {
+  main.v-today { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  main.v-today > * { grid-column: 1 / -1; }
+  main.v-today > .hcard { grid-column: auto; }
+  main.v-today > .seg.tview { justify-self: end; }
+}
+/* water: each glass an outline whose water rises from the bottom (a 36 x 44 target around a 28 x 36 glass) */
+.drops { gap: 0; margin-left: -4px; }
+.drop { position: relative; width: 36px; height: 44px; border: 0; border-radius: var(--r-sm); background: none; }
+.drop::before { content: ""; position: absolute; left: 4px; top: 4px; width: 28px; height: 36px; box-sizing: border-box; border: 1.5px solid var(--water); border-radius: 4px 4px 9px 9px; transition: background-color var(--d1); }
+.drop::after { content: ""; position: absolute; left: 5.5px; bottom: 5.5px; width: 25px; height: 0; border-radius: 2.5px 2.5px 7.5px 7.5px; background: var(--water); transition: height var(--d3) var(--ease-out); }
+.drop.full::after { height: 33px; }
+.drop.full.just::after { animation: glass-fill var(--d3) var(--ease-out) both; }
+.drop:hover::before { background: color-mix(in srgb, var(--water) 10%, transparent); }
+.drop.full { background: none; border: 0; }
+/* Reflect: the diary is a writing surface, ruled top and bottom only */
+.diary .card-head { align-items: flex-start; }
+.diary-in { font: 400 18px/28px var(--serif); background: transparent; border: 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); border-radius: 0;
+  padding: 16px 0; min-height: calc(9 * 28px + 34px); color: var(--ink); }
+.diary-in::placeholder { font-style: italic; }
+/* no ring box: the bottom rule turns to ink and thickens, which is the visible focus */
+.diary-in:focus, .diary-in:focus-visible { outline: 0; box-shadow: 0 1px 0 var(--ink); border-color: var(--line); border-bottom-color: var(--ink); }
+.diary .photos, .diary .photos.edit { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.diary .photos .ph { border-radius: var(--r-sm); border: 1px solid var(--line); }
+.diary .photos .ph.add { border: 1px dashed var(--field); }
+.kick-lock { display: inline-flex; align-items: center; gap: 6px; }
+.kick-lock svg { width: 12px; height: 12px; color: var(--ink-2); }
+.card.private h2 { display: block; }
+/* the night review: each step is numbered in red italic, and a closed day ends on the fleuron */
+.rv-h { margin-top: 16px; }
+.rv-n { font: italic 500 22px/1 var(--serif); color: var(--accent); margin-right: 10px; }
+.closed { display: grid; justify-items: center; gap: 10px; padding: 8px 0 4px; }
+.closed p { font: italic 400 17px/26px var(--serif); color: var(--ink-2); margin: 0; }
+main.v-today > .row.end { margin-top: 8px; }
+
+/* ---------- motion: calm and ink-like ---------- */
+@keyframes ink-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes check-ink { from { background-color: transparent; border-color: var(--ink-2); } }
+@keyframes strike-line { from { text-decoration-color: transparent; } }
+@keyframes strike-fade { from { color: var(--ink); } }
+@keyframes square-in { from { background-color: transparent; border-color: var(--rule); } }
+@keyframes glass-fill { from { height: 0; } to { height: 33px; } }
+/* a task just ticked: the box inks in, the tick reveals left to right, then the red pencil strikes the words */
+.just .check[aria-pressed="true"] { animation: check-ink var(--d1) linear both; }
+.just .check[aria-pressed="true"]::after { animation: tick-in 200ms var(--ease-out) 60ms both; }
+.task.done.just .t-text, .ftop.done.just .ftop-t b, .sch.done.just .sch-what b { animation: strike-line var(--d4) var(--ease-ink) both, strike-fade 200ms linear 120ms both; }
+/* sketches draw in once per navigation; their spot of colour follows */
+#app.enter .illus .ln, #app.tabbed .illus .ln { stroke-dasharray: 1; animation: ink-draw var(--d5) var(--ease-ink) both; }
+#app.enter .illus .spot, #app.enter .illus .ac, #app.tabbed .illus .spot, #app.tabbed .illus .ac { animation: fade-in 200ms linear 400ms both; }
+/* a tab switch on Today: what is under the tabs eases in and the red underline draws; the tabs themselves stay put */
+#app.tabbed > .ttabs ~ :not(.ttabs) { animation: rise var(--d3) var(--ease-out) both; }
+#app.tabbed .ttabs .on::after { animation: tabline var(--d2) var(--ease-out) both; }
 
 /* ---------- reduced motion: everything lands in its final state at once ---------- */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
-
-/* ---------- Craft layer 2: calmer rhythm, paper depth, gentle motion ---------- */
-#app > * { animation: page-in 260ms cubic-bezier(.2,.7,.2,1) both; }
-@keyframes page-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
-.card { transition: border-color var(--d1, 150ms), transform 200ms ease, box-shadow 200ms ease; }
-@media (hover: hover) { .card:not(.card .card):hover { border-color: var(--rule); } }
-.card-head h2 { position: relative; }
-.kicker { letter-spacing: .08em; }
-@media (min-width: 900px) { h1 { font-size: 34px; line-height: 40px; letter-spacing: -0.02em; } }
-.tabs a { transition: color var(--d1, 150ms), background-color var(--d1, 150ms), box-shadow var(--d1, 150ms); }
-.tabs a.on { box-shadow: 0 0 0 1px var(--line), 0 1px 0 var(--rule); }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-hr { border: 0; border-top: 1px solid var(--line); }
-@media (prefers-reduced-motion: reduce) { #app > * { animation: none; } .card { transition: none; } }

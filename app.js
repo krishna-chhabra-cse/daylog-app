@@ -551,6 +551,52 @@ ${y}`);
   const LOCK_ICO = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/></svg>';
   const CAM_ICO = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h2l1.5-2h6l1.5 2h2A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z"/><circle cx="12" cy="13" r="3.5"/></svg>';
   const PEN_ICO = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></svg>';
+  // ---------- margin sketches: small pen drawings for empty states ----------
+  // Each one is an outline in ink-2 (currentColor) over ONE flat spot of accent-soft, printed slightly off-register
+  // (the spot sits 2px down and right). A few tiny subjects get a second spot in the editor's red (.ac).
+  // Outlines carry pathLength="1" so they can draw in on navigation; the meaning always lives in the text beside them.
+  const ILLUS = {
+    focus: { spot: '<circle cx="62" cy="23" r="13"/>', ln: ['M51 17 C54 11 63 9 69.5 12.6 C75 15.8 77.4 22.6 74.6 29', 'M27.5 34 C37 36.6 49 36.6 58.6 33.6', 'M28 34.4 C28.4 43 29.6 51.6 33 57.6 C35.6 61 50.4 61.2 53.8 57.8 C57 52.6 58.2 43 58.4 34',
+      'M58.2 39.2 C65.6 38 68.4 46.6 62.4 50.2 C60.4 51.2 58 51.2 56 50.4', 'M21.5 62.4 C34 65.2 55 65.4 66.6 61.4', 'M36 28.6 C33 24.6 39 21.4 36 17.2', 'M43.2 27.6 C40 22.8 46.4 20 43.2 14.2', 'M50.4 28.6 C47.6 24.4 53.4 21.6 50.4 17.4'] },
+    tasks: { spot: '<path d="M48 20 C58 17 70 17 80 20 L79.5 56 C70 53 58 53 48 56 Z"/>', ln: ['M48 20.2 C38 17 26 17.2 16 20.4 C15.8 32 16 44 16.6 56.2 C26 53 38 53.2 48 56', 'M48 20.2 C58 17 70 17.2 80 20.4 C80.4 32 80.2 44 79.6 56.2 C70 53 58 53.2 48 56', 'M48 20.4 C48.4 32 47.8 44 48 55.8',
+      'M22 27.2 C30 25.6 36 25.6 42 26.6', 'M22 34.2 C30 32.6 36 32.8 42 33.6', 'M22 41.2 C28 40 33 40.2 38 40.8', 'M54.2 52 L82 30', 'M57.6 55.6 L85.4 33.6', 'M82 30 C84 30.4 85.6 32 85.4 33.6', 'M54.2 52 L50.6 58.6 L57.6 55.6'],
+      ac: '<path class="ac" d="M51.9 56.2 L50.6 58.6 L53.2 57.5 Z"/>' },
+    time: { spot: '<circle cx="46" cy="36" r="19"/>', ln: ['M46.5 15 C58.5 15.4 67 24.6 66.6 36.4 C66.2 48 57.6 57 45.6 56.8 C33.8 56.6 25.2 47.6 25.4 35.6 C25.6 24 34.6 14.8 46.5 15', 'M41.6 13.6 C43.4 10.8 48.8 10.8 50.6 13.6', 'M46 35.8 L46.2 24.6', 'M46 35.8 L53.8 40.4',
+      'M32.6 52.6 L28 59.6', 'M59.4 52.4 L64 59.4', 'M20 61.6 C40 60.2 60 60.4 80 61.8 L76.2 64.8 L80.2 67.8 C60 66.4 40 66.4 20.2 67.6'] },
+    health: { spot: '<path d="M18 34 L20.6 58 C21.4 60 33 60 33.6 58 L36.2 34 Z"/>', ln: ['M16 18.2 C16.6 32 18 46 20.2 59 C21.2 61.6 33 61.6 34 59 C36 46 37.4 32 38.2 18', 'M15.6 18 C23 19.4 31 19.4 38.6 18', 'M17.6 33.2 C24 34.6 30 32.2 36.4 33.6',
+      'M44 58 C58 60.2 74 60 88 57 C89 54 88 51.6 86 50.6', 'M44 58 C43.4 52 44.4 46 46 41 C50 42 54 41.8 57 39 C62 44 70 47 78 48 C82 48.6 85 49.6 86 50.6', 'M45 54 C58 55.6 74 55.4 87.4 53.6', 'M52 44.2 L55 41.6', 'M56 46.2 L59.6 43.2', 'M60.6 47.6 L64.2 45'] },
+    diary: { spot: '<path d="M48 9 C55.6 14.6 59.6 22 57.6 30 L48 45 L38.6 30 C36.6 22 40.6 14.6 48 9 Z"/>', ln: ['M48 8.4 C56 14 60 22 58 30.2 C55 35.4 51.4 40.6 48 46 C44.6 40.6 41 35.4 38 30.2 C36 22 40 14 48 8.4', 'M40.4 16.2 C45 18.2 51 18.2 55.6 16.2', 'M48 46 L48 30.6',
+      'M14 52.4 C34 51.2 58 51.6 82 52.6', 'M14 59.2 C36 58.2 60 58.6 82 59.4', 'M14 66 C30 65.4 44 65.6 58 66.2'], ac: '<circle class="ac" cx="48" cy="27.6" r="2.2"/>' },
+    month: { spot: '<path d="M28 46 C28 34 37 25 48 25 C59 25 68 34 68 46 Z"/>', ln: ['M27 46 C27.4 33.6 36.6 24.6 48.4 24.8 C60 25 68.6 34 69 46', 'M10 46.6 C30 45.6 64 45.8 86 47', 'M48 13.6 L48.2 19', 'M30 20.6 L33 24.8', 'M66.2 20.8 L63.2 25', 'M20 33.8 L25 35.8', 'M76 33.6 L71 35.8',
+      'M22 54 C34 53.4 46 53.6 56 54.2', 'M40 61 C50 60.6 60 60.8 70 61.4'] },
+    goals: { spot: '<path d="M54 34 C62 26.4 76 26 84 34 Z"/>', ln: ['M52 34.6 C60 27 76 26.6 86 34.2', 'M12 66.6 C30 62.4 22 52.4 40 50.2 C56 48.4 52 40.6 66 34.6', 'M24.4 68.4 C42 64.4 34 54.6 50 52.4 C64 50.6 60.4 42.6 72.6 36.4', 'M70 34.6 L70.2 12'], ac: '<path class="ac" d="M70.2 12.6 C75 11 78 14.6 83 13 C82.6 15.8 82.4 18.4 82 21 C77 22.6 74.6 19 70.2 20.6 Z"/>' },
+    tara: { spot: '<circle cx="48" cy="42" r="7.5"/>', ln: ['M16 22 C36 21 60 21 80 22.6 C80.6 34 80.4 46 79.6 56 C58 57 36 57 16.4 56 C15.6 44 15.6 32 16 22', 'M16 22.6 C26 31 34 37 41 40.4', 'M80 22.6 C70 31 62 37 55 40.4', 'M16.4 56 C25 49 31 45 37.6 41.6', 'M79.6 56 C71 49 65 45 58.4 41.6',
+      'M48 34.4 C52.4 34.2 55.8 37.6 55.6 42 C55.4 46.4 52 49.6 47.8 49.4 C43.6 49.2 40.4 45.8 40.6 41.6 C40.8 37.6 44 34.6 48 34.4', 'M48 46 C44.4 43.4 43.6 40.4 45.6 39.2 C46.8 38.6 47.8 39.2 48 40.2 C48.2 39.2 49.2 38.6 50.4 39.2 C52.4 40.4 51.6 43.4 48 46'], soft: 'tara' },
+    insights: { spot: '<path d="M32 46 L36 64 C38 66 58 66 60 64 L64 46 Z"/>', ln: ['M29 40 C42 38.6 54 38.6 67 40 C67 42 66.8 44 66.4 46 C54 44.8 42 44.8 29.6 46 C29.2 44 29 42 29 40', 'M31.6 46.2 C33 52 34.6 58 36 64 C42 66 54 66 60 64 C61.4 58 63 52 64.4 46.2',
+      'M48 39.6 C48 32 47 26 48.6 20', 'M48 28.4 C42 30.4 34 28 32 20.2 C40 18 46 21 48 28.4', 'M48.6 22 C52 15 60 12 66.2 14 C64 21 56 25 48.6 22'] },
+    days: { spot: '<circle cx="64" cy="42" r="10.5"/>', ln: ['M18 18 C30 17 42 17 52 18.4 C52.6 32 52.4 46 51.6 60 C40 59 30 59 18.4 60 C17.6 46 17.6 32 18 18', 'M24 17.6 C24.4 32 24.2 46 23.6 59.6', 'M31 28 C37 27.4 41 27.4 46 28', 'M31 33.2 C36 32.6 40 32.8 44 33.2',
+      'M64 30.6 C70.6 30.4 75.6 35.6 75.4 42 C75.2 48.4 70 53.4 63.8 53.2 C57.4 53 52.6 48 52.8 41.6 C53 35.4 58 30.6 64 30.6', 'M71.8 51.2 L80.2 60.4', 'M74.2 49 L82.6 58.2', 'M80.2 60.4 C81.2 61.4 83 60 82.6 58.2'] },
+    placements: { spot: '<path d="M84 16 L38 44 L46 60 Z"/>', ln: ['M84 16 C60 22 34 30 12 38.6 C20 40 30 42.4 38 44 C40.8 49.4 43.4 54.6 46 60 C48 55 50 51 52 47.4', 'M84 16 C70 26 54 36 38 44', 'M84 16 C74 26.6 63 37 52 47.4 C60 48.6 68 50 76 51.4 C79 40 81.6 28 84 16',
+      'M8 60.4 C14 58.2 18 62.4 24 60.2 C27 59 29 57.4 30 56'] },
+    signedOut: { spot: '<path d="M26 50 C18 50 16 40 23 37 C22 28 32 24 38 29 C41 20 56 19 60 28 C68 26 76 32 74 40 C80 42 79 50 72 50 Z"/>', ln: ['M38.4 50.4 C32 50.6 27.4 50.6 25.4 50.2 C18 49.6 16 40.4 22.8 37.2 C21.4 28.4 31.6 23.6 38.2 28.8 C41 20 55.6 19 60 28.4 C68 25.8 76.2 32 74 40 C80.4 42 79.4 50 72 50.4 C66 50.6 60 50.6 54 50.4',
+      'M44 56.2 L42.2 60.4', 'M51.8 56.2 L53.6 60.4'] },
+  };
+  const illus = k => { const s = ILLUS[k]; if (!s) return '';
+    return `<svg class="illus" viewBox="0 0 96 72" width="96" height="72" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><g class="spot${s.soft ? ' ' + s.soft : ''}" transform="translate(2 2)">${s.spot}</g>${s.ln.map(p => `<path class="ln" pathLength="1" d="${p}"/>`).join('')}${s.ac || ''}</svg>`; };
+  // An empty state: the sketch, one italic line, a quiet hint and an optional button.
+  const emptyState = (k, line, hint, btn = '') => `<div class="empty">${illus(k)}<p class="empty-t">${line}</p>${hint ? `<p class="empty-h">${hint}</p>` : ''}${btn}</div>`;
+  // The fleuron: a hand-drawn swash, only under Tara's masthead on a fresh chat and after "The day is closed."
+  const FLEURON = '<svg class="fleuron" viewBox="0 0 40 8" width="40" height="8" fill="none" aria-hidden="true" focusable="false"><path d="M2 4.6 C6 1.6 10 1.8 13 4 C15.6 5.9 18 5.8 20 4 C22 2.2 24.6 2.2 27 4 C30 6.2 34 6.4 38 3.4"/></svg>';
+  // His why, underlined by hand in red: a slight wobble and an upturned flick. It draws once per session (.draw).
+  const WHY_KEY = 'daylog.whyDrawn';
+  const whyLine = () => { let draw = false; try { draw = !sessionStorage.getItem(WHY_KEY); if (draw) sessionStorage.setItem(WHY_KEY, '1'); } catch { /* drawn already */ }
+    return `<svg class="why-line${draw ? ' draw' : ''}" viewBox="0 0 240 12" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path pathLength="1" d="M2 8 C 40 4, 90 10, 140 6 S 220 5, 236 3"/></svg>`; };
+  // One-shot motion flags, read by the next render and cleared after it, so later redraws never replay the motion:
+  // tick = the task just ticked (check fills, red strike), won = today's 3 just finished, water = [from, to] glasses.
+  const fx = { tick: null, won: false, water: null };
+  // "FRI · 4 DEC 2026 · DAY 338", the issue line on Focus
+  const issueLine = d => { const dt = parse(d), doy = Math.round((dt - new Date(dt.getFullYear(), 0, 1)) / 864e5) + 1;
+    return `${nice(d, { weekday: 'short' })} · ${dt.getDate()} ${nice(d, { month: 'short' })} ${dt.getFullYear()} · Day ${doy}`; };
   const short = s => nice(s, { day: 'numeric', month: 'short' });
   // "due Sat 18 Nov", "due tomorrow", "2 days overdue". Red when late or within two days.
   function dueTag(t) {
@@ -662,7 +708,7 @@ ${y}`);
         ? `<button class="link" data-act="undoTask" data-d="${d}" data-id="${t.id}">Undo</button>`
         : `<button class="mini" data-act="carry" data-d="${d}" data-id="${t.id}">→ Tomorrow</button><button class="mini ghost" data-act="drop" data-d="${d}" data-id="${t.id}">Drop</button>${edit}`)
       : `${star && !t.done && !t.dropped && !t.moved ? (s => `<button class="x star${s ? ' on' : ''}" data-act="${s ? 'unpick' : 'pick'}" data-d="${d}" data-id="${t.id}" aria-pressed="${s}" aria-label="${s ? 'Unstar' : 'Star'} ${esc(t.text)}" title="${s ? 'In tomorrow’s 3' : 'Star for tomorrow’s 3'}">${s ? '★' : '☆'}</button>`)(peek(d).top3.includes(t.id)) : focusBtn(d, t)}${edit}<button class="x" data-act="delTask" data-d="${d}" data-id="${t.id}" aria-label="Delete task" title="Delete">×</button>`;
-    return `<li class="task ${t.done ? 'done' : ''} ${t.dropped ? 'dropped' : ''}">
+    return `<li class="task ${t.done ? 'done' : ''} ${t.dropped ? 'dropped' : ''}${review && !t.done ? ' rv' : ''}${t.done && fx.tick === t.id ? ' just' : ''}">
       <button class="check" data-act="toggle" data-d="${d}" data-id="${t.id}" aria-label="${t.done ? 'Mark not done' : 'Mark done'}" aria-pressed="${!!t.done}"></button>
       <span class="t-text">${esc(t.text)}${t.from ? ` <span class="tag">from ${short(t.from)}</span>` : ''}</span>
       <span class="t-meta">${timeTag(t)}${repTag(t)}${durTag(t)}<span class="chip c-${t.cat}">${CATS[t.cat] || esc(t.cat)}</span>${topicTag(t)}${dueTag(t)}${status}</span>
@@ -748,9 +794,10 @@ ${y}`);
     return { trainer, makeup, owed: Math.max(0, trainer - makeup) };
   }
 
-  const datebar = (title, sub, act = 'shift') => `<div class="datebar">
+  // mast: the journal masthead (a mono kicker above the serif title, then a double rule), used by Today
+  const datebar = (title, sub, act = 'shift', mast = false) => `<div class="datebar${mast ? ' mast' : ''}">
     <button class="icon" data-act="${act}" data-n="-1" aria-label="Previous">‹</button>
-    <div class="datebar-mid"><h1>${title}</h1>${sub ? `<span class="muted">${sub}</span>` : ''}</div>
+    <div class="datebar-mid">${mast ? `${sub ? `<span class="kicker">${sub}</span>` : ''}<h1>${title}</h1>` : `<h1>${title}</h1>${sub ? `<span class="muted">${sub}</span>` : ''}`}</div>
     <button class="icon" data-act="${act}" data-n="1" aria-label="Next">›</button></div>`;
 
   // ---------- home: the feed ----------
@@ -829,18 +876,26 @@ ${y}`);
   function nowNext() {
     const { now, cur, next } = nowAndNext(), soon = next && next.from - now <= 60 ? next : null;
     if (!cur && !soon) return '';
-    return `<p class="nownext">${cur ? `<span><b>Now</b> ${esc(cur.name)}${cur.to > cur.from ? ` until ${clockOf(cur.to)}` : ''}</span>` : ''}${soon ? `<span><b>Next</b> ${esc(soon.name)} at ${clockOf(soon.from)}</span>` : ''}
-      <a class="link" href="#today/time">Timetable</a></p>`;
+    // a margin note in pen blue, not a box
+    return `<div class="nownext">${cur ? `<p><b>Now</b> ${esc(cur.name)}${cur.to > cur.from ? ` until ${clockOf(cur.to)}` : ''}</p>` : ''}${soon ? `<p><b>Next</b> ${esc(soon.name)} at ${clockOf(soon.from)}</p>` : ''}
+      <a class="link" href="#today/time">Timetable</a></div>`;
   }
   // The line under your why: date, streak, the next timetable item (when it is more than an hour away, so it never
   // repeats the now/next line) and anything overdue, which links to the calendar's deadline list.
   // The streak here is the focus streak (25+ timer minutes a day), so logging water no longer keeps it alive.
   // It is hidden on a welcome-back day: a broken streak is not the first thing to see after a gap.
+  // The date and the streak now sit in the masthead's issue line (focusMast), so this line carries the rest.
   function ctxStrip() {
     const t = today(), late = deadlines().filter(k => k.t.due < t).length, { now, next } = nowAndNext();
-    const ss = peek(t).sessions, mins = deepMins(t), st = welcomeDay() ? 0 : focusStreak();
-    return `<p class="ctx">${[nice(t, LONG), ss.length ? `${mins} deep minute${mins === 1 ? '' : 's'} today · ${ss.length} session${ss.length === 1 ? '' : 's'}` : '', st ? `focus streak ${st}` : '', next && next.from - now > 60 ? `Next: ${esc(next.name)} at ${clockOf(next.from)}` : '',
-      late ? `<a class="ctx-late" href="#plan/calendar">${late} overdue</a>` : ''].filter(Boolean).join('<span aria-hidden="true"> · </span>')}</p>`;
+    const ss = peek(t).sessions, mins = deepMins(t);
+    const bits = [ss.length ? `${mins} deep minute${mins === 1 ? '' : 's'} today · ${ss.length} session${ss.length === 1 ? '' : 's'}` : '', next && next.from - now > 60 ? `Next: ${esc(next.name)} at ${clockOf(next.from)}` : '',
+      late ? `<a class="ctx-late" href="#plan/calendar">${late} overdue</a>` : ''].filter(Boolean);
+    return bits.length ? `<p class="ctx">${bits.join('<span aria-hidden="true"> · </span>')}</p>` : '';
+  }
+  // Focus opens like a journal page: the issue line (date, day of the year, and the focus streak at the right).
+  function focusMast() {
+    const t = today(), st = welcomeDay() ? 0 : focusStreak();
+    return `<header class="fmast"><h1 class="sr-only">Focus</h1><p class="issue"><span>${issueLine(t)}</span>${st ? `<span class="streak">${st}-day streak</span>` : ''}</p>${ctxStrip()}</header>`;
   }
   // Block 4 of Focus: exactly one thing from Tara, never a stack. In order: welcome back after a gap (it shows once,
   // so it goes first), the morning briefing, closing the day after 6 pm, the weekly letter, then her one-line check-in.
@@ -849,9 +904,9 @@ ${y}`);
     const t = today(), h = new Date().getHours();
     const back = welcomeCard(primary); if (back) return back;
     const brief = briefingCard(); if (brief) return brief;
-    if (!viewing && h >= 18 && !peek(t).review.done) return `<section class="card tara-slot">${taraAv(40)}<span class="ts-body"><b>Night review</b>
-      <span class="muted">Two minutes: what got done, what moves to tomorrow, one line about today.</span></span>
-      <a class="btn${primary ? '' : ' ghost'}" href="#today/reflect">Close the day</a></section>`;
+    if (!viewing && h >= 18 && !peek(t).review.done) return `<section class="card tara-slot">${taraAv(36)}<span class="ts-body"><b>Night review</b>
+      <span class="ts-line">Two minutes: what got done, what moves to tomorrow, one line about today.</span></span>
+      <a class="${primary ? 'btn' : 'link'}" href="#today/reflect">Close the day</a></section>`;
     return letterCard(!primary) || taraCard();
   }
 
@@ -875,10 +930,10 @@ ${y}`);
   function welcomeCard(primary) {
     if (viewing || !welcomeDay() || welcome.done) return '';
     const t = today(), dl = deadlineItems().filter(i => i.date >= t).length, old = parkedTasks().length;
-    return `<section class="card tara-slot welcome">${taraAv(40)}<span class="ts-body"><b>Welcome back.</b>
-      <span class="muted">${dl} deadline${dl === 1 ? '' : 's'} ahead, ${old} old task${old === 1 ? '' : 's'} parked.</span></span>
-      <span class="row">${old ? `<button class="btn${primary ? '' : ' ghost'}" data-act="freshStart">Fresh start</button>` : ''}<a class="btn ghost" href="#today" data-act="welcomeDone">Review them</a>
-      <button class="x" data-act="welcomeDone" aria-label="Dismiss" title="Dismiss">×</button></span></section>`;
+    return `<section class="card tara-slot welcome">${taraAv(36)}<span class="ts-body"><b>Welcome back.</b>
+      <span class="ts-line">${dl} deadline${dl === 1 ? '' : 's'} ahead, ${old} old task${old === 1 ? '' : 's'} parked.</span></span>
+      <span class="row">${old ? `<button class="${primary ? 'btn' : 'linkbtn'}" data-act="freshStart">Fresh start</button>` : ''}<a class="link" href="#today" data-act="welcomeDone">Review them</a></span>
+      <button class="x" data-act="welcomeDone" aria-label="Dismiss" title="Dismiss">×</button></section>`;
   }
   // lastOpen is written on open, on coming back and every 30 minutes on screen. Not on hide or close: a reload
   // would overwrite it then. Days matter here, so half an hour of slack is fine.
@@ -914,41 +969,61 @@ ${y}`);
     // tasks carried over from yesterday, offered as today's 3 in one tap when nothing is picked yet
     const left = top.length ? [] : openOf(t).filter(k => k.from);
     // Once the 3 are picked the why steps back to one quiet line; the form only shows when it is empty or being changed.
+    // The why is set large in italic with a hand-drawn red underline that draws once per session.
     const why = state.whyEdit || !goal
       ? `<form class="why-form" data-form="why"><label class="focus-label" for="why-in">Your why</label>
           <input id="why-in" name="why" value="${esc(db.settings.why)}" maxlength="120" placeholder="What are you working towards? e.g. Crack Google by July 2027" autocomplete="off">
           <button class="btn ghost">Save</button><p class="muted small why-hint">Shown on Focus and in your goal pings.</p></form>`
-      : top.length === 3 ? `<p class="why-mini"><span class="sr-only">Your why: </span>${esc(goal)} <button class="link" data-act="whyEdit">Change</button></p>`
-      : `<div class="why"><span class="focus-label">Your why</span><p class="why-text">${esc(goal)}</p>
+      : top.length === 3 ? `<div class="why-mini"><span class="why-ink"><span class="sr-only">Your why: </span><span class="why-s">${esc(goal)}</span>${whyLine()}</span>
+          <button class="link" data-act="whyEdit">Change</button></div>`
+      : `<div class="why"><span class="focus-label">Your why</span><span class="why-ink"><p class="why-text">${esc(goal)}</p>${whyLine()}</span>
           <button class="link" data-act="whyEdit">Change</button></div>`;
-    const row = k => `<li class="ftop${k.done ? ' done' : ''}">
+    // Today's 3 as a ruled ledger: red italic numerals (CSS counter), square checks, a mono line of meta.
+    const row = k => `<li class="ftop${k.done ? ' done' : ''}${k.done && fx.tick === k.id ? ' just' : ''}">
       <button class="check big" data-act="toggle" data-d="${t}" data-id="${k.id}" aria-pressed="${!!k.done}" aria-label="${k.done ? 'Mark not done' : 'Mark done'}: ${esc(k.text)}"></button>
       <span class="ftop-t"><b>${esc(k.text)}</b><small>${[k.time ? fmtClock(k.time) : '', k.mins ? fmtDur(k.mins) : '', CATS[k.cat]].filter(Boolean).join(' · ')}</small></span>
       <button class="x" data-act="unpick" data-id="${k.id}" aria-label="Take ${esc(k.text)} off your 3" title="Take off your 3">×</button></li>`;
-    // Four blocks at most: (1) why + context, (2) today's 3 with the one Start button, (3) now/next, (4) one Tara slot.
+    const doneN = top.filter(k => k.done).length;
+    // When all three are done, a note in his own hand appears in the margin beside the heading.
+    const won = allDone ? `<p class="won${fx.won ? ' just' : ''}">That’s the day won.<svg viewBox="0 0 160 10" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path pathLength="1" d="M3 6 C 40 3, 90 8.5, 156 4"/></svg></p>` : '';
+    // Blocks: masthead, why, the double rule, today's 3 and the one Start button (or the dial), then the margin column:
+    // now/next, one Tara slot and Open Today. From 1100px the margin column sits to the right, like a page's margin.
     // While the morning briefing is up, its pick chips stand in for the ones here, so they never show twice.
     return `${signedOutCard()}<section class="focus">
-      <div class="fhead">${why}${ctxStrip()}</div>
+      <div class="focus-main">
+      ${focusMast()}
+      ${why}
       <div class="three">
-        <h2>${allDone ? 'All 3 done. That’s the day won.' : top.length ? 'Today’s 3' : 'Pick your 3 for today'}</h2>
-        ${top.length ? `<ul class="tops">${top.map(row).join('')}</ul>` : '<p class="muted">The three things that would make today count. Everything else can wait.</p>'}
+        <div class="three-h"><h2>Today’s 3</h2>${won}<span class="three-n" aria-hidden="true">${doneN} of 3</span></div>
+        ${top.length ? `<ul class="tops" aria-label="Today’s 3, ${doneN} of ${top.length} done">${top.map(row).join('')}</ul>` : emptyState('focus', 'What would make today count?', 'Pick up to three. Everything else can wait.')}
         ${left.length ? `<button class="pickb leftovers" data-act="leftovers">Use yesterday's leftovers (${Math.min(3, left.length)})</button>` : ''}
         ${need > 0 ? `${pickable.length && !brief ? `<div class="picks">${pickable.slice(0, 8).map(pickChip).join('')}</div>` : ''}
           <form class="pickform" data-form="pickNew"><input name="text" placeholder="${top.length ? 'Add another' : 'Type the first one'}…" maxlength="140" required autocomplete="off" aria-label="Add to today's 3"><button class="btn ghost">Add</button></form>` : ''}
-        ${running ? focusRun()
-          : target ? `<button class="btn focus-go" data-act="focus" data-d="${t}" data-id="${target.id}"><span>${keep ? 'Keep going · ' : 'Start '}${fmtDur(startMins)}</span><small>${esc(target.text)}</small></button>`
-          : top.length && h < 18 ? '<a class="link center" href="#today">Add one more thing</a>' : ''}
       </div>
-      ${nowNext()}
-      ${taraSlot(!target && !running)}
-      <a class="link center" href="#today">Open Today</a>
+      ${running ? focusRun(top)
+        : target ? `<button class="btn focus-go" data-act="focus" data-d="${t}" data-id="${target.id}"><span class="fg-t"><b>${keep ? 'Keep going · ' : 'Start '}${fmtDur(startMins)}</b><small>${esc(target.text)}</small></span><i class="fg-play" aria-hidden="true"></i></button>`
+        : top.length && h < 18 ? '<a class="link center" href="#today">Add one more thing</a>' : ''}
+      </div>
+      <aside class="focus-side" aria-label="Alongside">
+        ${nowNext()}
+        ${taraSlot(!target && !running)}
+        <a class="link center" href="#today">Open Today</a>
+      </aside>
     </section>`;
   }
-  const pickChip = k => `<button class="pickb" data-act="pick" data-id="${k.id}">+ ${esc(k.text)}</button>`;
-  // While a timer runs, Focus shows it with Pause and Done; paintTimer keeps the time left ticking.
-  const focusRun = () => `<div class="focus-run"><p>${timer.paused ? 'Paused' : timer.brk ? 'Break' : 'Focusing on'}: <b>${esc(timer.text)}</b></p>
-    <p class="frun-left"><span aria-live="off">${hms(timeLeft())}</span> left</p>
+  const pickChip = k => `<button class="pickb" data-act="pick" data-id="${k.id}"><span class="pk" aria-hidden="true">+</span> ${esc(k.text)}</button>`;
+  // While a timer runs, Start becomes a thin red dial with serif digits; paintTimer keeps --p (0 to 100) and the
+  // digits ticking. Under it, three small squares fill as today's 3 get done: this session and this day at a glance.
+  const timerFrac = () => (timer ? Math.min(1, Math.max(0, (timer.total - timeLeft()) / timer.total)) : 0);
+  const focusRun = (top = []) => {
+    const n = top.filter(k => k.done).length, tl = hms(timeLeft());
+    return `<div class="card focus-run${timer.brk ? ' brk' : ''}" style="--p:${(timerFrac() * 100).toFixed(2)}">
+    <div class="dial"><svg viewBox="0 0 200 200" aria-hidden="true" focusable="false"><circle class="dial-bg" cx="100" cy="100" r="96"/><circle class="dial-fg" cx="100" cy="100" r="96" pathLength="100" transform="rotate(-90 100 100)"/></svg>
+      <div class="dial-in"><span class="kicker">${timer.paused ? 'Paused' : timer.brk ? 'Break' : 'Focusing on'}</span><b class="dial-task">${esc(timer.text)}</b>
+        <span class="dial-time${tl.length > 5 ? ' long' : ''}" aria-live="off">${tl}</span><span class="sr-only">left</span></div></div>
+    ${top.length ? `<p class="dial-3"><span aria-hidden="true">${[0, 1, 2].map(i => { const k = top[i]; return `<i class="${k?.done ? 'on' : ''}${k?.done && fx.tick === k.id ? ' just' : ''}"></i>`; }).join('')}</span><span class="sr-only">${n} of 3 done</span></p>` : ''}
     <div class="row">${timer.paused ? '<button class="btn ghost" data-act="tResume">Resume</button>' : '<button class="btn ghost" data-act="tPause">Pause</button>'}${timer.brk ? '<button class="btn" data-act="tStop">Back to work</button>' : '<button class="btn" data-act="tDone">Done</button>'}</div></div>`;
+  };
 
   // ---------- timetable: the day hour by hour ----------
   // Everything with a clock time on day d: tasks with a time, basics (classes, commute…), extra time blocks,
@@ -973,14 +1048,15 @@ ${y}`);
     const cur = isToday ? live.find(i => i.from <= now && now < Math.max(i.to, i.from + 1)) : null;
     const next = isToday ? live.find(i => i.from > now) : null;
     const state2 = i => (!isToday ? '' : i === cur ? ' now' : i.to <= now && i.from < now ? ' past' : i === next ? ' next' : '');
-    const row = i => `<li class="sch${state2(i)}${i.task?.done ? ' done' : ''}">
+    // a timeline: time | a hairline rail with a square marker | what. The row on now is washed in accent-soft.
+    const row = i => `<li class="sch${state2(i)}${i.task?.done ? ' done' : ''}${i.task?.done && fx.tick === i.task.id ? ' just' : ''}">
       <span class="sch-t"><b>${clockOf(i.from)}</b>${i.to > i.from ? `<small>${clockOf(i.to)}</small>` : ''}</span>
       <span class="sch-bar ${i.cls}" aria-hidden="true"></span>
-      <span class="sch-what"><b>${esc(i.name)}</b><small>${esc(i.kind)}${i.to > i.from ? ' · ' + fmtT(i.to - i.from) : ''}${i === cur ? ' · now' : i === next ? ` · in ${fmtT(i.from - now)}` : ''}</small></span>
+      <span class="sch-what"><b>${esc(i.name)}</b><small>${i === cur ? '<span class="now-k">Now</span> ' : ''}${esc(i.kind)}${i.to > i.from ? ' · ' + fmtT(i.to - i.from) : ''}${i === next ? ` · in ${fmtT(i.from - now)}` : ''}</small></span>
       ${i.task && !viewing ? `<button class="check sch-check" data-act="toggle" data-d="${d}" data-id="${i.task.id}" aria-label="${i.task.done ? 'Mark not done' : 'Mark done'}: ${esc(i.name)}" aria-pressed="${!!i.task.done}"></button>` : ''}</li>`;
     return `<section class="card sched" id="timetable">
-      <div class="card-head"><div><h2>Timetable</h2><span class="muted">${items.length ? (cur ? `Now: ${esc(cur.name)}` : next ? `Next: ${esc(next.name)} at ${clockOf(next.from)}` : isToday ? 'Nothing more scheduled today' : `${items.length} things scheduled`) : 'Give tasks a time and they show up here, in order'}</span></div></div>
-      ${items.length ? `<ul class="schlist">${items.map(row).join('')}</ul>` : ''}
+      <div class="card-head"><div><h2>Timetable</h2>${items.length ? `<span class="muted">${cur ? `Now: ${esc(cur.name)}` : next ? `Next: ${esc(next.name)} at ${clockOf(next.from)}` : isToday ? 'Nothing more scheduled today' : `${items.length} things scheduled`}</span>` : ''}</div></div>
+      ${items.length ? `<ul class="schlist">${items.map(row).join('')}</ul>` : emptyState('time', 'Nothing on the clock yet.', 'Give tasks a time and they show up here, in order.')}
       ${loose.length && !viewing ? `<div class="loose"><h3 class="plog-h">Not scheduled yet</h3>${loose.map(k => `<label class="loose-i"><span>${esc(k.text)}</span>
         <input type="time" data-in="taskTime" data-d="${d}" data-k="${k.id}" aria-label="Time for ${esc(k.text)}"></label>`).join('')}</div>` : ''}
       ${viewing ? '' : `<form class="schform" data-form="addTimed" data-d="${d}"><input name="text" placeholder="Add to the timetable…" maxlength="140" required autocomplete="off" aria-label="What">
@@ -999,8 +1075,10 @@ ${y}`);
       if (z > a) put(a, z, cls, lbl); else { put(a, DAY_MIN, cls, lbl); put(0, z, cls, lbl); } }
     if (!blocks.some(k => k.cls !== 'tp-sleep')) return '';
     const now = d === today() ? (() => { const n = new Date(); return n.getHours() * 60 + n.getMinutes(); })() : null;
+    // 10px tall, hairline ticks every 3 hours under it, and now as a short ink line standing through it
     return `<div class="strip" role="img" aria-label="${esc(blocks.map(k => k.label).join(', '))}">
-      <div class="strip-bar">${blocks.map(k => `<i class="${k.cls}" style="left:${k.from / 14.4}%;width:${(k.to - k.from) / 14.4}%" title="${esc(k.label)}"></i>`).join('')}${now != null ? `<b class="strip-now" style="left:${now / 14.4}%" title="Now"></b>` : ''}</div>
+      <div class="strip-track"><div class="strip-bar">${blocks.map(k => `<i class="${k.cls}" style="left:${k.from / 14.4}%;width:${(k.to - k.from) / 14.4}%" title="${esc(k.label)}"></i>`).join('')}</div>
+        ${[0, 3, 6, 9, 12, 15, 18, 21, 24].map(hr => `<s style="left:${hr / 24 * 100}%"></s>`).join('')}${now != null ? `<b class="strip-now" style="left:${now / 14.4}%" title="Now"></b>` : ''}</div>
       <div class="strip-ticks"><span>12am</span><span>6am</span><span>12pm</span><span>6pm</span><span>12am</span></div></div>`;
   }
   // Slices in a fixed order: sleep, task time by category, tasks still planned, then the daily basics.
@@ -1109,7 +1187,7 @@ ${y}`);
       ${list.length ? `<ul class="notes">${list.map((t, i) => `<li class="note n-${t.cat} r${i % 4} ${t.done ? 'done' : ''}">
         <button class="note-b" data-act="pinToggle" data-d="${d}" data-id="${t.id}" aria-pressed="${!!t.done}" ${ro ? 'disabled' : `title="${t.done ? 'Tap to put it back' : 'Tap when it is done'}"`}>
           <i class="pin"></i><span class="note-t"><span>${esc(t.text)}</span></span><span class="note-m">${esc(meta(t))}</span><span class="stamp">Done</span></button></li>`).join('')}</ul>`
-        : `<p class="board-empty">${ro ? 'No tasks on the board today.' : 'Add the first task for the day below.'}</p>`}
+        : `<div class="board-empty">${illus('tasks')}<p>${ro ? 'No tasks on the board today.' : 'Add the first task for the day below.'}</p></div>`}
       <div class="tray" aria-hidden="true"><i class="tp-b1"></i><i class="tp-study"></i><i class="tp-health"></i><span></span></div>
     </section>`;
   }
@@ -1137,8 +1215,8 @@ ${y}`);
       .sort((a, b) => b.k.due.localeCompare(a.k.due)).slice(0, 8);
     return `<section class="board deadlines" aria-label="Upcoming deadlines" id="deadlines">
       <header class="board-h"><div><h2>Upcoming deadlines</h2>
-        <span>${items.length ? `${items.length} ahead${week ? ` · ${week} within a week` : ' · nothing due this week'}` : 'Nothing due. Breathe.'}</span></div></header>
-      ${items.length ? `<ul class="notes">${items.map(note).join('')}</ul>` : `<p class="board-empty">${ro ? 'No deadlines ahead.' : 'No deadlines ahead. Pin one below, or give any task a due date.'}</p>`}
+        <span>${items.length ? `${items.length} ahead${week ? ` · ${week} within a week` : ' · nothing due this week'}` : 'Nothing ahead'}</span></div></header>
+      ${items.length ? `<ul class="notes">${items.map(note).join('')}</ul>` : `<div class="board-empty">${illus('month')}<p>Nothing due. Breathe.</p>${ro ? '' : '<small>Pin one below, or give any task a due date.</small>'}</div>`}
       ${gone.length ? `<details class="dl-gone"><summary>Done lately <span class="cnt">${gone.length}</span></summary><ul>${gone.map(({ d, k }) => `<li><span><s>${esc(k.text)}</s><small>due ${nice(k.due)}</small></span>
         <button class="mini ghost" data-act="dlBack" data-d="${d}" data-id="${k.id}">Put back</button></li>`).join('')}</ul></details>` : ''}
       ${ro ? '' : `<form class="pinform due" data-form="pinDue"><input name="text" placeholder="Pin a deadline: assignment, form, exam…" maxlength="140" required autocomplete="off" aria-label="Deadline">
@@ -1297,7 +1375,9 @@ ${y}`);
       const n = timeLeft();
       if (n <= 0) return paintTimer();
       bar.querySelector('.ttime').textContent = hms(n);
-      const fl = document.querySelector('#app .frun-left span'); if (fl) fl.textContent = hms(n);
+      // the Focus dial: digits and the red ring (--p, 0 to 100)
+      const fl = document.querySelector('#app .dial-time'); if (fl) { fl.textContent = hms(n); fl.classList.toggle('long', hms(n).length > 5); }
+      const fr = document.querySelector('#app .focus-run'); if (fr) fr.style.setProperty('--p', (timerFrac() * 100).toFixed(2));
       bar.querySelector('.tprog i').style.width = Math.min(100, (timer.total - n) / timer.total * 100) + '%';
       document.title = `${hms(n)} · ${timer.text}`;
     }, 1000);
@@ -1340,7 +1420,7 @@ ${y}`);
     return `<section class="card signin-card${has ? ' warn' : ''}">
       <div class="card-head"><div>${has ? '<span class="kicker">Not syncing</span>' : ''}<h2>${has ? 'Sign in to sync this device' : 'Sign in'}</h2><span class="muted">${has
         ? 'This device is signed out, so what you add here is not reaching your other devices. Sign in with the same email and it will all upload.'
-        : 'To see your days on this device, or the days someone shared with you, sign in with the same email you used before.'}</span></div></div>
+        : 'To see your days on this device, or the days someone shared with you, sign in with the same email you used before.'}</span></div>${has ? illus('signedOut') : ''}</div>
       ${authForm()}</section>`;
   };
 
@@ -1407,12 +1487,19 @@ ${y}`);
   }
 
   // ---------- today: write the post ----------
+  // The big numbers in the Steps and Weight heads, kept current while you type (see I.steps and I.weight).
+  const weightVal = x => (x.weight ? `${x.weight}<small>kg</small>` : '–');
+  const paintSteps = d => {
+    const n = stepsOf(d), o = document.getElementById('steps-sum'), b = document.querySelector('#app .steps-bar i');
+    if (o) o.textContent = n.toLocaleString('en-IN'); if (b) b.style.width = Math.min(100, n / db.settings.stepGoal * 100) + '%';
+  };
   function viewToday() {
     const d = state.date, x = peek(d), s = db.settings, p = pct(x), c = counted(x);
     const up = agenda().slice(0, 4), todays = eventsOn(d), owed = cardioStats().owed;
     const litres = n => (n * s.glassMl / 1000).toFixed(1).replace(/\.0$/, '');
-    const drops = Array.from({ length: Math.max(s.waterGoal, x.water) }, (_, i) =>
-      `<button class="drop ${i < x.water ? 'full' : ''}" data-act="water" data-d="${d}" data-n="${i + 1}" aria-label="${i + 1} glasses"></button>`).join('');
+    // each glass is an outline whose water rises from the bottom; only the glasses just filled animate (fx.water)
+    const fw = fx.water, drops = Array.from({ length: Math.max(s.waterGoal, x.water) }, (_, i) =>
+      `<button class="drop ${i < x.water ? 'full' : ''}${fw && i >= fw[0] && i < fw[1] ? ' just' : ''}" data-act="water" data-d="${d}" data-n="${i + 1}" aria-label="${i + 1} glasses" aria-pressed="${i < x.water}"></button>`).join('');
 
     // The page is split into four tabs so only one kind of thing is on screen at a time.
     const health = [['sleep', sleepMins(x)], ['water', x.water], ['cardio', x.cardio.status], ['diet', x.dietOk || Object.values(x.meals).some(Boolean)]].filter(([k]) => on(k));
@@ -1426,7 +1513,7 @@ ${y}`);
       time: (() => { const nm = new Date().getHours() * 60 + new Date().getMinutes(), nx = d === today() && scheduleItems(d).find(i => i.from > nm && !i.task?.done); return nx ? 'next ' + clockOf(nx.from) : !on('time') ? `${scheduleItems(d).length} scheduled` : tt.free ? fmtT(tt.free) + ' free' : 'day is full'; })() };
     const tv = state.taskView === 'board' ? 'board' : 'list';
     return `
-    ${datebar(nice(d, LONG), `${rel(d)}${x.review.done ? ' · reviewed' : ''}`)}
+    ${datebar(nice(d, LONG), `${rel(d)}${x.review.done ? ' · reviewed' : ''}`, 'shift', true)}
     ${d !== today() ? `<a class="link center" href="#today">Jump to today</a>` : ''}
     ${todays.length ? `<div class="banner">${todays.map(e => `<span><span class="dot e-${e.type}"></span>${esc(e.title)} <span class="muted">${EVT[e.type]}</span></span>`).join('')}</div>` : ''}
 
@@ -1437,8 +1524,8 @@ ${y}`);
       `<button type="button" class="${k === tv ? 'on' : ''}" data-act="taskView" data-v="${k}" aria-pressed="${k === tv}">${l}</button>`).join('')}</div>` : ''}
     ${tab === 'tasks' && tv === 'board' ? boardHtml(d, true) : ''}
     <section class="card"${hid('tasks')}>
-      ${tv === 'board' ? '' : `<div class="card-head"><div><h2>Tasks</h2><span class="muted">${c.length ? `${c.filter(t => t.done).length} of ${c.length} done${sumMins(c) ? ` · ${fmtDur(sumMins(c.filter(t => t.done)))} of ${fmtDur(sumMins(c))}` : ''}` : 'Add what you want to get done today. Give it a time and Daylog pings you when it’s due.'}</span></div>${ring(p)}</div>
-      ${x.tasks.length ? `<ul class="tasks">${(x.tasks).map(t => taskItem(d, t)).join('')}</ul>` : ''}`}
+      ${tv === 'board' ? '' : `<div class="card-head"><div><h2>Tasks</h2>${c.length ? `<span class="muted meta-k">${c.filter(t => t.done).length} of ${c.length} done${sumMins(c) ? ` · ${fmtT(sumMins(c.filter(t => t.done)))} of ${fmtT(sumMins(c))}` : ''}</span>` : ''}</div>${c.length ? ring(p) : ''}</div>
+      ${x.tasks.length ? `<ul class="tasks">${(x.tasks).map(t => taskItem(d, t)).join('')}</ul>` : emptyState('tasks', 'A clean page.', 'Add the first thing you’ll do. Give it a time and Daylog pings you when it’s due.')}`}
       ${(() => {
         const prev = add(d, -1), left = carryable(prev);
         return left.length ? `<button class="pullbar" data-act="pullPrev" data-d="${d}">${REP_ICO}<span>Bring over <b>${left.length} unfinished task${left.length === 1 ? '' : 's'}</b> from ${diff(prev, today()) === -1 ? 'yesterday' : nice(prev)}</span></button>` : '';
@@ -1447,7 +1534,8 @@ ${y}`);
     </section>
     ${tab === 'tasks' ? quickSpend(d) : ''}
 
-    <section class="card"${hid('health', 'sleep')}>
+    ${tab === 'health' && !logged && !x.steps && !x.weight ? emptyState('health', 'Nothing logged yet.', 'Sleep, water and steps, as the day goes.') : ''}
+    <section class="card hcard"${hid('health', 'sleep')}>
       <div class="card-head"><div><h2>Sleep</h2><span class="muted">The night before ${diff(d, today()) === 0 ? 'today' : nice(d)}</span></div><b class="sleep-sum" id="sleep-sum">${sleepText(x)}</b></div>
       <div class="two">
         <label class="field"><span>Went to bed</span><input type="time" data-in="bed" data-d="${d}" value="${x.sleep.bed}"></label>
@@ -1457,19 +1545,19 @@ ${y}`);
 
     ${tab === 'time' ? scheduleCard(d) + (on('time') ? timeCard(d, x, true) : '') : ''}
 
-    <section class="card"${hid('health', 'steps')}>
-      ${(() => { const n = stepsOf(d), g = db.settings.stepGoal, ph = Number(stepsLog[d]) || 0; return `<div class="card-head"><div><h2>Steps</h2><span class="muted">${n.toLocaleString('en-IN')} of ${g.toLocaleString('en-IN')}${ph ? ` · ${ph.toLocaleString('en-IN')} from your phone` : ''}</span></div>
-        <label class="mins"><input type="number" min="0" max="200000" step="100" value="${x.steps || ''}" placeholder="${ph || 0}" data-in="steps" data-d="${d}" aria-label="Steps"></label></div>
-        <div class="bbar"><i style="width:${Math.min(100, n / g * 100)}%"></i></div>`; })()}
+    <section class="card hcard"${hid('health', 'steps')}>
+      ${(() => { const n = stepsOf(d), g = db.settings.stepGoal, ph = Number(stepsLog[d]) || 0; return `<div class="card-head"><div><h2>Steps</h2><span class="muted">of ${g.toLocaleString('en-IN')}${ph ? ` · ${ph.toLocaleString('en-IN')} from your phone` : ''}</span></div><b class="hval" id="steps-sum">${n.toLocaleString('en-IN')}</b></div>
+        <div class="hfoot"><div class="bbar steps-bar"><i style="width:${Math.min(100, n / g * 100)}%"></i></div>
+        <label class="mins"><input type="number" min="0" max="200000" step="100" value="${x.steps || ''}" placeholder="${ph || 0}" data-in="steps" data-d="${d}" aria-label="Steps"></label></div>`; })()}
     </section>
-    <section class="card"${hid('health', 'weight')}>
-      <div class="card-head"><div><h2>Weight</h2><span class="muted">${(() => { const prev = Object.keys(db.days).filter(k => k < d && peek(k).weight).sort().pop(); return prev ? `Last: ${peek(prev).weight} kg on ${nice(prev)}` : 'Log it in the morning for a fair trend'; })()}</span></div>
-        <label class="mins"><input type="number" min="20" max="300" step="0.1" value="${x.weight || ''}" data-in="weight" data-d="${d}" aria-label="Weight in kg"> kg</label></div>
+    <section class="card hcard"${hid('health', 'weight')}>
+      <div class="card-head"><div><h2>Weight</h2><span class="muted">${(() => { const prev = Object.keys(db.days).filter(k => k < d && peek(k).weight).sort().pop(); return prev ? `Last: ${peek(prev).weight} kg on ${nice(prev)}` : 'Log it in the morning for a fair trend'; })()}</span></div><b class="hval" id="weight-sum">${weightVal(x)}</b></div>
+      <div class="hfoot"><span class="kicker">Today</span><label class="mins"><input type="number" min="20" max="300" step="0.1" value="${x.weight || ''}" data-in="weight" data-d="${d}" aria-label="Weight in kg"> kg</label></div>
     </section>
-    <section class="card"${hid('health', 'water')}>
-      <div class="card-head"><div><h2>Water</h2><span class="muted">${x.water} of ${s.waterGoal} glasses · ${litres(x.water)} L of ${litres(s.waterGoal)} L</span></div>
+    <section class="card hcard"${hid('health', 'water')}>
+      <div class="card-head"><div><h2>Water</h2><span class="muted">${x.water} of ${s.waterGoal} glasses · ${litres(x.water)} L of ${litres(s.waterGoal)} L</span></div><b class="hval">${x.water}<small>/${s.waterGoal}</small></b></div>
+      <div class="hfoot water"><div class="drops">${drops}</div>
         <div class="stepper"><button class="icon" data-act="waterAdd" data-d="${d}" data-n="-1" aria-label="One less glass">−</button><button class="icon solid" data-act="waterAdd" data-d="${d}" data-n="1" aria-label="One more glass">+</button></div></div>
-      <div class="drops">${drops}</div>
     </section>
 
     <section class="card"${hid('health', 'cardio')}>
@@ -1492,7 +1580,7 @@ ${y}`);
     </section>
 
     <section class="card diary"${hid('reflect')}>
-      <div class="card-head"><div><h2>Diary</h2><span class="muted">How the day went, in your own words</span></div></div>
+      <div class="card-head"><div><span class="kicker">${nice(d, { weekday: 'short', day: 'numeric', month: 'short' })}</span><h2>Dear diary</h2><span class="muted">How the day went, in your own words</span></div>${x.note ? '' : illus('diary')}</div>
       <div class="moods" role="group" aria-label="How did you feel today?"${on('mood') ? '' : ' hidden'}>${Object.entries(MOOD).map(([k, v]) =>
         `<button type="button" class="mood-b m-${k} ${x.mood === +k ? 'on' : ''}" data-act="mood" data-d="${d}" data-v="${k}" aria-pressed="${x.mood === +k}"><i></i>${v}</button>`).join('')}</div>
       <textarea class="diary-in" rows="6" data-in="note" data-d="${d}" placeholder="What happened, who you met, how you felt, what you decided…">${esc(x.note)}</textarea>
@@ -1502,7 +1590,7 @@ ${y}`);
     </section>
 
     <section class="card private"${hid('reflect')}>
-      <div class="card-head"><div><h2>${LOCK_ICO} Private note</h2><span class="muted">Only you see this. Family never does.</span></div></div>
+      <div class="card-head"><div><span class="kicker kick-lock">${LOCK_ICO} Only you</span><h2>Private note</h2><span class="muted">Family never sees this.</span></div></div>
       <textarea rows="2" data-in="priv" data-d="${d}" placeholder="Anything just for you…">${esc(db.priv[d] || '')}</textarea>
     </section>
 
@@ -1529,7 +1617,7 @@ ${y}`);
       <span><b>${dl.length} deadline${dl.length > 1 ? 's' : ''} ahead</b><span class="muted">Next: ${esc(n0.title)} · ${rel(n0.date).toLowerCase()}</span></span><span class="wl-go" aria-hidden="true">›</span></a>` : ''; })() : ''}
 
     <div class="row end"><a class="btn ghost big" href="#day/${d}">See how the day looks</a>${tab === 'reflect' ? ''
-      : `<button class="btn big" data-act="ttab" data-v="reflect" data-top="1">${x.review.done ? 'Edit night review' : 'Close the day'} →</button>`}</div>`;
+      : `<button class="btn accent big" data-act="ttab" data-v="reflect" data-top="1">${x.review.done ? 'Edit night review' : 'Close the day'} →</button>`}</div>`;
   }
 
   // The night review, as the second half of Today → Reflect (#review lands here).
@@ -1541,7 +1629,7 @@ ${y}`);
     <h2 class="rv-h">Night review</h2>
 
     <section class="card">
-      <div class="card-head"><div><h2>1 · How today went</h2><span class="muted">${c.length ? `${done.length} of ${c.length} tasks done${sumMins(c) ? ` · ${fmtDur(sumMins(done))} of ${fmtDur(sumMins(c))} planned` : ''}` : 'No tasks were planned today.'}</span></div>${ring(pct(x))}</div>
+      <div class="card-head"><div><h2><span class="rv-n" aria-hidden="true">1</span><span class="sr-only">Step 1: </span>How today went</h2><span class="muted">${c.length ? `${done.length} of ${c.length} tasks done${sumMins(c) ? ` · ${fmtDur(sumMins(done))} of ${fmtDur(sumMins(c))} planned` : ''}` : 'No tasks were planned today.'}</span></div>${ring(pct(x))}</div>
       <div class="facts">
         ${on('sleep') ? `<span><b>${sleepMins(x) ? fmtHM(sleepMins(x)) : 'Not logged'}</b> sleep</span>` : ''}
         ${on('water') ? `<span><b>${x.water}/${s.waterGoal}</b> water</span>` : ''}
@@ -1552,19 +1640,19 @@ ${y}`);
     </section>
 
     <section class="card">
-      <div class="card-head"><div><h2>2 · What's left</h2><span class="muted">${pending.length ? (undecided ? `${undecided} to decide — move or drop` : 'All decided') : 'Nothing pending'}</span></div></div>
+      <div class="card-head"><div><h2><span class="rv-n" aria-hidden="true">2</span><span class="sr-only">Step 2: </span>What's left</h2><span class="muted">${pending.length ? (undecided ? `${undecided} to decide — move or drop` : 'All decided') : 'Nothing pending'}</span></div></div>
       ${pending.length ? `<ul class="tasks">${(pending).map(t => taskItem(d, t, true)).join('')}</ul>` : c.length ? '<p class="empty">Clean slate. Everything you planned got done.</p>' : ''}
     </section>
 
     <section class="card">
-      <div class="card-head"><div><h2>3 · Plan tomorrow</h2><span class="muted">${nice(tm)} · ${y.tasks.length} task${y.tasks.length === 1 ? '' : 's'}${sumMins(y.tasks) ? ` · ${fmtDur(sumMins(y.tasks))} planned` : ''}</span></div></div>
+      <div class="card-head"><div><h2><span class="rv-n" aria-hidden="true">3</span><span class="sr-only">Step 3: </span>Plan tomorrow</h2><span class="muted">${nice(tm)} · ${y.tasks.length} task${y.tasks.length === 1 ? '' : 's'}${sumMins(y.tasks) ? ` · ${fmtDur(sumMins(y.tasks))} planned` : ''}</span></div></div>
       ${eventsOn(tm).length ? `<div class="banner inset">${eventsOn(tm).map(e => `<span><span class="dot e-${e.type}"></span>${esc(e.title)}</span>`).join('')}</div>` : ''}
       ${y.tasks.length ? `<p class="muted small star-hint">Star the 3 that matter most. They'll be waiting on Focus.</p><ul class="tasks">${(y.tasks).map(t => taskItem(tm, t, false, true)).join('')}</ul>` : ''}
       ${addTaskForm(tm, 'Task for tomorrow…')}
     </section>
 
     <section class="card">
-      <div class="card-head"><div><h2>4 · Reflect</h2></div></div>
+      <div class="card-head"><div><h2><span class="rv-n" aria-hidden="true">4</span><span class="sr-only">Step 4: </span>Reflect</h2></div></div>
       <label class="field"><span>What went well</span><textarea rows="2" data-in="well" data-d="${d}">${esc(x.review.well)}</textarea></label>
       <label class="field"><span>What to fix tomorrow</span><textarea rows="2" data-in="fix" data-d="${d}">${esc(x.review.fix)}</textarea></label>
       <label class="field"><span>One thing I'm grateful for</span><input type="text" data-in="grateful" data-d="${d}" value="${esc(x.review.grateful)}" maxlength="500" placeholder="A good talk with mom"></label>
@@ -1572,7 +1660,8 @@ ${y}`);
         `<button class="${n <= x.review.rating ? 'on' : ''}" data-act="rate" data-d="${d}" data-n="${n}" aria-label="${n} of 5">★</button>`).join('')}</div></div>
     </section>
 
-    <button class="btn big" data-act="finish" data-d="${d}">${x.review.done ? 'Update night review' : 'Finish night review'}</button>
+    <button class="btn accent big" data-act="finish" data-d="${d}">${x.review.done ? 'Update night review' : 'Finish night review'}</button>
+    ${x.review.done ? `<div class="closed">${FLEURON}<p>The day is closed.</p></div>` : ''}
     ${famShared() ? '<p class="muted small rv-note">Your family can see this day as you log it. Private notes stay private.</p>' : ''}`;
   }
   // Someone has accepted an invite and can read your days.
@@ -3277,6 +3366,7 @@ ${y}`);
     const leaf = shown === state.view ? leafOf() : '';
     app.className = 'v-' + shown + (leaf ? ' v-' + leaf : '');
     app.innerHTML = VIEWS[shown]();
+    fx.tick = null; fx.won = false; fx.water = null;
     if (strip) { const c = app.querySelector('.chips'); if (c) c.scrollLeft = strip; }
     app.querySelectorAll('[data-hm]').forEach(e => { e.scrollLeft = e.scrollWidth; });   // the heatmap opens on today
     const active = navActive();
@@ -3489,8 +3579,8 @@ ${y}`);
       delete t.moved; delete t.dropped; commit();
     },
 
-    water({ d, n }) { const x = day(d); x.water = x.water === +n ? +n - 1 : +n; commit(); },
-    waterAdd({ d, n }) { const x = day(d); x.water = Math.max(0, Math.min(40, x.water + +n)); commit(); },
+    water({ d, n }) { const x = day(d), was = x.water; x.water = x.water === +n ? +n - 1 : +n; fx.water = [was, x.water]; commit(); },
+    waterAdd({ d, n }) { const x = day(d), was = x.water; x.water = Math.max(0, Math.min(40, x.water + +n)); fx.water = [was, x.water]; commit(); },
     cardio({ d, v }) {
       const c = day(d).cardio; c.status = c.status === v ? '' : v; if (c.status !== 'done') c.makeup = false; commit();
       if (c.status === 'rest' && db.settings.restAllowance) {
@@ -3522,7 +3612,7 @@ ${y}`);
     ttab({ v, top }) {
       state.ttab = v;
       if (state.view === 'today') history.replaceState(null, '', '#today' + (state.date !== today() ? '/' + state.date : '') + (v === 'tasks' ? '' : '/' + v));
-      render(); if (top) window.scrollTo(0, 0);
+      render(); app.classList.add('tabbed'); if (top) window.scrollTo(0, 0);
     },
     statPeriod({ v }) { state.sp = v; render(); },
     briefed() { day(today()).briefed = true; commit(); toast('Have a good day'); },
@@ -3718,7 +3808,13 @@ ${y}`);
 
   // Finishing the last task of a day gets a small celebration.
   const plainToggle = A.toggle;
-  A.toggle = a => { const was = allDone(a.d); plainToggle.call(A, a); if (!was && allDone(a.d)) celebrate(); };
+  A.toggle = a => {
+    const was = allDone(a.d), t = findTask(a.d, a.id), top = topOf(a.d), ticking = !!t && !t.done;
+    // only the row just ticked gets the ink-in and the red strike, and the margin note only when this tick finishes the 3
+    fx.tick = ticking ? a.id : null;
+    fx.won = ticking && a.d === today() && top.length === 3 && top.some(k => k.id === a.id) && top.filter(k => !k.done).length === 1;
+    plainToggle.call(A, a); if (!was && allDone(a.d)) celebrate();
+  };
 
   let budgetTimer;
   const readSpend = f => {
@@ -3939,8 +4035,8 @@ ${y}`);
     },
     dietRule: el => { db.diet.rule = el.value.slice(0, 120); },
     dietCheck: el => { db.diet.checkAt = okClock(el.value) ? el.value : ''; },
-    steps: (el, { d }) => { day(d).steps = num(el.value === '' ? 0 : el.value, 0, 200000, 0); },
-    weight: (el, { d }) => { const w = parseFloat(el.value); day(d).weight = w > 0 && w < 400 ? Math.round(w * 10) / 10 : 0; },
+    steps: (el, { d }) => { day(d).steps = num(el.value === '' ? 0 : el.value, 0, 200000, 0); paintSteps(d); },
+    weight: (el, { d }) => { const w = parseFloat(el.value); day(d).weight = w > 0 && w < 400 ? Math.round(w * 10) / 10 : 0; const o = document.getElementById('weight-sum'); if (o) o.innerHTML = weightVal(peek(d)); },
     grateful: (el, { d }) => { day(d).review.grateful = el.value.slice(0, 500); },
     askText: el => { chat.text = el.value; return 'local'; },
     buddy: el => { db.settings.buddy = el.value.replace(/[^\p{L} ]/gu, '').slice(0, 20).trim(); },

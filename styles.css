@@ -1558,3 +1558,33 @@ details.card[open] > summary { margin-bottom: 14px; }
 .focus-run .row { justify-content: center; margin-top: 4px; }
 .pickb.leftovers { justify-self: start; border-style: solid; }
 .tara-slot.welcome .row { flex-wrap: nowrap; }
+
+/* ---------- craft layer: paper surfaces, crisp hairlines, type rhythm, tactile motion ----------
+   Flat only: shadows are hard offset hairlines (like a card resting on paper), never blurred glows. */
+:root { --rest: 0 1px 0 color-mix(in srgb, var(--ink) 9%, transparent); --press: cubic-bezier(.2,.7,.3,1); }
+:root[data-scheme=dark] { --rest: 0 1px 0 #000; }
+body { font-feature-settings: "kern", "liga", "ss01"; text-rendering: optimizeLegibility; }
+h1 { font-family: var(--serif); font-weight: 600; font-size: 28px; letter-spacing: -0.02em; line-height: 1.15; }
+h2 { letter-spacing: -0.005em; }
+.card { box-shadow: var(--rest); border-radius: var(--r-lg); padding: 18px; transition: border-color .18s var(--press); }
+.card:hover { border-color: color-mix(in srgb, var(--ink) 18%, var(--line)); }
+.card > h2:first-child, .card > header h2 { font-family: var(--serif); font-size: 19px; font-weight: 600; }
+.btn, .pill, .chips button, .seg button, .tool { transition: background-color .15s var(--press), color .15s var(--press), border-color .15s var(--press), transform .12s var(--press); }
+.btn:active, .pill:active, .chips button:active, .tool:active { transform: translateY(1px) scale(.98); }
+.btn { letter-spacing: .005em; box-shadow: var(--rest); }
+.btn.ghost, .btn.danger { box-shadow: none; }
+.seg button.on { box-shadow: 0 0 0 1px var(--line), var(--rest); }
+.task { padding: 11px 0; }
+.task .check { transition: background-color .15s var(--press), border-color .15s var(--press); }
+.logo { box-shadow: inset 0 -2px 0 color-mix(in srgb, #000 18%, transparent); }
+.top { border-bottom-color: color-mix(in srgb, var(--ink) 12%, var(--line)); }
+::selection { background: var(--accent-soft); color: var(--ink); }
+input:not([type=checkbox]):not([type=radio]), select, textarea { transition: border-color .15s var(--press); }
+@media (max-width: 719px) {
+  h1 { font-size: 25px; }
+  .card { padding: 16px; border-radius: var(--r); }
+  .pill, .btn, .tool, .chips button { min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .btn:active, .pill:active, .chips button:active, .tool:active { transform: none; }
+}

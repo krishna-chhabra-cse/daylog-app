@@ -20,7 +20,7 @@ const SPEED = clampSpeed(Number(process.env.ELEVENLABS_SPEED) || 1.04);
 async function run(req, res) {
   const ok = await allowAI(req, 'Voice replies', { count: false, key: 'ELEVENLABS_API_KEY' });
   if (ok.error) return ok.error;
-  const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body || {};
+  const { body } = ok;   // already read (and size-checked) by allowAI
   let text = String(body.text || '').replace(/\s+/g, ' ').trim().slice(0, MAX_CHARS);
   if (!TAGS) text = text.replace(/\[[^\]]{1,30}\]\s*/g, '').trim();
   if (!text) return json(400, { error: 'Nothing to say.' });

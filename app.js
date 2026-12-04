@@ -2289,8 +2289,9 @@ ${y}`);
   }
   const canNotify = () => 'Notification' in window;
   // sticky: a list of buttons (focus timer alerts) — those buzz longer and stay until dismissed.
-  async function notify(title, body, url, tag, sticky) {
-    const more = sticky ? { vibrate: [400, 150, 400, 150, 800], requireInteraction: true, renotify: true, actions: Array.isArray(sticky) ? sticky : [] } : {};
+  // actions: buttons on an ordinary reminder (a goal ping's Start 25 min / Not now), handled by sw.js.
+  async function notify(title, body, url, tag, sticky, actions) {
+    const more = sticky ? { vibrate: [400, 150, 400, 150, 800], requireInteraction: true, renotify: true, actions: Array.isArray(sticky) ? sticky : [] } : actions ? { actions } : {};
     try { const reg = await navigator.serviceWorker?.getRegistration(); if (reg) return await reg.showNotification(title, { body, tag, icon: 'icon-192.png', badge: 'icon-192.png', data: { url }, ...more }); } catch { /* fall through */ }
     try { const n = new Notification(title, { body, tag, icon: 'icon-192.png' }); n.onclick = () => { window.focus(); location.hash = url; }; } catch { /* not allowed here */ }
   }
@@ -2347,9 +2348,12 @@ ${y}`);
       // no goal pings once the night review is done or its time has passed: the day is closed by then
       const closed = peek(t).review.done || (okClock(db.settings.nightAt) && now >= toMin(db.settings.nightAt));
       for (const at of db.settings.pings) if (!quiet && !closed && budget() && due('goal-' + at, at)) {
-        mark('goal-' + at); const k = focusTarget(t), top = topOf(t);
-        if (top.length === 3 && top.every(x => x.done)) continue;   // the day is already won: no nagging
-        notify(`${her()}: ${goalLine() || 'your goals'}`, k ? `25 minutes of "${k.text}" now?` : top.length ? 'Pick one more for today. Takes 30 seconds.' : 'Pick your 3 for today. Takes 30 seconds.', '#focus', 'daylog-goal-' + at);
+        const k = focusTarget(t), top = topOf(t);
+        // the day is already won: no nagging, and nothing marked, so a skipped ping never uses up the day's budget
+        if (top.length === 3 && top.every(x => x.done)) continue;
+        mark('goal-' + at);
+        notify(`${her()}: ${goalLine() || 'your goals'}`, k ? `25 minutes of "${k.text}" now?` : top.length ? 'Pick one more for today. Takes 30 seconds.' : 'Pick your 3 for today. Takes 30 seconds.', '#focus', 'daylog-goal-' + at,
+          false, k ? [{ action: 'focus-start', title: 'Start 25 min' }, { action: 'focus-later', title: 'Not now' }] : undefined);
       }
       for (const r of db.reminders) if (r.date === t && due('rem-' + r.id, r.time)) { mark('rem-' + r.id); notify(`${her()}: ${r.text}`, `It's ${fmtClock(r.time)}`, '#today', 'daylog-rem-' + r.id); }
       for (const k of counted(peek(t))) if (k.time && !k.done && !k.moved && due('task-' + k.id, k.time)) { mark('task-' + k.id); notify(`${her()}: ${k.text}`, `Now${k.mins ? ' · ' + fmtDur(k.mins) : ''}`, '#today', 'daylog-task-' + k.id); }

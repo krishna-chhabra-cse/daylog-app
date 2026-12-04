@@ -109,7 +109,7 @@ create table if not exists public.daylog_ai_usage (
 alter table public.daylog_ai_usage enable row level security;
 -- People may read their own count, never change it: otherwise anyone could reset their own daily limit.
 -- Only daylog_ai_take below writes it.
-revoke insert, update, delete on public.daylog_ai_usage from authenticated, anon;
+revoke all on public.daylog_ai_usage from authenticated, anon;
 drop policy if exists "ai usage own rows" on public.daylog_ai_usage;
 drop policy if exists "ai usage read own" on public.daylog_ai_usage;
 create policy "ai usage read own" on public.daylog_ai_usage for select to authenticated

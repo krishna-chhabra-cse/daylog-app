@@ -19,7 +19,8 @@ async function userFor(token) {
   return r.ok ? r.json() : null;
 }
 
-// Counts one AI request against today's limit, as the user (row-level security applies). Returns the new count.
+// Counts one AI request against today's limit with the user's token. daylog_ai_take only ever counts for that user, and
+// nobody can write the counter directly (supabase.sql). Returns the new count.
 async function takeOne(token) {
   const r = await fetch(`${SUPABASE_URL}/rest/v1/rpc/daylog_ai_take`, {
     method: 'POST', headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: '{}',

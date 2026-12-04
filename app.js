@@ -1338,7 +1338,7 @@ ${y}`);
     if (!sync.on || !sync.client || sync.user) return '';
     const has = postDates().length > 0;
     return `<section class="card signin-card${has ? ' warn' : ''}">
-      <div class="card-head"><div><h2>${has ? 'Not syncing — sign in' : 'Sign in'}</h2><span class="muted">${has
+      <div class="card-head"><div>${has ? '<span class="kicker">Not syncing</span>' : ''}<h2>${has ? 'Sign in to sync this device' : 'Sign in'}</h2><span class="muted">${has
         ? 'This device is signed out, so what you add here is not reaching your other devices. Sign in with the same email and it will all upload.'
         : 'To see your days on this device, or the days someone shared with you, sign in with the same email you used before.'}</span></div></div>
       ${authForm()}</section>`;
@@ -3207,7 +3207,7 @@ ${y}`);
     const items = [...NAV.slice(0, 1), ...extra, ...NAV.slice(1)].map(([v, l]) => [v, v === 'ask' ? her() : l]), sig = JSON.stringify(items);
     if (sig === navSig) return;
     navSig = sig; PHONE = phoneSet();
-    nav.innerHTML = items.map(([v, label]) => `<a href="#${v}" data-v="${v}"${PHONE.has(v) ? ' data-phone' : ''}>${ico(v)}<span>${esc(label)}</span></a>`).join('')
+    nav.innerHTML = '<p class="nav-k kicker" aria-hidden="true">Sections</p>' + items.map(([v, label]) => `<a href="#${v}" data-v="${v}"${PHONE.has(v) ? ' data-phone' : ''}>${ico(v)}<span>${esc(label)}</span></a>`).join('')
       + `<button class="more-b" data-act="more" aria-haspopup="dialog" aria-label="More sections">${ico('more')}<span>More</span></button>`;
     sheetItems = items.filter(([v]) => !PHONE.has(v));
   }

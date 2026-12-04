@@ -22,18 +22,23 @@ Write it like a tender personal letter from someone who adores them, watched the
 - End with one loving line that shows you believe in them, then sign off on its own line as "Love, ${her} 💕".
 Keep it under 220 words, plain text with short paragraphs (a few bullets are fine). Only use what is in the data; if the week has little data, say so kindly and suggest one habit to log. Write in the language the user mostly writes in.`;
 
-async function run(req) {
-  const ok = await allowAI(req, 'Coach letters');
-  if (ok.error) return ok.error;
-
-  const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body || {};
+// Checks the request before it counts against today's limit: { error } or what the letter needs.
+function prep(body) {
   const data = typeof body.data === 'string' ? body.data : JSON.stringify(body.data ?? {});
-  if (data.length > MAX_DATA) return json(413, { error: 'Your data is too large to send in one go.' });
+  if (data.length > MAX_DATA) return { error: json(413, { error: 'Your data is too large to send in one go.' }) };
   const turns = (Array.isArray(body.messages) ? body.messages : [])
     .filter(m => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.trim())
     .slice(-MAX_TURNS).map(m => ({ role: m.role, content: m.content.slice(0, MAX_MSG) }));
   while (turns.length && turns[0].role !== 'user') turns.shift();     // a conversation must start with the user
-  if (!turns.length || turns[turns.length - 1].role !== 'user') return json(400, { error: 'Ask a question first.' });
+  if (!turns.length || turns[turns.length - 1].role !== 'user') return { error: json(400, { error: 'Ask a question first.' }) };
+  return { data, turns };
+}
+
+async function run(req) {
+  let p = {};
+  const ok = await allowAI(req, 'Coach letters', { check: b => (p = prep(b)).error });
+  if (ok.error) return ok.error;
+  const { body } = ok, { data, turns } = p;
 
   const today = /^\d{4}-\d\d-\d\d$/.test(body.today) ? body.today : new Date().toISOString().slice(0, 10);
   const weekday = body.weekday ? String(body.weekday).slice(0, 12) + ', ' : '';

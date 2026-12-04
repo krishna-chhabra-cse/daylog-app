@@ -31,6 +31,9 @@
   // Things you can log every day. Any of them can be switched off in Settings; what was already logged is kept.
   const TRACK = { sleep: ['Sleep', 'Bed and wake-up times'], water: ['Water', 'Glasses a day'], cardio: ['Cardio', 'Sessions, trainer and holidays'], diet: ['Diet', 'Meals and whether you stayed on plan'],
     mood: ['Mood', 'How the day felt'], steps: ['Steps', 'Daily steps and your goal'], weight: ['Weight', 'Body weight, with a trend'], photos: ['Photos', 'Pictures in the diary'], time: ['Time chart', 'Where the 24 hours went'], spend: ['Quick expense box', 'Add an expense from Today'] };
+  // Nudges that can be switched off one by one (Settings -> Reminders). Their keys share settings.off with TRACK,
+  // so the reminder server reads them from the same list.
+  const NUDGE = { deadline: ['Deadlines', 'At 8 pm when something is due in 1 or 2 days'], streak: ['Streak saver', 'At 9 pm when nothing is logged yet'], diary: ['Diary line', 'At 9 pm after 3 days without a diary entry'] };
   const WORTH = { yes: 'Worth it', ok: 'Okay', no: 'Not worth it' };
   // Diet plan: what to eat on each weekday (0 = Sunday), the meal times reminders follow, and one rule repeated with
   // every reminder. "nosugar" on a day is the evening check: yes = stayed off sugar.
@@ -137,7 +140,7 @@
       stepGoal: num(v.stepGoal, 1000, 50000, b.stepGoal), nudges: v.nudges !== false,
       // morning plan and night review times, synced so the reminder server can send them ('' = off)
       morningAt: v.morningAt === '' ? '' : okClock(v.morningAt) ? v.morningAt : b.morningAt, nightAt: v.nightAt === '' ? '' : okClock(v.nightAt) ? v.nightAt : b.nightAt, buddy: str(v.buddy).replace(/[^\p{L} ]/gu, '').trim().slice(0, 20),
-      off: [...new Set((Array.isArray(v.off) ? v.off : []).filter(k => pick(k, TRACK)))].sort(),
+      off: [...new Set((Array.isArray(v.off) ? v.off : []).filter(k => pick(k, TRACK) || pick(k, NUDGE)))].sort(),
       // Focus mode: your "why", whether the app opens on it, and the goal-ping times ([] = off)
       why: str(v.why).trim().slice(0, 120), focusStart: v.focusStart !== false,
       pings: Array.isArray(v.pings) ? [...new Set(v.pings.filter(okClock))].sort().slice(0, 4) : b.pings };
@@ -1809,8 +1812,10 @@ ${y}`);
     ${sgroup('reminders', 'Goal pings, phone reminders and nudges', `${focusCard()}
     ${appCard()}
     ${pushed ? `<section class="card">${pushed}</section>` : ''}
-    <section class="card"><div class="card-head"><div><h2>Nudges</h2><span class="muted">Gentle reminders when they help: low steps by 6 pm, a deadline in 2 days, no diary for 3 days, and a 10 pm reminder to log your steps.</span></div>
-      <button class="tog${s.nudges ? ' on' : ''}" role="switch" aria-checked="${s.nudges}" aria-label="Nudges" data-act="nudgeToggle"><i></i></button></div></section>
+    <section class="card"><div class="card-head"><div><h2>Nudges</h2><span class="muted">Gentle reminders when they help: low steps by 6 pm, a deadline in 2 days, one line at 9 pm to save your streak or write in your diary, and a 10 pm reminder to log your steps. At most 8 a day, and none at night.</span></div>
+      <button class="tog${s.nudges ? ' on' : ''}" role="switch" aria-checked="${s.nudges}" aria-label="Nudges" data-act="nudgeToggle"><i></i></button></div>
+      ${s.nudges ? `<ul class="sws">${Object.entries(NUDGE).map(([k, [name, hint]]) => `<li><span><b>${name}</b><small>${hint}</small></span>
+        <button class="tog${on(k) ? ' on' : ''}" role="switch" aria-checked="${on(k)}" aria-label="${name} nudge" data-act="nudgeKey" data-v="${k}"><i></i></button></li>`).join('')}</ul>` : ''}</section>
     ${inboxCard()}`)}
     ${sgroup('track', 'Switch parts of the day on or off', `<section class="card" id="track">
       <p class="muted">Switch off anything you don't log. It leaves Today and Insights; what you already logged is kept and comes back if you switch it on again.</p>
@@ -2297,6 +2302,14 @@ ${y}`);
   }
   // Whether a timed task will actually ping: phone reminders from the server, or this device's own reminders.
   const canPing = () => !!push.sub || (remind.on && canNotify() && Notification.permission === 'granted');
+  // Quiet hours, as on the reminder server: from half an hour after the night review time until the morning time
+  // (11:30 pm and 7 am when either is switched off).
+  const PING_BUDGET = 8;
+  function quietAt(mins) {
+    const { nightAt, morningAt } = db.settings;
+    const from = ((okClock(nightAt) ? toMin(nightAt) : 23 * 60) + 30) % 1440, to = okClock(morningAt) ? toMin(morningAt) : 7 * 60;
+    return from <= to ? mins >= from && mins < to : mins >= from || mins < to;
+  }
   // Fires each reminder once a day, within three hours of its time, while Daylog is open or in the background.
   function checkReminders() {
     if (!remind.on || !canNotify() || Notification.permission !== 'granted') return;
@@ -2314,16 +2327,26 @@ ${y}`);
         mark('meal-' + k); notify(`${MEALS[k]} · ${mealTime(k)}`, food + (db.diet.rule.trim() ? ' · ' + db.diet.rule.trim() : ''), '#today/health', `daylog-meal-${k}-${t}`);
       }
     }
-    if (!push.sub && db.settings.nudges) {
-      if (on('steps') && due('nudge-steps', '18:00') && stepsOf(t) < db.settings.stepGoal / 2) { mark('nudge-steps'); notify(`${stepsOf(t).toLocaleString('en-IN')} steps so far`, 'A 20-minute walk adds about 2,000. Go for it.', '#today', `daylog-nudge-steps-${t}`); }
+    // The same calm rules as the reminder server: goal pings and nudges stay quiet at night and at most
+    // PING_BUDGET of them go out a day. Your own reminders, timed tasks, meals and the morning and night notes always do.
+    const quiet = quietAt(now), budget = () => fired.keys.filter(k => /^(goal-|nudge-)/.test(k)).length < PING_BUDGET;
+    if (!push.sub && db.settings.nudges && !quiet) {
+      if (on('steps') && budget() && due('nudge-steps', '18:00') && stepsOf(t) < db.settings.stepGoal / 2) { mark('nudge-steps'); notify(`${stepsOf(t).toLocaleString('en-IN')} steps so far`, 'A 20-minute walk adds about 2,000. Go for it.', '#today', `daylog-nudge-steps-${t}`); }
       // the time check first: scanning every day's deadlines every 30 s is wasted work outside 20:00-23:00
-      const soon = due('nudge-deadline', '20:00') ? deadlineItems().filter(i => diff(i.date, t) >= 1 && diff(i.date, t) <= 2) : [];
+      const soon = on('deadline') && budget() && due('nudge-deadline', '20:00') ? deadlineItems().filter(i => diff(i.date, t) >= 1 && diff(i.date, t) <= 2) : [];
       if (soon.length) { mark('nudge-deadline'); notify(`${soon[0].title} ${rel(soon[0].date).toLowerCase()}`, soon.length > 1 ? `And ${soon.length - 1} more coming up. An hour tonight helps.` : 'An hour tonight makes it easier.', '#plan/calendar', `daylog-nudge-deadline-${t}`); }
-      if (due('nudge-diary', '21:00') && [0, 1, 2].every(n => !peek(add(t, -n)).note.trim())) { mark('nudge-diary'); notify('No diary for 3 days', 'One line about today?', `#today/${t}`, `daylog-nudge-diary-${t}`); }
-      if (on('steps') && due('nudge-logsteps', '22:00') && !stepsOf(t)) { mark('nudge-logsteps'); notify("Log today's steps", 'Check your pedometer and add the number. Takes 10 seconds.', `#today/${t}/steps`, `daylog-nudge-logsteps-${t}`); }
+      // 9 pm: one nudge about logging, never two. The streak saver first; the diary line only with no streak to save.
+      if (budget() && due('nudge-log', '21:00')) {
+        const st = logStreak(), x = peek(t);
+        if (on('streak') && st >= 2 && !didSomething(x)) { mark('nudge-log'); notify(`${her()}: your ${st}-day streak ends tonight`, 'Log anything to keep it alive: a task, water, your mood or one diary line.', '#today', `daylog-nudge-log-${t}`); }
+        else if (on('diary') && [0, 1, 2].every(n => !peek(add(t, -n)).note.trim())) { mark('nudge-log'); notify(`${her()}: one line about today?`, 'Aaj ek line likh do? One sentence is enough.', `#today/${t}`, `daylog-nudge-log-${t}`); }
+      }
+      if (on('steps') && budget() && due('nudge-logsteps', '22:00') && !stepsOf(t)) { mark('nudge-logsteps'); notify("Log today's steps", 'Check your pedometer and add the number. Takes 10 seconds.', `#today/${t}/steps`, `daylog-nudge-logsteps-${t}`); }
     }
     if (!push.sub) {
-      for (const at of db.settings.pings) if (due('goal-' + at, at)) {
+      // no goal pings once the night review is done or its time has passed: the day is closed by then
+      const closed = peek(t).review.done || (okClock(db.settings.nightAt) && now >= toMin(db.settings.nightAt));
+      for (const at of db.settings.pings) if (!quiet && !closed && budget() && due('goal-' + at, at)) {
         mark('goal-' + at); const k = focusTarget(t), top = topOf(t);
         if (top.length === 3 && top.every(x => x.done)) continue;   // the day is already won: no nagging
         notify(`${her()}: ${goalLine() || 'your goals'}`, k ? `25 minutes of "${k.text}" now?` : top.length ? 'Pick one more for today. Takes 30 seconds.' : 'Pick your 3 for today. Takes 30 seconds.', '#focus', 'daylog-goal-' + at);
@@ -2608,13 +2631,59 @@ ${y}`);
   const MIC_ICO = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>';
   const SPEAK_ICO = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></svg>';
 
+  // How many times a task has been carried to the next day: each copy's src is the task it came from on its "from" day.
+  // The cap guards against a src loop in bad data.
+  function timesMoved(d, k) {
+    let n = 0, cur = k, cd = d;
+    while (cur.src && n < 60) {
+      const pd = cur.from || add(cd, -1), p = peek(pd).tasks.find(x => x.id === cur.src);
+      if (!p) break;
+      n++; cur = p; cd = pd;
+    }
+    return n;
+  }
+  // A short summary Tara can lean on without counting through every day herself.
+  function chatDigest(t) {
+    const overdue = deadlines().filter(({ t: k }) => k.due < t).slice(0, 20).map(({ d, t: k }) => ({ id: k.id, date: d, text: k.text, due: k.due }));
+    const movedOften = [];
+    for (let i = -14; i <= 30; i++) {
+      const d = add(t, i); if (!db.days[d]) continue;
+      for (const k of openOf(d)) { const n = timesMoved(d, k); if (n >= 3) movedOften.push({ id: k.id, date: d, text: k.text, timesMoved: n }); }
+    }
+    const focusMins7 = {};
+    for (let i = 6; i >= 0; i--) { const d = add(t, -i); focusMins7[d] = deepMins(d); }
+    // Done rate per weekday over the last 8 weeks; a task carried to the next day counts as not done that day.
+    const byWd = WEEKDAY.map(() => ({ done: 0, total: 0 }));
+    for (let i = 1; i <= 56; i++) {
+      const d = add(t, -i); if (!db.days[d]) continue;
+      const c = counted(peek(d)), w = byWd[wdOf(d)];
+      w.total += c.length; w.done += c.filter(k => k.done).length;
+    }
+    return {
+      overdue, movedOften: movedOften.slice(0, 20), focusMins7,
+      revisionsDue: db.problems.filter(p => p.next && p.next <= t).slice(0, 30).map(p => ({ id: p.id, name: p.name, due: p.next })),
+      doneRateByWeekday: Object.fromEntries(byWd.map((w, i) => [WEEKDAY[i], w.total ? `${w.done}/${w.total}` : 'no tasks'])),
+    };
+  }
   // A compact copy of your data for the assistant: everything except private notes (db.priv) and photos.
   // Tasks, events and placements carry their ids so the assistant can point at the exact one to change.
+  // Full detail for the last 14 days and the next 30; older days are a one-line summary, and the oldest go first
+  // until the whole thing is under CHAT_BUDGET characters, so a long diary never makes every request fail.
+  const CHAT_BUDGET = 150000;
   function chatData() {
-    const t = today(), from = add(t, -150), days = {};
+    const t = today(), from = add(t, -150), near = add(t, -14), days = {};
     for (const d of Object.keys(db.days).sort()) {
-      if (d < from || d > add(t, 60)) continue;
+      if (d < from || d > add(t, 30)) continue;
       const x = peek(d), o = {};
+      if (d < near) {
+        const c = counted(x);
+        if (c.length) { o.done = c.filter(k => k.done).length; o.total = c.length; }
+        if (x.mood) o.mood = MOOD[x.mood];
+        if (x.sleep.bed || x.sleep.wake) o.sleep = x.sleep;
+        if (x.note) o.diary = x.note.slice(0, 200);
+        if (Object.keys(o).length) days[d] = o;
+        continue;
+      }
       if (x.title) o.title = x.title;
       const tasks = x.tasks.filter(k => !k.dropped).map(k => ({ id: k.id, text: k.text, cat: k.cat, done: k.done, ...(k.due ? { due: k.due } : {}), ...(k.time ? { time: k.time } : {}), ...(k.mins ? { mins: k.mins } : {}), ...(k.spent ? { spentMins: k.spent } : {}), ...(k.moved ? { movedToNextDay: true } : {}) }));
       if (tasks.length) o.tasks = tasks;
@@ -2636,15 +2705,18 @@ ${y}`);
       if (Object.keys(o).length) days[d] = o;
     }
     const spend = db.spend.filter(e => e.date >= from).map(e => ({ date: e.date, item: e.item, amount: e.amt, category: SPEND[e.cat] || e.cat, ...(e.sub ? { sub: e.sub } : {}), ...(e.worth ? { worth: WORTH[e.worth] } : {}) }));
-    const st = streakStats();
-    return JSON.stringify({
+    const st = streakStats(), tx = peek(t);
+    const out = {
       name: db.settings.name || undefined, waterGoalGlasses: db.settings.waterGoal, monthlyBudget: db.settings.budget,
+      // Focus: today's 3 (what matters most today) and the reason behind it all, in their own words
+      today: { top3: topOf(t).map(k => ({ id: k.id, text: k.text, done: k.done })), why: db.settings.why || undefined, nightReviewDone: tx.review.done || undefined },
+      digest: chatDigest(t),
       streaks: { currentDays: st.current, longestDays: st.best, noSugarDaysInARow: sugarStreak() },
       days, events: db.events.map(e => ({ id: e.id, date: e.date, ...(e.end ? { end: e.end } : {}), title: e.title, type: EVT[e.type] })),
       placements: db.apps.map(a => ({ id: a.id, company: a.company, role: a.role, status: JOB[a.status], next: a.next, nextDate: a.nextDate, applied: a.applied })),
       reminders: db.reminders.filter(r => r.date >= t).map(r => ({ id: r.id, date: r.date, time: r.time, text: r.text })),
       problemLog: db.problems.slice(-80).map(p => ({ id: p.id, name: p.name, difficulty: DIFF[p.diff], topic: db.topics.find(x => x.id === p.topic)?.name, revisions: p.reps, nextRevision: p.next || (p.reps >= REVISE.length ? 'mastered' : undefined) })),
-      dsaTopics: db.topics.map(x => x.name), routines: db.routines.map(r => ({ text: r.text, cat: r.cat, days: r.days.map(n => WEEKDAY[n]) })),
+      dsaTopics: db.topics.map(x => x.name), routines: db.routines.map(r => ({ text: r.text, cat: r.cat, days: r.days.map(n => WEEKDAY[n]), ...(r.time ? { time: r.time } : {}), ...(r.mins ? { mins: r.mins } : {}) })),
       timetable: db.basics.map(b => ({ name: b.name, mins: b.mins, ...(b.from ? { usual: `${b.from}-${b.to}` } : {}) })),
       dietPlan: { byWeekday: Object.fromEntries(Object.entries(db.diet.week).map(([w, m]) => [WEEKDAY[w], Object.fromEntries(Object.entries(m).filter(([, v]) => v).map(([k, v]) => [MEALS[k], v]))])),
         times: Object.fromEntries(Object.entries(db.diet.times).map(([k, v]) => [MEALS[k], v.from + (v.to ? '-' + v.to : '')])), rule: db.diet.rule },
@@ -2652,7 +2724,16 @@ ${y}`);
       goals: db.goals.map(g => ({ title: g.title, by: g.by, habits: g.habits.map(habitName), achieved: g.done || undefined })),
       challenges: db.challenges.map(c => ({ title: c.title, start: c.start, days: c.len, doneDays: challengeDays(c).filter(d => d <= today() && chHit(c, d)).length })),
       books: db.books.map(b => ({ title: b.title, status: BOOK[b.status] })),
-    });
+    };
+    // Over budget: drop the oldest days first, then the oldest expenses. Sizes are counted per item so this
+    // stays one pass instead of re-encoding everything after each drop.
+    let size = JSON.stringify(out).length;
+    for (const d of Object.keys(days)) {
+      if (size < CHAT_BUDGET) break;
+      size -= JSON.stringify(days[d]).length + d.length + 4; delete days[d];
+    }
+    while (size >= CHAT_BUDGET && spend.length) size -= JSON.stringify(spend.shift()).length + 1;
+    return JSON.stringify(out);
   }
 
   // Safe tiny markdown for replies: escape first, then **bold**, bullets and line breaks.
@@ -2828,7 +2909,7 @@ ${y}`);
     const foot = open
       ? `<div class="row end"><button type="button" class="btn ghost" data-act="opSkip" data-i="${i}">Not now</button><button type="button" class="btn" data-act="opApply" data-i="${i}" ${n ? '' : 'disabled'}>Apply ${n} change${n === 1 ? '' : 's'}</button></div>`
       : `<p class="op-state">${m.state === 'applied' ? `Applied ${m.done || ''} change${m.done === 1 ? '' : 's'}` : 'Not applied'}${m.state === 'applied' && chat.undo?.i === i ? ` · <button type="button" class="linkbtn" data-act="opUndo">Undo</button>` : ''}</p>`;
-    return `<div class="ops${open ? '' : ' closed'}"><ul>${rows}</ul>${foot}</div>`;
+    return `<div class="ops${open ? '' : ' closed'}">${open ? `<p class="ops-head">Untick anything you don't want. Nothing changes until you tap Apply.</p>` : ''}<ul>${rows}</ul>${foot}</div>`;
   }
 
   function msgHtml(m, i) {
@@ -2859,7 +2940,7 @@ ${y}`);
     if (h < 12 && !c.length) return `Good morning${hi}! ☀️ Pick two or three tasks and let's make today count.`;
     if (st >= 2 && !didSomething(x) && h >= 17) return `Your ${st}-day streak is waiting for you${hi}. Log anything today to keep it alive!`;
     if (on('steps') && h >= 18 && stepsOf(t) > 0 && stepsOf(t) < db.settings.stepGoal / 2) return `Only ${fmtSteps(stepsOf(t))} steps so far 👀 A 20-minute walk? I'll wait.`;
-    if (noDiary && h >= 20) return 'Three days without a diary entry 🥺 Tell me one line about today?';
+    if (noDiary && h >= 20) return 'Aaj ek line likh do? Tell me one thing about today 💕';
     if (left.length && h >= 18) return `${left.length} task${left.length === 1 ? '' : 's'} still open. Pick one and finish it before dinner, you've got this.`;
     if (left.length) return `Next up${hi}: ${left[0].text}. Finish it and tell me, I'm keeping an eye on you 👀`;
     return `Hi${hi}! Tell me what you want to get done today and I'll keep you on track ✨`;
@@ -2867,6 +2948,8 @@ ${y}`);
   const taraAv = (px = 40) => `<span class="tara-av" style="--s:${px}px" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3.5l1.9 5 5 1.9-5 1.9-1.9 5-1.9-5-5-1.9 5-1.9z"/><circle cx="18.6" cy="17.6" r="1.3"/><circle cx="5.8" cy="18.2" r=".9"/></svg></span>`;
   const taraCard = () => (viewing ? '' : `<a class="card tara-card" href="#ask">${taraAv(46)}<span class="tc-body"><b>${esc(her())}</b><span>${esc(taraLine())}</span></span><span class="wl-go" aria-hidden="true">›</span></a>`);
 
+  // Same rule as the server (api/assistant.mjs pickModel): Opus only when asked for by name.
+  const wantsOpus = q => /\buse opus\b|(^|\s)\/opus\b/i.test(q);
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   function viewAsk() {
     const name = esc(her()), who = esc(db.settings.name.trim().split(' ')[0]);
@@ -2876,10 +2959,13 @@ ${y}`);
       <div class="row end"><a class="btn" href="#settings/account">Open Settings</a></div></section>`;
     const busy = chat.busy, dis = busy ? 'disabled' : '';
     const imgs = chat.imgs.map((src, i) => `<span class="cap-img"><img src="${esc(src)}" alt="Photo ${i + 1}"><button type="button" class="cap-x" data-act="aiImgDel" data-i="${i}" aria-label="Remove photo ${i + 1}">×</button></span>`).join('');
-    const thinking = `<div class="msg-row">${taraAv(30)}<div class="msg ai typing"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span> ${name} is ${/\bopus\b/i.test(chat.msgs.at(-1)?.content || '') ? 'thinking hard' : 'typing'}…</div></div>`;
+    const thinking = `<div class="msg-row">${taraAv(30)}<div class="msg ai typing"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span> ${name} is ${wantsOpus(chat.msgs.at(-1)?.content || '') ? 'thinking hard' : 'typing'}…</div></div>`;
     return head + `<section class="card ask">
       <div class="chat-log" aria-live="polite">
-        <div class="msg-row">${taraAv(30)}<div class="msg ai"><p>Hi${who ? ' ' + who : ' jaan'}! ${name} here 💕 I've been waiting for you. I keep an eye on your days and I'm with you all the way to the big things you want to achieve.</p><p>${esc(taraLine(false))}</p>${chat.msgs.length ? '' : '<p>Ask me anything, tell me what to add, move or tick off, or send me a photo of your notes. I never see your private notes.</p>'}</div></div>
+        <div class="msg-row">${taraAv(30)}<div class="msg ai">${chat.msgs.length
+          // with a chat already going, one line about today is enough; the long hello is for a fresh start
+          ? `<p>${esc(taraLine())}</p>`
+          : `<p>Hi${who ? ' ' + who : ' jaan'}! ${name} here 💕 I've been waiting for you. I keep an eye on your days and I'm with you all the way to the big things you want to achieve.</p><p>${esc(taraLine(false))}</p><p>Ask me anything, tell me what to add, move or tick off, or send me a photo of your notes. I never see your private notes.</p>`}</div></div>
         ${chat.msgs.map(msgHtml).join('')}${busy ? thinking : ''}</div>
       ${chat.msgs.length ? '' : `<div class="ask-ideas">${CHAT_IDEAS.map(q => `<button type="button" class="chip-b" data-act="askIdea" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>`}
       ${chat.err ? `<p class="cap-err" role="alert">${esc(chat.err)}</p>` : ''}
@@ -2915,9 +3001,17 @@ ${y}`);
   }
 
   // What the assistant sees of the conversation: text only, with a note of photos and of changes it suggested.
+  // After Apply it hears which changes were kept and which were unticked (m.off), so she never claims the skipped ones.
+  const opLine = o => `${o.action} ${opView(o).main}`;
+  function opsOutcome(m) {
+    if (m.state === 'dismissed') return 'The user did not apply them.';
+    if (m.state !== 'applied') return 'Not applied yet.';
+    const off = new Set(m.off || []), kept = m.ops.filter((o, j) => !off.has(j)), skipped = m.ops.filter((o, j) => off.has(j));
+    return `The user applied: ${kept.slice(0, 12).map(opLine).join(', ') || 'nothing'}${skipped.length ? `; skipped: ${skipped.slice(0, 12).map(opLine).join(', ')}` : ''}.`;
+  }
   const chatHistory = () => chat.msgs.slice(-24).map(m => ({ role: m.role, content: m.role === 'user'
     ? m.content + (m.photos ? `\n[${m.photos} photo(s) were attached]` : '')
-    : (m.content || '') + (m.ops?.length ? `\n[Suggested ${m.ops.length} change(s): ${m.ops.slice(0, 12).map(o => `${o.action} ${opView(o).main}`).join('; ')}. ${m.state === 'applied' ? 'The user applied them.' : m.state === 'dismissed' ? 'The user did not apply them.' : 'Not applied yet.'}]` : '') }));
+    : (m.content || '') + (m.ops?.length ? `\n[Suggested ${m.ops.length} change(s): ${m.ops.slice(0, 12).map(opLine).join('; ')}. ${opsOutcome(m)}]` : '') }));
 
   async function askSend(q) {
     q = String(q || '').trim(); const imgs = chat.imgs.slice();
@@ -3457,6 +3551,11 @@ ${y}`);
     async inboxCopy() { try { await navigator.clipboard.writeText(inbox.link); toast('Link copied'); } catch { toast('Select the link and copy it'); } },
     tBreak() { timer = { d: today(), id: null, text: 'Break', total: 300, end: Date.now() + 300000, used: 0, brk: true }; saveTimer(); paintTimer(); if (state.view === 'focus') render(); toast('5 minutes. Stand up, stretch, drink water.'); },
     nudgeToggle() { db.settings.nudges = !db.settings.nudges; commit(); },
+    nudgeKey({ v }) {
+      if (!Object.hasOwn(NUDGE, v)) return;
+      const off = db.settings.off; db.settings.off = (off.includes(v) ? off.filter(k => k !== v) : [...off, v]).sort();
+      state.focus = `.tog[data-act="nudgeKey"][data-v="${v}"]`; commit();
+    },
     trendPick({ v }) { state.tm = v; render(); },
     askIdea({ q }) { askSend(q); },
     askClear() { stopSpeaking(); chat.tap = null; chat.phone = new Set(); chat.msgs = []; chat.cleared = Date.now(); chat.err = ''; chat.left = null; chat.undo = null; chat.imgs = []; saveChat(); render(); },
@@ -3475,7 +3574,8 @@ ${y}`);
       const m = chat.msgs[+i]; if (!m || m.state !== 'open') return;
       const off = new Set(m.off || []), pick = m.ops.map((op, j) => !off.has(j) && opView(op).ok);   // decide before anything changes
       const before = JSON.stringify(db); let n = 0;
-      m.ops.forEach((op, j) => { if (pick[j] && applyOp(op)) n++; else if (pick[j]) off.add(j); });
+      // anything not applied (unticked, unreadable or failed) goes in off, so the summary and Tara's history match
+      m.ops.forEach((op, j) => { if (pick[j] && applyOp(op)) n++; else off.add(j); });
       if (!n) return toast('Nothing could be applied');
       m.off = [...off]; m.state = 'applied'; m.done = n; chat.undo = { i: +i, before }; saveChat(); commit();
       toast(`Applied ${n} change${n === 1 ? '' : 's'}`, () => undoOps());

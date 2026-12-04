@@ -107,18 +107,31 @@ create table if not exists public.daylog_ai_usage (
   primary key (user_id, day)
 );
 alter table public.daylog_ai_usage enable row level security;
+-- People may read their own count, never change it: otherwise anyone could reset their own daily limit.
+-- Only daylog_ai_take below writes it.
+revoke insert, update, delete on public.daylog_ai_usage from authenticated, anon;
 drop policy if exists "ai usage own rows" on public.daylog_ai_usage;
-create policy "ai usage own rows" on public.daylog_ai_usage for all to authenticated
-  using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
-grant select, insert, update on public.daylog_ai_usage to authenticated;
+drop policy if exists "ai usage read own" on public.daylog_ai_usage;
+create policy "ai usage read own" on public.daylog_ai_usage for select to authenticated
+  using ((select auth.uid()) = user_id);
+grant select on public.daylog_ai_usage to authenticated;
 
--- Counts one AI read for the signed-in user today and returns the new total. Runs with the caller's rights (RLS applies).
+-- Counts one AI read for the signed-in user today and returns the new total. Runs as its owner (security definer),
+-- since callers can no longer write the table, and only ever for auth.uid(), so nobody can touch another count.
 create or replace function public.daylog_ai_take()
-returns integer language sql security invoker set search_path = '' as $$
-  insert into public.daylog_ai_usage (user_id, day, n) values ((select auth.uid()), current_date, 1)
+returns integer language plpgsql security definer set search_path = '' as $$
+declare
+  uid uuid := auth.uid();
+  v int;
+begin
+  if uid is null then
+    raise exception 'not signed in';
+  end if;
+  insert into public.daylog_ai_usage (user_id, day, n) values (uid, current_date, 1)
   on conflict (user_id, day) do update set n = public.daylog_ai_usage.n + 1
-  returning n;
-$$;
+  returning n into v;
+  return v;
+end $$;
 revoke execute on function public.daylog_ai_take() from public, anon;
 grant execute on function public.daylog_ai_take() to authenticated;
 
@@ -150,16 +163,27 @@ alter table public.daylog_push_sent enable row level security;
 revoke all on public.daylog_push_sent from anon, authenticated;
 
 -- Every 5 minutes, ask the reminder function (supabase/functions/daylog-push) to send whatever is due.
--- The function is safe to call by anyone: it only sends reminders that are due, each once a day.
+-- Only the cron jobs may ask: each call carries the x-cron-secret header, read from the vault secret
+-- daylog_cron_secret, and the function refuses tick and timers without it (it reads the same value from its
+-- CRON_SECRET secret). The vault secret is made once here with a random value. Copy it into the function's secrets:
+--   select decrypted_secret from vault.decrypted_secrets where name = 'daylog_cron_secret';
+--   then Supabase -> Edge Functions -> Secrets -> CRON_SECRET = that value.
+-- Do that and deploy the function at the same time as running this, or reminders stop until both match.
 create extension if not exists pg_cron;
 create extension if not exists pg_net;
+do $$ begin
+  if not exists (select 1 from vault.secrets where name = 'daylog_cron_secret') then
+    perform vault.create_secret(encode(extensions.gen_random_bytes(32), 'hex'), 'daylog_cron_secret');
+  end if;
+end $$;
 select cron.schedule(
   'daylog-meal-reminders',
   '*/5 * * * *',
   $$ select net.http_post(
        url := 'https://kurjdqvchzvlhqwmalme.supabase.co/functions/v1/daylog-push',
        body := '{"action":"tick"}'::jsonb,
-       headers := '{"Content-Type":"application/json"}'::jsonb
+       headers := jsonb_build_object('Content-Type', 'application/json',
+         'x-cron-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'daylog_cron_secret'))
      ) $$
 );
 
@@ -212,7 +236,8 @@ select cron.schedule(
   $$ select net.http_post(
        url := 'https://kurjdqvchzvlhqwmalme.supabase.co/functions/v1/daylog-push',
        body := '{"action":"timers"}'::jsonb,
-       headers := '{"Content-Type":"application/json"}'::jsonb
+       headers := jsonb_build_object('Content-Type', 'application/json',
+         'x-cron-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'daylog_cron_secret'))
      ) where exists (select 1 from public.daylog_timers where end_at <= now() + interval '5 seconds') $$
 );
 
@@ -249,3 +274,12 @@ create policy "viewers take back hearts" on public.daylog_hearts for delete to a
 
 revoke all on public.daylog_hearts from anon;
 grant select, insert, delete on public.daylog_hearts to authenticated;
+
+-- ---------- Hardening (added 2026-12-02) ----------
+-- Two sections above changed; on an existing project run them again (or the whole file, which is safe to run again):
+-- 1. "AI capture": the daily AI counter can only be read by its owner now, and daylog_ai_take counts as its owner
+--    (security definer). The app keeps working before and after this runs.
+-- 2. "Every 5 minutes" and "Every 30 seconds": the cron jobs send x-cron-secret. Copy the vault secret into the
+--    function's CRON_SECRET and deploy supabase/functions/daylog-push at the same time, or reminders stop until both match.
+-- Optional: set PUSH_ACT_SECRET (any long random value) in the function's secrets to sign notification buttons with
+-- their own key. Buttons on reminders sent before that stop saving and open Daylog instead, for at most an hour.

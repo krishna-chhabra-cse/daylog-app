@@ -1249,6 +1249,7 @@ a.hm:hover, a.hm:focus-visible { outline: 2px solid var(--ink); outline-offset: 
 .msg-text summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 .msg-text[open] summary { margin-bottom: 6px; }
 .ops { margin-top: 10px; padding: 4px 12px 10px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line); }
+.ops-head { margin: 8px 0 4px; font-size: 13px; color: var(--muted); }
 .ops ul { list-style: none; margin: 0; padding: 0; }
 .ops .cap-row:first-child { border-top: 0; }
 .ops .row.end { margin-top: 8px; flex-wrap: wrap; }

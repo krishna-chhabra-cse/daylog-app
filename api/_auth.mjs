@@ -7,6 +7,12 @@ const SUPABASE_KEY = process.env.SUPABASE_ANON_KEY || 'sb_publishable_FRVTi_xRG5
 
 export const json = (status, body) => ({ status, body });
 
+// The request body as an object ({} when empty), or null when it is not valid JSON.
+export function readBody(req) {
+  if (typeof req.body !== 'string') return req.body && typeof req.body === 'object' ? req.body : {};
+  try { const b = JSON.parse(req.body || '{}'); return b && typeof b === 'object' ? b : {}; } catch { return null; }
+}
+
 // Signed-in Supabase user for this access token, or null.
 async function userFor(token) {
   const r = await fetch(`${SUPABASE_URL}/auth/v1/user`, { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${token}` } });
@@ -22,9 +28,11 @@ async function takeOne(token) {
   return Number(await r.json());
 }
 
-// Returns { error } (a ready response) or { user, left } when the caller may use AI right now.
+// Returns { error } (a ready response) or { user, left, body } when the caller may use AI right now.
 // count: false checks who is calling without using up one of today's AI requests (used by the voice function).
-export async function allowAI(req, what = 'AI', { count = true, key = 'ANTHROPIC_API_KEY' } = {}) {
+// check(body): the caller's own checks of the request, returning a ready error response or nothing. It runs (with the
+// size limit) before a request is counted, so a too-large or empty request never uses up one of today's requests.
+export async function allowAI(req, what = 'AI', { count = true, key = 'ANTHROPIC_API_KEY', check = null, maxBody = 4_500_000 } = {}) {
   if (req.method !== 'POST') return { error: json(405, { error: 'Use POST' }) };
   if (!process.env[key]) return { error: json(503, { error: `Not set up yet: add ${key} in Vercel.` }) };
   const token = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
@@ -33,11 +41,17 @@ export async function allowAI(req, what = 'AI', { count = true, key = 'ANTHROPIC
   if (!user?.email) return { error: json(401, { error: `Sign in again to use ${what}.` }) };
   const allowed = String(process.env.AI_ALLOWED_EMAILS || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
   if (!allowed.includes(String(user.email).toLowerCase())) return { error: json(403, { error: `${what} is not turned on for this account.` }) };
-  if (!count) return { user, left: null };
+  const body = readBody(req);
+  if (!body) return { error: json(400, { error: 'That request could not be read.' }) };
+  const size = typeof req.body === 'string' ? req.body.length : JSON.stringify(body).length;
+  if (size > maxBody) return { error: json(413, { error: 'That is too much to send in one go.' }) };
+  const bad = check ? check(body) : null;
+  if (bad) return { error: bad };
+  if (!count) return { user, left: null, body };
   const limit = Number(process.env.AI_DAILY_LIMIT) || 100;
   const used = await takeOne(token);
   if (used > limit) return { error: json(429, { error: `That's ${limit} AI requests today. Try again tomorrow.` }) };
-  return { user, left: Math.max(0, limit - used) };
+  return { user, left: Math.max(0, limit - used), body };
 }
 
 // Turns a thrown error into a friendly response, logging the detail for Vercel's logs.

@@ -2,21 +2,27 @@
 //
 // GET                      -> { publicKey }  the VAPID public key a phone needs to subscribe
 // POST {action: "tick"}    -> sends the reminders that are due right now. Called every 5 minutes by pg_cron.
-//                             Safe for anyone to call: it only sends what is due, and each reminder once a day.
 // POST {action: "timers"}  -> sends "Time's up" for focus timers that have ended (daylog_timers). Called every 30 s by pg_cron
-//                             only when one is due. Safe for anyone to call for the same reason.
-// POST {action: "do"}      -> a button on a notification (water +1, no sugar yes/no, meal eaten/skipped). Signed per person
-//                             and day by this function, so it needs no sign-in. Saves into that day and returns a short reply.
+//                             only when one is due.
+//                             Both need the x-cron-secret header (CRON_SECRET), which only the cron jobs send. Without
+//                             that secret set, both are refused.
+// POST {action: "do"}      -> a button on a notification (water +1, no sugar yes/no, meal eaten/skipped). Signed per person,
+//                             day and reminder by this function, so it needs no sign-in. Each reminder's buttons save once.
 // POST {action: "test"}    -> sends a test reminder to the signed-in caller's own phones (needs their sign-in token).
 //
 // Reminders: at each meal's start time, that weekday's menu from the diet plan plus the rule (e.g. "No sugar");
 // at the check-in time, "No sugar today?" if the day isn't ticked yet; the morning plan and night review at the times in
-// Settings; water every 2 hours (10 am-8 pm) until the goal; a streak saver at 9 pm; a ping when a task with a time is due;
-// one-off reminders ("remind me at 5 to call Mom"); goal pings at the times in Focus settings (your why and your next task,
-// skipped once all of today's 3 are done). Times follow each phone's time zone.
+// Settings; water every 2 hours (10 am-8 pm) until the goal; one "log something" nudge at 9 pm (streak saver or diary);
+// a ping when a task with a time is due; one-off reminders ("remind me at 5 to call Mom"); goal pings at the times in
+// Focus settings (your why and your next task, skipped once all of today's 3 are done, after the night review, or after
+// the night review time). Times follow each phone's time zone.
+// Calm by design: goal pings, water and nudges stay quiet from half an hour after the night review time until the
+// morning time, and at most DAILY_BUDGET of them go out a day. The person's own reminders, timed tasks, meals and the
+// morning and night notes are times they set themselves, so those always go out.
 //
-// Secrets (Supabase -> Edge Functions -> Secrets): VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY. SUPABASE_URL and the
-// server key are provided by Supabase.
+// Secrets (Supabase -> Edge Functions -> Secrets): VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, CRON_SECRET (the same value as
+// the vault secret daylog_cron_secret the cron jobs send), and optionally PUSH_ACT_SECRET (signs notification buttons;
+// falls back to the VAPID key). SUPABASE_URL and the server key are provided by Supabase.
 import webpush from "npm:web-push@3.6.7";
 import { createClient } from "npm:@supabase/supabase-js@2.45.4";
 
@@ -27,13 +33,19 @@ const SERVER_KEY = (() => {
 })();
 const VAPID_PUBLIC = Deno.env.get("VAPID_PUBLIC_KEY") ?? "";
 const VAPID_PRIVATE = Deno.env.get("VAPID_PRIVATE_KEY") ?? "";
+const CRON_SECRET = Deno.env.get("CRON_SECRET") ?? "";
+// Its own key for button signatures; the VAPID key until PUSH_ACT_SECRET is set.
+const ACT_SECRET = Deno.env.get("PUSH_ACT_SECRET") || VAPID_PRIVATE;
 const db = createClient(SUPABASE_URL, SERVER_KEY, { auth: { persistSession: false } });
 
 const MEALS: Record<string, string> = { b: "Breakfast", l: "Lunch", s: "Snacks", d: "Dinner", n: "Night" };
 const WINDOW_MIN = 30;                         // a reminder can still go out up to 30 minutes after its time
+const DAILY_BUDGET = 8;                        // goal pings, water and nudges a day, at most
+// Pings the app sends on its own (not at a time the person set): these follow quiet hours and the daily budget.
+const unasked = (slot: string) => /^(goal-|water-|nudge-)/.test(slot);
 const CORS = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, apikey, content-type",
+  "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-cron-secret",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
 };
 const reply = (status: number, body: unknown) => Response.json(body, { status, headers: CORS });
@@ -48,6 +60,16 @@ const pretty = (c: string) => { const h = +c.slice(0, 2), m = c.slice(3); return
 const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
 const shiftDay = (d: string, n: number) => new Date(Date.parse(d + "T00:00:00Z") + n * 864e5).toISOString().slice(0, 10);
 const daysBetween = (a: string, b: string) => Math.round((Date.parse(b + "T00:00:00Z") - Date.parse(a + "T00:00:00Z")) / 864e5);
+// Compares two strings in the same time whatever they hold, so a secret can't be guessed one character at a time.
+const safeEq = (a: string, b: string) => a.length === b.length && ![...a].reduce((x, c, i) => x | (c.charCodeAt(0) ^ b.charCodeAt(i)), 0);
+// Quiet hours: from half an hour after the night review time (so the night review and a 10 pm nudge still fit)
+// until the morning time. With either time switched off, 11:30 pm and 7 am stand in.
+function quietAt(meta: any, mins: number) {
+  const night = meta?.settings?.nightAt === undefined ? "22:00" : meta.settings.nightAt;
+  const morning = meta?.settings?.morningAt === undefined ? "08:00" : meta.settings.morningAt;
+  const from = ((okClock(night) ? toMin(night) : 23 * 60) + WINDOW_MIN) % 1440, to = okClock(morning) ? toMin(morning) : 7 * 60;
+  return from <= to ? mins >= from && mins < to : mins >= from || mins < to;
+}
 
 // Local date, minutes since midnight and weekday (0 = Sunday) in a time zone.
 function localNow(tz: string) {
@@ -135,11 +157,16 @@ async function dueFor(userId: string, meta: any, tz: string): Promise<{ date: st
     if (r?.date === now.date && okClock(r.time) && dueAt(r.time) && str(r.text) && /^[\w-]{1,24}$/.test(String(r.id)))
       notes.push({ slot: "rem-" + r.id, title: `${her}: ${str(r.text).slice(0, 80)}`, body: `Reminder for ${pretty(r.time)} ⏰`, url: "#today" });
   }
-  // Goal pings: your why, and the next of today's 3 (or the first open task), with a Start button.
+  // Everything below is sent on Daylog's own initiative, so none of it goes out in quiet hours.
+  if (quietAt(meta, now.mins)) return { date: now.date, notes };
+  // Goal pings: your why, and the next of today's 3 (or the first open task), with Start and Not now buttons.
+  // None once the night review is done or its time has passed: the day is closed by then.
   const pings: string[] = Array.isArray(meta?.settings?.pings) ? meta.settings.pings.filter(okClock) : ["13:00", "17:00", "22:30"];
+  const closed = okClock(nightAt) && now.mins >= toMin(nightAt);
   for (const at of pings.slice(0, 4)) {
-    if (!dueAt(at)) continue;
+    if (!dueAt(at) || closed) continue;
     const x = await today(), tasks = Array.isArray(x?.tasks) ? x.tasks : [];
+    if (x?.review?.done) continue;
     const top = (Array.isArray(x?.top3) ? x.top3 : []).map((id: string) => tasks.find((t: any) => t?.id === id)).filter((t: any) => t && !t.dropped);
     if (top.length === 3 && top.every((t: any) => t.done)) continue;          // the day is already won: no nagging
     const next = top.find((t: any) => !t.done && !t.moved) ?? (top.length ? null : openTasks(x)[0]);
@@ -147,10 +174,11 @@ async function dueFor(userId: string, meta: any, tz: string): Promise<{ date: st
     const why = str(meta?.settings?.why) || str(goals[0]?.title) || "your goals";
     notes.push({ slot: "goal-" + at, title: `${her}: ${why.slice(0, 80)}`, url: "#focus",
       body: next ? `25 minutes of "${str(next.text).slice(0, 60)}" now? Phone down, timer on 💪` : "Pick your 3 for today. Takes 30 seconds.",
-      ...(next ? { actions: [{ action: "focus-start", title: "Start 25 min" }] } : {}) });
+      ...(next ? { actions: [{ action: "focus-start", title: "Start 25 min" }, { action: "focus-later", title: "Not now" }] } : {}) });
   }
-  // Nudges (Settings -> Nudges): low steps at 6 pm, a deadline in 1-2 days at 8 pm, no diary for 3 days at 9 pm,
-  // "log today's steps" at 10 pm if none are saved yet, water every 2 hours until the goal, and a streak saver at 9 pm.
+  // Nudges (Settings -> Nudges, each can be switched off on its own): low steps at 6 pm, a deadline in 1-2 days at 8 pm,
+  // one "log something" nudge at 9 pm (the streak saver, else no diary for 3 days), "log today's steps" at 10 pm if none
+  // are saved yet, and water every 2 hours until the goal.
   if (meta?.settings?.nudges !== false) {
     const off: string[] = Array.isArray(meta?.settings?.off) ? meta.settings.off : [];
     const nearly = (min: number) => now.mins >= min && now.mins < min + WINDOW_MIN;
@@ -163,7 +191,7 @@ async function dueFor(userId: string, meta: any, tz: string): Promise<{ date: st
       const n = Math.max(srow?.steps ?? 0, Number(drow?.data?.steps) || 0);
       if (n < goal / 2) notes.push({ slot: "nudge-steps", title: `${her}: only ${n.toLocaleString("en-IN")} steps so far 👀`, body: "Chalo, a 20-minute walk adds about 2,000. I'll be counting!", url: "#today" });
     }
-    if (nearly(20 * 60)) {
+    if (!off.includes("deadline") && nearly(20 * 60)) {
       const items = [
         ...(Array.isArray(meta?.events) ? meta.events : []).filter((e: any) => e?.type === "deadline" || e?.type === "eval").map((e: any) => ({ date: e.date, title: str(e.title) })),
         ...(Array.isArray(meta?.apps) ? meta.apps : []).filter((a: any) => a?.nextDate).map((a: any) => ({ date: a.nextDate, title: `${str(a.company)}${a.next ? " " + str(a.next) : ""}` })),
@@ -171,10 +199,22 @@ async function dueFor(userId: string, meta: any, tz: string): Promise<{ date: st
       if (items.length) notes.push({ slot: "nudge-deadline", title: `${her}: ${items[0].title} is ${items[0].in === 1 ? "tomorrow" : "in 2 days"} ⏰`,
         body: items.length > 1 ? `And ${items.length - 1} more coming up. Give it one focused hour tonight, you've got this 💪` : "Give it one focused hour tonight and tomorrow-you will thank you 💪", url: "#plan/calendar" });
     }
+    // 9 pm: one nudge about logging, never two. The streak saver comes first; the diary line only when there is no streak to save.
     if (nearly(21 * 60)) {
-      const keys = [0, 1, 2].map((n) => "day:" + shiftDay(now.date, -n));
-      const { data: rows } = await db.from("daylog_docs").select("key,data").eq("user_id", userId).in("key", keys);
-      if (!(rows ?? []).some((r: any) => typeof r.data?.note === "string" && r.data.note.trim())) notes.push({ slot: "nudge-diary", title: `${her}: no diary for 3 days 🥺`, body: "I miss hearing about your day. Just one line?", url: "#today" });
+      let note: Note | null = null;
+      const x = await today();
+      if (!off.includes("streak") && !didSomething(x)) {
+        const n = await streakBefore(userId, now.date), left = openTasks(x).length;
+        if (n >= 2) note = { slot: "nudge-log", title: `${her}: your ${n}-day streak ends tonight 🔥`, url: "#today",
+          body: left ? `${plural(left, "task")} left. Tick one off, or log anything to keep it alive.` : "Log anything to keep it alive: a task, water, your mood or one diary line." };
+      }
+      if (!note && !off.includes("diary")) {
+        const keys = [0, 1, 2].map((n) => "day:" + shiftDay(now.date, -n));
+        const { data: rows } = await db.from("daylog_docs").select("key,data").eq("user_id", userId).in("key", keys);
+        if (!(rows ?? []).some((r: any) => typeof r.data?.note === "string" && r.data.note.trim()))
+          note = { slot: "nudge-log", title: `${her}: one line about today?`, body: "Aaj ek line likh do? Whatever the day was, one sentence is enough.", url: `#today/${now.date}` };
+      }
+      if (note) notes.push(note);
     }
     if (!off.includes("water")) {
       const h = [10, 12, 14, 16, 18, 20].find((hr) => nearly(hr * 60));
@@ -182,14 +222,6 @@ async function dueFor(userId: string, meta: any, tz: string): Promise<{ date: st
         const goal = Number(meta?.settings?.waterGoal) || 8, w = Number((await today())?.water) || 0;
         if (w < goal) notes.push({ slot: "water-" + h, title: `${her}: water break 💧`, body: `${w} of ${goal} glasses so far. One more?`, url: "#today",
           actions: [{ action: "water", title: "+1 glass" }] });
-      }
-    }
-    if (nearly(21 * 60)) {
-      const x = await today();
-      if (!didSomething(x)) {
-        const n = await streakBefore(userId, now.date), left = openTasks(x).length;
-        if (n >= 2) notes.push({ slot: "streak", title: `${her}: your ${n}-day streak ends tonight 🔥`, url: "#today",
-          body: left ? `${plural(left, "task")} left. Tick one off, or log anything to keep it alive.` : "Log anything to keep it alive: a task, water, your mood or one diary line." });
       }
     }
     if (!off.includes("steps") && nearly(22 * 60)) {
@@ -203,29 +235,32 @@ async function dueFor(userId: string, meta: any, tz: string): Promise<{ date: st
   return { date: now.date, notes };
 }
 
-// Buttons that save an answer carry a signature for this person and day, so the phone can send it with no sign-in.
+// Buttons that save an answer carry a signature for this person, day and reminder (slot), so the phone can send it
+// with no sign-in, and a water button's signature can't be used to answer the sugar check.
 const enc = new TextEncoder();
 let hmacKey: Promise<CryptoKey> | null = null;
-async function sign(u: string, d: string) {
-  hmacKey ??= crypto.subtle.importKey("raw", enc.encode("daylog-act:" + VAPID_PRIVATE), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", await hmacKey, enc.encode(`${u}|${d}`)));
+async function sign(u: string, d: string, slot: string) {
+  hmacKey ??= crypto.subtle.importKey("raw", enc.encode("daylog-act:" + ACT_SECRET), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", await hmacKey, enc.encode(`${u}|${d}|${slot}`)));
   return btoa(String.fromCharCode(...mac)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-async function send(sub: Sub, note: Note, date: string): Promise<boolean> {
+// "ok" when the phone took it, "gone" when the phone unsubscribed (its row is removed), "retry" for anything else.
+type Sent = "ok" | "gone" | "retry";
+async function send(sub: Sub, note: Note, date: string): Promise<Sent> {
   try {
     const saves = (note.actions ?? []).some((b) => !b.action.startsWith("timer-") && !b.action.startsWith("focus-"));
-    const act = saves && date ? { url: SUPABASE_URL + "/functions/v1/daylog-push", u: sub.user_id, d: date, sig: await sign(sub.user_id, date) } : undefined;
+    const act = saves && date ? { url: SUPABASE_URL + "/functions/v1/daylog-push", u: sub.user_id, d: date, slot: note.slot, sig: await sign(sub.user_id, date, note.slot) } : undefined;
     await webpush.sendNotification({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
       JSON.stringify({ title: note.title, body: note.body, url: note.url, tag: note.sticky ? `daylog-${note.slot}` : `daylog-${note.slot}-${date}`, sticky: !!note.sticky,
         actions: note.actions ?? [], act }),
       { TTL: note.sticky ? 600 : 3600, urgency: "high" });
-    return true;
+    return "ok";
   } catch (e) {
     const code = (e as { statusCode?: number })?.statusCode;
-    if (code === 404 || code === 410) await db.from("daylog_push").delete().eq("endpoint", sub.endpoint);   // phone unsubscribed
-    else console.error("push failed", code ?? "", String((e as Error)?.message ?? e).slice(0, 200));
-    return false;
+    if (code === 404 || code === 410) { await db.from("daylog_push").delete().eq("endpoint", sub.endpoint); return "gone"; }   // phone unsubscribed
+    console.error("push failed", code ?? "", String((e as Error)?.message ?? e).slice(0, 200));
+    return "retry";
   }
 }
 
@@ -244,13 +279,36 @@ async function tick() {
   const metas = await metasFor([...byUser.keys()]);
   let sent = 0;
   for (const [userId, list] of byUser) {
-    const meta = metas.get(userId); if (!meta) continue;
-    const { date, notes } = await dueFor(userId, meta, list[0].tz);
-    for (const note of notes) {
-      // Claim the slot first; if it was already claimed (sent earlier), skip it.
-      const { data: claimed } = await db.from("daylog_push_sent").upsert({ user_id: userId, day: date, slot: note.slot }, { onConflict: "user_id,day,slot", ignoreDuplicates: true }).select("slot");
-      if (!claimed?.length) continue;
-      for (const s of list) if (await send(s, note, date)) sent++;
+    // One person's bad data or a failed query must not stop everyone after them from getting their reminders.
+    try {
+      const meta = metas.get(userId); if (!meta) continue;
+      const { date, notes } = await dueFor(userId, meta, list[0].tz);
+      if (!notes.length) continue;
+      // Today's budget: goal pings, water and nudges already sent today (claims of failed sends are removed below).
+      const { data: today, error: countErr } = await db.from("daylog_push_sent").select("slot").eq("user_id", userId).eq("day", date);
+      if (countErr) { console.error("tick count failed", userId, countErr.message); continue; }
+      let used = (today ?? []).filter((r: any) => unasked(r.slot)).length;
+      for (const note of notes) {
+        if (unasked(note.slot) && used >= DAILY_BUDGET) continue;
+        // Claim the slot first; if it was already claimed (sent earlier), skip it.
+        const { data: claimed, error } = await db.from("daylog_push_sent").upsert({ user_id: userId, day: date, slot: note.slot }, { onConflict: "user_id,day,slot", ignoreDuplicates: true }).select("slot");
+        if (error) { console.error("tick claim failed", userId, note.slot, error.message); continue; }
+        if (!claimed?.length) continue;
+        if (unasked(note.slot)) used++;
+        const results: Sent[] = [];
+        for (const s of list) results.push(await send(s, note, date));
+        sent += results.filter((r) => r === "ok").length;
+        // No phone took it and at least one may next time: give the slot back, so the next tick (every 5 minutes,
+        // while the reminder is still inside its 30-minute window) tries again. If one phone got it, keep the claim
+        // so it never gets a second copy.
+        if (!results.includes("ok") && results.includes("retry")) {
+          const { error: relErr } = await db.from("daylog_push_sent").delete().eq("user_id", userId).eq("day", date).eq("slot", note.slot);
+          if (relErr) console.error("tick release failed", userId, note.slot, relErr.message);
+          else if (unasked(note.slot)) used--;
+        }
+      }
+    } catch (e) {
+      console.error("tick user failed", userId, String((e as Error)?.message ?? e).slice(0, 300));
     }
   }
   return { users: byUser.size, sent };
@@ -267,25 +325,41 @@ async function timers() {
     const brk = str(t.title) === "Break over";
     const note: Note = { slot: "timer", title: str(t.title) || "Time's up", body: str(t.body), url: "#today", sticky: true,
       actions: brk ? [{ action: "timer-stop", title: "Back to work" }] : [{ action: "timer-more", title: "+15 min" }, { action: "timer-done", title: "Done" }] };
-    for (const s of (subs ?? []) as Sub[]) if (s.user_id === t.user_id && await send(s, note, "")) sent++;
+    for (const s of (subs ?? []) as Sub[]) if (s.user_id === t.user_id && await send(s, note, "") === "ok") sent++;
   }
   return { timers: due.length, sent };
 }
 
+// Which buttons belong to which reminder: water only on a water ping, the sugar answers only on the sugar check, and
+// a meal's buttons only on that meal's reminder (or a test reminder, which shows the next meal).
+function fitsSlot(what: string, slot: string) {
+  if (what === "water") return /^water-\d{1,2}$/.test(slot);
+  if (what === "sugar-yes" || what === "sugar-no") return slot === "sugar";
+  const m = /^meal-(ate|skip)-([blsdn])$/.exec(what);
+  return !!m && (slot === "meal-" + m[2] || slot === "test");
+}
+
 // A button on a notification: check the signature, then save the answer into that day (the app merges it on its next sync).
+// Each reminder's buttons work once: the first tap claims "act:<slot>" for that day, and a second tap only says so.
 async function act(b: any) {
-  const u = str(b?.u), d = str(b?.d), what = str(b?.what), sig = str(b?.sig);
-  if (!/^[0-9a-f-]{36}$/.test(u) || !/^\d{4}-\d\d-\d\d$/.test(d) || !sig) return reply(400, { error: "Bad request" });
-  const good = await sign(u, d);
-  if (good.length !== sig.length || [...good].reduce((x, c, i) => x | (c.charCodeAt(0) ^ sig.charCodeAt(i)), 0)) return reply(403, { error: "Not allowed" });
+  const u = str(b?.u), d = str(b?.d), what = str(b?.what), sig = str(b?.sig), slot = str(b?.slot);
+  if (!/^[0-9a-f-]{36}$/.test(u) || !/^\d{4}-\d\d-\d\d$/.test(d) || !sig || !/^[\w-]{1,40}$/.test(slot)) return reply(400, { error: "Bad request" });
+  if (!safeEq(await sign(u, d, slot), sig)) return reply(403, { error: "Not allowed" });
   if (Math.abs(daysBetween(new Date().toISOString().slice(0, 10), d)) > 2) return reply(410, { error: "That reminder is too old" });
   const m = /^(water|sugar-yes|sugar-no|meal-(ate|skip)-([blsdn]))$/.exec(what);
-  if (!m) return reply(400, { error: "Unknown button" });
+  if (!m || !fitsSlot(what, slot)) return reply(400, { error: "Unknown button" });
+  const { data: claimed, error: claimErr } = await db.from("daylog_push_sent").upsert({ user_id: u, day: d, slot: "act:" + slot }, { onConflict: "user_id,day,slot", ignoreDuplicates: true }).select("slot");
+  if (claimErr) { console.error("act claim failed", claimErr.message); return reply(500, { error: "Could not save" }); }
+  if (!claimed?.length) return reply(200, { title: "Already saved", body: "" });
+  const release = () => db.from("daylog_push_sent").delete().eq("user_id", u).eq("day", d).eq("slot", "act:" + slot);
   const key = "day:" + d;
-  const [{ data: row }, meta] = await Promise.all([
-    db.from("daylog_docs").select("data").eq("user_id", u).eq("key", key).maybeSingle(),
-    metasFor([u]).then((x) => x.get(u)),
-  ]);
+  let row: any, meta: any;
+  try {
+    [{ data: row }, meta] = await Promise.all([
+      db.from("daylog_docs").select("data").eq("user_id", u).eq("key", key).maybeSingle(),
+      metasFor([u]).then((x) => x.get(u)),
+    ]);
+  } catch (e) { await release(); throw e; }
   const x: any = row?.data && typeof row.data === "object" ? { ...row.data } : {};
   let title = "Saved", body = "";
   if (what === "water") {
@@ -302,7 +376,8 @@ async function act(b: any) {
     title = `${MEALS[k]}: ${m[2] === "ate" ? "eaten ✅" : "skipped"}`; body = m[2] === "ate" ? x.meals[k].slice(0, 120) : "";
   }
   const { error } = await db.from("daylog_docs").upsert({ user_id: u, key, data: x, updated_at: new Date().toISOString() }, { onConflict: "user_id,key" });
-  if (error) { console.error("act save failed", error.message); return reply(500, { error: "Could not save" }); }
+  // Not saved: give the claim back so the same button can be tapped again.
+  if (error) { console.error("act save failed", error.message); await release(); return reply(500, { error: "Could not save" }); }
   return reply(200, { title, body });
 }
 
@@ -320,7 +395,7 @@ async function test(token: string) {
   const note = (next && mealNote(meta, now.wd, next, times[next].from, times[next].to)) || { slot: "test", title: "Daylog reminders are on", body: "Add your diet plan in Settings to get meal reminders.", url: "#settings" };
   note.slot = "test";
   let sent = 0;
-  for (const s of subs as Sub[]) if (await send(s, { ...note, title: "Test · " + note.title }, now.date)) sent++;
+  for (const s of subs as Sub[]) if (await send(s, { ...note, title: "Test · " + note.title }, now.date) === "ok") sent++;
   return reply(sent ? 200 : 502, sent ? { sent } : { error: "The phone did not accept the reminder. Turn reminders off and on again." });
 }
 
@@ -332,6 +407,10 @@ Deno.serve(async (req) => {
   if (req.method !== "POST") return reply(405, { error: "Use GET or POST" });
   let body: { action?: string; [k: string]: unknown } = {};
   try { body = await req.json(); } catch { /* empty body */ }
+  // tick and timers run for every user with the server key, so only the cron jobs may call them. No secret set
+  // means nobody can (fail closed): set CRON_SECRET together with the vault secret the cron jobs send.
+  if ((body.action === "tick" || body.action === "timers") && !(CRON_SECRET && safeEq(req.headers.get("x-cron-secret") ?? "", CRON_SECRET)))
+    return reply(401, { error: "Not allowed" });
   try {
     if (body.action === "tick") return reply(200, await tick());
     if (body.action === "timers") return reply(200, await timers());

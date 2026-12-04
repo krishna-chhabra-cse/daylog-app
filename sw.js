@@ -78,7 +78,7 @@ self.addEventListener('fetch', e => {
 });
 
 // A reminder from the server (meals, morning plan, night review, water, nudges, focus timers). Works with the app closed.
-// d.actions: up to two buttons. d.act: {url, u, d, sig} lets a button save its answer on the server without opening Daylog.
+// d.actions: up to two buttons. d.act: {url, u, d, slot, sig} lets a button save its answer on the server without opening Daylog.
 self.addEventListener('push', e => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch { d = { body: e.data ? e.data.text() : '' }; }
@@ -107,7 +107,7 @@ async function answer(n, what) {
   try {
     if (!a?.url) throw new Error('no link');
     const r = await fetch(a.url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'do', what, u: a.u, d: a.d, sig: a.sig }) });
+      body: JSON.stringify({ action: 'do', what, u: a.u, d: a.d, slot: a.slot, sig: a.sig }) });
     const out = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(out.error || 'failed');
     await self.registration.showNotification(out.title || 'Saved', { body: out.body || '', tag: n.tag, silent: true, renotify: false,
@@ -122,6 +122,7 @@ self.addEventListener('notificationclick', e => {
   const n = e.notification; n.close();
   if (e.action && e.action.startsWith('timer-')) return e.waitUntil(openApp('#timer/' + e.action.slice(6)));
   if (e.action === 'focus-start') return e.waitUntil(openApp('#focus/start'));
+  if (e.action === 'focus-later') return;   // "Not now" on a goal ping: just close it
   if (e.action) return e.waitUntil(answer(n, e.action));
   e.waitUntil(openApp(n.data?.url));
 });

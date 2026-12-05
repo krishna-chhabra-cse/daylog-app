@@ -446,7 +446,7 @@ ${y}`);
   const SGROUPS = { profile: 'Profile & look', reminders: 'Reminders', track: 'What you track', account: 'Account & family', data: 'Data' };
   let sgOpen = (() => { try { const v = JSON.parse(localStorage.getItem(SGKEY) || 'null'); return v && typeof v === 'object' ? v : { profile: true }; } catch { return { profile: true }; } })();
   const setGroup = (k, open) => { if (!SGROUPS[k] || !!sgOpen[k] === open) return; sgOpen = { ...sgOpen, [k]: open }; try { localStorage.setItem(SGKEY, JSON.stringify(sgOpen)); } catch { /* kept for this visit */ } };
-  const sgroup = (k, sub, body) => `<details class="sgroup" data-sgroup="${k}"${sgOpen[k] ? ' open' : ''}><summary><span><b>${SGROUPS[k]}</b><span class="muted">${sub}</span></span></summary>
+  const sgroup = (k, sub, body) => `<details class="sgroup" data-sgroup="${k}"${sgOpen[k] ? ' open' : ''}><summary><span><b>${SGROUPS[k]}</b><span class="muted">${sub}</span></span><i class="lead" aria-hidden="true"></i></summary>
     <div class="sg-body">${body}</div></details>`;
   function parseHash() {
     let parts = location.hash.slice(1).split('/');
@@ -799,6 +799,12 @@ ${y}`);
     <button class="icon" data-act="${act}" data-n="-1" aria-label="Previous">‹</button>
     <div class="datebar-mid">${mast ? `${sub ? `<span class="kicker">${sub}</span>` : ''}<h1>${title}</h1>` : `<h1>${title}</h1>${sub ? `<span class="muted">${sub}</span>` : ''}`}</div>
     <button class="icon" data-act="${act}" data-n="1" aria-label="Next">›</button></div>`;
+  // A masthead without arrows (Plan, Insights, Settings, Family): the mono issue line, the serif title, an italic deck,
+  // then the double rule. `aside` sits at the right of the title (the period choice on Stats, Refresh on Family).
+  const mast = (kicker, title, deck = '', aside = '', cls = '') => `<header class="mast${cls ? ' ' + cls : ''}">${kicker ? `<span class="kicker">${kicker}</span>` : ''}
+    <div class="mast-row"><h1>${title}</h1>${aside}</div>${deck ? `<p class="deck">${deck}</p>` : ''}</header>`;
+  // Plan and Insights put their section tabs right under the masthead: a view marks the spot with TABS.
+  const TABS = '<!--tabs-->';
 
   // ---------- home: the feed ----------
   function vcard(d) {
@@ -826,7 +832,8 @@ ${y}`);
     const t = today(), needToday = !q && state.chip === 'all' && !all.includes(t);
     const ghost = needToday ? `<a class="vcard ghost" href="#today/${t}"><div class="thumb"><div class="gen empty"><span class="plus">+</span><span>Log today</span></div></div>
       <div class="vbody"><h3>${nice(t, LONG)}</h3><p class="vmeta">Nothing logged yet today</p></div></a>` : '';
-    if (!list.length && !ghost) return `<p class="empty wide">${all.length ? 'No days match that.' : 'No days yet.'}</p>`;
+    if (!list.length && !ghost) return all.length ? emptyState('days', 'No days match that.', 'Try another word, or clear the filter.').replace('class="empty"', 'class="empty wide"')
+      : emptyState('days', 'No days yet.', viewing ? 'Days show up here once they are logged.' : 'Log today and it becomes the first book on the shelf.').replace('class="empty"', 'class="empty wide"');
     // 40 cards at a time: each one carries a cover picture, so a year of days would make every keystroke slow
     const max = state.feedMax || FEED_STEP, left = list.length - max;
     return ghost + list.slice(0, max).map(vcard).join('')
@@ -1690,10 +1697,14 @@ ${y}`);
         ])}
         ${p != null ? `<span class="bar"><i class="${p >= .8 ? 'hi' : p >= .5 ? 'mid' : 'lo'}" style="width:${Math.max(8, p * 100)}%"></i></span>` : ''}</button>`);
     }
+    // close the last week with blank paper, so the ruled grid ends square
+    while (cells.length % 7) cells.push('<span class="cell blank"></span>');
     const d = state.sel, x = peek(d), ev = eventsOn(d), c = counted(x), up = agenda(true), dueSel = dueHere(d), jobSel = jobsOn(d);
+    const ym = state.month, here = ym === today().slice(0, 7);
     return `
-    ${datebar(first.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' }), '', 'calMove')}
-    <section class="card pad-s">
+    ${datebar(first.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' }), `Plan · ${here ? 'This month' : ym < today().slice(0, 7) ? 'Looking back' : 'Looking ahead'}`, 'calMove', true)}
+    ${TABS}
+    <section class="card pad-s cal">
       <div class="grid head">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map(w => `<span>${w}</span>`).join('')}</div>
       <div class="grid">${cells.join('')}</div>
       <div class="legend">${Object.entries(EVT).map(([k, v]) => `<span><span class="dot e-${k}"></span>${v}</span>`).join('')}<span><span class="dot e-job"></span>Placement</span><span><span class="dot e-task"></span>Task due</span>${on('cardio') ? '<span><span class="dot e-trainer"></span>Trainer missed</span>' : ''}${on('mood') ? `<span class="mood-scale">Mood ${Object.entries(MOOD).map(([k, v]) => `<i class="mdot m-${k}" title="${v}"></i>`).join('')} rough → great</span>` : ''}</div>
@@ -1714,7 +1725,7 @@ ${y}`);
 
     <section class="card">
       <div class="card-head"><div><h2>Coming up</h2><span class="muted">${up.length ? `${up.length} date${up.length > 1 ? 's' : ''} and deadline${up.length > 1 ? 's' : ''} ahead` : 'Nothing ahead yet'}</span></div></div>
-      ${up.length ? `<ul class="events">${up.map(r => r.html).join('')}</ul>` : '<p class="empty">Add evals, placement deadlines and holidays above, or give a task a due date. Holidays tint the calendar so you can see when to go home or clear backlog.</p>'}
+      ${up.length ? `<ul class="events">${up.map(r => r.html).join('')}</ul>` : '<p class="muted">Add evals, placement deadlines and holidays above, or give a task a due date. Holidays tint the calendar so you can see when to go home or clear backlog.</p>'}
     </section>`;
   }
 
@@ -1807,10 +1818,10 @@ ${y}`);
   function habitTiles(n) {
     const now = lastN(n), before = lastN(n, add(today(), -n));
     const picks = ['tasks', 'steps', 'sleep', 'sugar', 'cardio', 'focus', 'water', 'mood'].filter(k => HABITS[k].ok()).slice(0, 6);
-    return `<div class="stiles">${picks.map(k => {
+    return `<div class="stiles n${picks.length}">${picks.map(k => {
       const h = HABITS[k], v = h.val(now), p = h.val(before), d = v != null && p != null ? Math.round((v - p) * 10) / 10 : null;
       const ch = d == null ? '<span class="sd">no data before</span>' : d === 0 ? '<span class="sd">same</span>'
-        : `<span class="${d > 0 ? 'up' : 'dn'}">${d > 0 ? '↑' : '↓'} ${h.delta(d)}</span>`;
+        : `<span class="${d > 0 ? 'up' : 'dn'}"><span aria-hidden="true">${d > 0 ? '▲' : '▼'}</span><span class="sr-only">${d > 0 ? 'up' : 'down'}</span> ${h.delta(d)}</span>`;
       return `<div class="stile"><span class="sl">${h.label}</span><b>${v == null ? '–' : h.show(v, n)}</b>${v == null ? '<span class="sd">nothing logged</span>' : ch}</div>`;
     }).join('')}</div>`;
   }
@@ -1832,7 +1843,7 @@ ${y}`);
       <div class="card-head"><div><h2>Trend</h2><span class="muted">Last ${days.length} days · ${avgText}</span></div></div>
       <div class="tchips" role="group" aria-label="What to show">${keys.map(k => `<button type="button" class="${k === m ? 'on' : ''}" data-act="trendPick" data-v="${k}" aria-pressed="${k === m}">${TREND[k]}</button>`).join('')}</div>
       <div class="tbars${days.length > 14 ? ' many' : ''}">${days.map((d, i) => { const v = vs[i];
-        return `<a href="#day/${d}" title="${nice(d)}: ${label(d, v)}" aria-label="${nice(d)}: ${label(d, v)}"><i class="${v == null ? 'none' : ''}" style="height:${v == null ? 3 : Math.max(6, Math.min(100, (m === 'weight' ? v - wMin : v) / top * 100))}%"></i><span class="${d === today() ? 'now' : ''}">${days.length > 14 && i % 5 !== 4 && d !== today() ? '' : parse(d).getDate()}</span></a>`; }).join('')}</div>
+        return `<a href="#day/${d}" title="${nice(d)}: ${label(d, v)}" aria-label="${nice(d)}: ${label(d, v)}"><i class="${v == null ? 'none' : d === today() ? 'now' : ''}" style="height:${v == null ? 3 : Math.max(6, Math.min(100, (m === 'weight' ? v - wMin : v) / top * 100))}%"></i><span class="${d === today() ? 'now' : ''}">${days.length > 14 && i % 5 !== 4 && d !== today() ? '' : parse(d).getDate()}</span></a>`; }).join('')}</div>
     </section>`;
   }
 
@@ -1849,15 +1860,17 @@ ${y}`);
     if (ranked.length >= 4 && ranked[0][1] - ranked[ranked.length - 1][1] >= 0.25) out.push([ranked[0][1] - ranked[ranked.length - 1][1], `${WEEKDAY[ranked[0][0]]} is your best day for tasks; ${WEEKDAY[ranked[ranked.length - 1][0]]} is the hardest.`]);
     out.sort((a, b) => b[0] - a[0]);
     const text = out[0]?.[1] || 'Keep logging. A pattern from your own days shows up here after a couple of weeks.';
-    return `<section class="card insight"><span class="ins-ico" aria-hidden="true">${ico('review')}</span><p>${esc(text)}${sync.on ? ` <a class="link" href="#ask">Ask ${esc(her())}</a>` : ''}</p></section>`;
+    return `<section class="card insight"><span class="ins-ico" aria-hidden="true"></span><p><span class="ins-t">${esc(text)}</span>${sync.on ? ` <a class="link" href="#ask">Ask ${esc(her())}</a>` : ''}</p></section>`;
   }
 
   function viewStats() {
     const per = STAT_PERIOD[state.sp] ? state.sp : 'week', n = STAT_PERIOD[per][1];
     const more = [on('time') ? avgTimeCard(lastN(7)) : '', on('mood') ? moodCard(lastN(14)) : '', on('sleep') ? sleepCard(lastN(14)) : '', on('cardio') ? cardioCard() + cardioHistory() : ''].join('');
+    const fresh = Object.keys(db.days).filter(d => didSomething(peek(d))).length < 3;
     return `
-    <div class="stats-top"><h1>Stats</h1>
-      <div class="seg pseg" role="group" aria-label="Period">${Object.entries(STAT_PERIOD).map(([k, [l]]) => `<button type="button" class="${k === per ? 'on' : ''}" data-act="statPeriod" data-v="${k}" aria-pressed="${k === per}">${l}</button>`).join('')}</div></div>
+    ${mast(`Insights · ${issueLine(today())}`, 'Stats', '', `<div class="seg pseg" role="group" aria-label="Period">${Object.entries(STAT_PERIOD).map(([k, [l]]) => `<button type="button" class="${k === per ? 'on' : ''}" data-act="statPeriod" data-v="${k}" aria-pressed="${k === per}">${l}</button>`).join('')}</div>`, 'stats-top')}
+    ${TABS}
+    ${fresh ? emptyState('insights', 'Give it a few days.', 'Log a few days and your streak, trends and patterns grow in here.') : ''}
     ${heatmapCard()}
     <p class="stats-cap">Last ${n} days, compared with the ${n} before</p>
     ${habitTiles(n)}
@@ -1872,7 +1885,7 @@ ${y}`);
     const s = db.settings;
     // Someone who only reads gets just what matters to them.
     if (viewerMode()) return `
-    <div class="datebar"><div class="datebar-mid"><h1>Settings</h1></div></div>
+    ${mast('Your daybook', 'Settings', 'Saved on this device')}
     <section class="card">
       <div class="card-head"><div><h2>Appearance</h2><span class="muted">Saved on this device</span></div></div>
       ${seg('theme', '', { system: 'Match device', light: 'Light', dark: 'Dark' }, getTheme())}
@@ -1894,7 +1907,8 @@ ${y}`);
     const pushed = pushBlock();
     // Five groups, Profile open the first time. Which are open is remembered on this device.
     return `
-    <div class="datebar"><div class="datebar-mid"><h1>Settings</h1></div></div>
+    ${mast('Your daybook', 'Settings', sync.user ? 'Saved on this device and in your account' : 'Saved on this device')}
+    <div class="sgroups">
     ${sgroup('profile', 'Your name and how Daylog looks', `<section class="card">
       <label class="field"><span>Your name</span><input data-in="set" data-k="name" value="${esc(s.name)}" maxlength="40" autocomplete="off"></label>
     </section>
@@ -1925,9 +1939,10 @@ ${y}`);
     ${sgroup('data', 'Backup, import and erase', `<section class="card">
       <div class="card-head"><div><h2>Your data</h2><span class="muted">${sync.user ? 'Saved in this browser and in your account.' : 'Stored only in this browser.'} A backup file is still worth exporting now and then.</span></div></div>
       <div class="row"><button class="btn" data-act="export">Export backup</button>
-        <label class="btn ghost">Import backup<input type="file" accept="application/json,.json" data-file hidden></label>
-        <button class="btn danger" data-act="reset">Erase everything</button></div>
-    </section>`)}`;
+        <label class="btn ghost">Import backup<input type="file" accept="application/json,.json" data-file hidden></label></div>
+      <div class="row erase"><button class="btn danger" data-act="reset">Erase everything</button></div>
+    </section>`)}
+    </div>`;
   }
 
   function routinesCard() {
@@ -1970,11 +1985,11 @@ ${y}`);
     </form>`;
   }
   function jobCard(a) {
-    if (state.jedit === a.id) return `<article class="job card editing">${jobForm(a)}</article>`;
+    if (state.jedit === a.id) return `<article class="job editing">${jobForm(a)}</article>`;
     const n = a.nextDate ? diff(a.nextDate, today()) : null, open = openApp(a);
     const when = n == null ? '' : n < 0 ? `${-n} day${n === -1 ? '' : 's'} ago` : n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`;
     let host = ''; try { host = a.link ? new URL(a.link).hostname.replace(/^www\./, '') : ''; } catch { /* cleaned already */ }
-    return `<article class="job card j-${a.status}">
+    return `<article class="job j-${a.status}">
       <div class="job-top">
         <div class="job-name"><h3>${esc(a.company)}</h3>${a.role ? `<span class="muted">${esc(a.role)}</span>` : ''}</div>
         <label class="jstatus j-${a.status}"><span class="sr">Status</span><select data-jstatus data-id="${a.id}" aria-label="Status for ${esc(a.company)}">${jobOptions(a.status)}</select></label>
@@ -1994,7 +2009,8 @@ ${y}`);
     const list = apps.filter(f[1]).sort((a, b) => (a.nextDate && openApp(a) ? a.nextDate : '~').localeCompare(b.nextDate && openApp(b) ? b.nextDate : '~') || (b.updated || '').localeCompare(a.updated || ''));
     const total = apps.length || 1;
     return `
-    <div class="datebar"><div class="datebar-mid"><h1>Placements</h1><span class="muted">${apps.length ? `${apps.filter(openApp).length} active · ${count('offer')} offer${count('offer') === 1 ? '' : 's'} · ${apps.length} total` : 'Track every company from applying to the offer'}</span></div></div>
+    ${mast(`Plan · ${apps.length ? `${apps.filter(openApp).length} active · ${count('offer')} offer${count('offer') === 1 ? '' : 's'}` : 'Placements'}`, 'Placements', apps.length ? `${apps.length} ${apps.length === 1 ? 'company' : 'companies'}, from applying to the offer` : 'Track every company from applying to the offer')}
+    ${TABS}
     ${placeTabs('jobs')}
     ${apps.length ? `<section class="card pipeline">
       <div class="pbar" aria-hidden="true">${Object.keys(JOB).map(k => count(k) ? `<i class="j-${k}" style="flex:${count(k) / total}"></i>` : '').join('')}</div>
@@ -2002,7 +2018,8 @@ ${y}`);
     </section>` : ''}
     <details class="card addjob" ${apps.length && !state.jopen ? '' : 'open'}><summary><span class="plus" aria-hidden="true">+</span> Add a company</summary>${state.jedit ? '' : jobForm()}</details>
     ${apps.length ? `<div class="chips" role="group" aria-label="Filter applications">${Object.entries(JFILTER).map(([k, [v, fn]]) => `<button class="${state.jfilter === k ? 'on' : ''}" type="button" data-act="jfilter" data-v="${k}" aria-pressed="${state.jfilter === k}">${v} <span class="cnt">${apps.filter(fn).length}</span></button>`).join('')}</div>` : ''}
-    <div class="jobs">${list.length ? list.map(jobCard).join('') : apps.length ? '<p class="empty wide">Nothing in this list.</p>' : ''}</div>`;
+    ${list.length ? `<div class="jobs">${list.map(jobCard).join('')}</div>` : apps.length ? '<p class="empty wide">Nothing in this list.</p>'
+      : emptyState('placements', 'No applications yet.', 'Add the first company above. Each one moves from to-apply to the offer.')}`;
   }
 
   const placeTabs = on => `<nav class="tabs" aria-label="Placements sections"><a href="#plan/placements" class="${on === 'jobs' ? 'on' : ''}" ${on === 'jobs' ? 'aria-current="page"' : ''}>Companies</a><a href="#plan/placements/dsa" class="${on === 'dsa' ? 'on' : ''}" ${on === 'dsa' ? 'aria-current="page"' : ''}>DSA topics</a></nav>`;
@@ -2077,7 +2094,8 @@ ${y}`);
         <b class="thrs">${hrs(x.mins)}</b>
         <span class="t-act"><button class="x" data-act="topicTask" data-id="${x.id}" aria-label="Add a ${esc(x.name)} task to today" title="Add to today">+</button><button class="x" data-act="delTopic" data-id="${x.id}" aria-label="Remove topic ${esc(x.name)}" title="Remove topic">×</button></span></li>`).join('');
     return `
-    <div class="datebar"><div class="datebar-mid"><h1>Placements</h1><span class="muted">Time and problems per DSA topic</span></div></div>
+    ${mast(`Plan · ${list.length} topic${list.length === 1 ? '' : 's'}`, 'Placements', 'Time and problems per DSA topic')}
+    ${TABS}
     ${placeTabs('dsa')}
     <div class="tiles three">
       <div class="tile"><b>${hrs(total)}</b><span>practised in total</span></div>
@@ -2086,7 +2104,7 @@ ${y}`);
     </div>
     ${weak.length && list.length ? `<section class="card weak">
       <div class="card-head"><div><h2>Needs practice</h2><span class="muted">Not touched for a week or more. Tap one to put it on today's list.</span></div></div>
-      <div class="nudge">${weak.map(x => `<button class="nb late" data-act="topicTask" data-id="${x.id}">${HASH_ICO}${esc(x.name)} · ${since(x)}</button>`).join('')}</div>
+      <div class="nudge">${weak.map(x => `<button class="nb late" data-act="topicTask" data-id="${x.id}"><span class="pk" aria-hidden="true">+</span>${esc(x.name)} <span class="nb-s">· ${since(x)}</span></button>`).join('')}</div>
     </section>` : ''}
     ${problemLog()}
     <section class="card">
@@ -2223,14 +2241,15 @@ ${y}`);
         <span class="sp-name">${esc(e.item)}</span><span class="chip sp-chip">${esc(catLabel(e.cat))}${e.sub ? ` · ${esc(e.sub)}` : ''}</span>${worthBtn(e)}<b class="sp-val">${rs(e.amt)}</b>
         <span class="t-act"><button class="x" data-act="spEdit" data-id="${e.id}" aria-label="Edit ${esc(e.item)}" title="Edit">${PEN_ICO}</button><button class="x" data-act="spDel" data-id="${e.id}" aria-label="Remove ${esc(e.item)}" title="Remove">×</button></span></li>`);
     return `
-    ${datebar(monthName(m, { month: 'long', year: 'numeric' }), list.length ? `${plural(list.length)}${m === cur ? ` · ${rs(now)} today` : ''}` : 'Expenses', 'spMove')}
+    ${datebar(monthName(m, { month: 'long', year: 'numeric' }), `Money · ${list.length ? `${plural(list.length)}${m === cur ? ` · ${rs(now)} today` : ''}` : 'Expenses'}`, 'spMove', true)}
+    ${TABS}
     <section class="card">
       <div class="card-head"><div><h2>Add an expense</h2><span class="muted">Use the same item name each time and it adds up below.</span></div></div>
       ${state.sedit ? '' : spendForm()}
       <datalist id="sp-items">${known.map(n => `<option value="${esc(n)}"></option>`).join('')}</datalist>
     </section>
     <div class="tiles three">
-      <div class="tile"><b>${rs(total)}</b><span>spent in ${monthName(m)}</span></div>
+      <div class="tile big"><b>${rs(total)}</b><span>spent in ${monthName(m)}</span></div>
       <div class="tile"><b>${rs(Math.round(total / span))}</b><span>a day on average</span></div>
       <div class="tile"><b>${rs(prev)}</b><span>spent in ${monthName(last)}</span></div>
     </div>
@@ -2310,8 +2329,8 @@ ${y}`);
     if (viewing) return '';
     const t = today(), fut = [...db.future].sort((a, b) => a.openOn.localeCompare(b.openOn));
     return `<section class="card"><div class="card-head"><div><h2>Letters to future you</h2><span class="muted">Write to yourself now. It stays sealed until the day you pick.</span></div></div>
-      ${fut.length ? `<ul class="future">${fut.map(f => f.openOn <= t ? `<li class="open"><details><summary>✉️ Written ${f.written ? nice(f.written) : ''} · opened ${nice(f.openOn)}</summary><p class="prose">${esc(f.text)}</p></details></li>`
-        : `<li class="sealed">🔒 Sealed until ${nice(f.openOn, { day: 'numeric', month: 'long', year: 'numeric' })}<span class="muted"> · ${diff(f.openOn, t)} days to go</span></li>`).join('')}</ul>` : ''}
+      ${fut.length ? `<ul class="future">${fut.map(f => f.openOn <= t ? `<li class="open"><details><summary>Written ${f.written ? nice(f.written) : ''} · opened ${nice(f.openOn)}</summary><p class="prose">${esc(f.text)}</p></details></li>`
+        : `<li class="sealed"><span class="kick-lock">${LOCK_ICO}</span> Sealed until ${nice(f.openOn, { day: 'numeric', month: 'long', year: 'numeric' })}<span class="muted"> · ${diff(f.openOn, t)} days to go</span></li>`).join('')}</ul>` : ''}
       <form class="goal-form" data-form="addFuture"><label class="field"><span>Dear future me…</span><textarea name="text" rows="3" maxlength="6000" required placeholder="By the time you read this, I hope you've…"></textarea></label>
         <div class="two"><label class="field"><span>Open on</span><input type="date" name="openOn" value="${add(t, 90)}" min="${add(t, 1)}" required></label><div class="row end"><button class="btn">Seal it</button></div></div></form>
     </section>`;
@@ -2319,7 +2338,6 @@ ${y}`);
   function viewWeek() {
     const start = mondayOf(state.date), end = add(start, 6), w = weekData(start), isNow = start === mondayOf(today()), note = db.weeks[start] || { well: '', change: '' };
     const avg = a => (a.length ? Math.round(a.reduce((x, y) => x + y, 0) / a.length) : 0);
-    const label = `${short(start)} – ${nice(end, { day: 'numeric', month: 'short', year: 'numeric' })}`;
     const cols = w.days.map(d => { const p = pct(peek(d)); return `<a class="col" href="#day/${d}" title="${nice(d)}: ${p == null ? 'no tasks' : Math.round(p * 100) + '%'}">
       <div class="col-track"><i class="${p == null ? 'none' : p >= .8 ? 'hi' : p >= .5 ? 'mid' : 'lo'}" style="height:${p == null ? 3 : Math.max(6, p * 100)}%"></i></div>
       <span class="${d === today() ? 'now' : ''}">${nice(d, { weekday: 'short' }).slice(0, 2)}</span></a>`; }).join('');
@@ -2328,7 +2346,8 @@ ${y}`);
     const appliedWk = db.apps.filter(a => a.applied >= start && a.applied <= end), stepsWk = db.apps.filter(a => a.nextDate >= start && a.nextDate <= end);
     const nextWk = jobSteps().filter(a => a.nextDate > end && a.nextDate <= add(end, 7));
     return `
-    ${datebar('Week of ' + short(start), label + (isNow ? ' · this week' : ''), 'wkMove')}
+    ${datebar('Week of ' + short(start), `Insights · ${isNow ? 'This week' : `${short(start)} – ${short(end)}`}`, 'wkMove', true)}
+    ${TABS}
     <div class="tiles">
       <div class="tile"><b>${w.total ? Math.round(w.done / w.total * 100) + '%' : '–'}</b><span>${w.done} of ${w.total} tasks done</span></div>
       <div class="tile"><b>${hrs(w.mins)}</b><span>worked</span></div>
@@ -2570,25 +2589,26 @@ ${y}`);
       return `<li class="goal"><div class="goal-h"><b>${esc(g.title)}</b><span class="muted">${g.by ? (left >= 0 ? `${left} day${left === 1 ? '' : 's'} left` : `${-left} days past`) : 'No deadline'}</span></div>
         <div class="gt-chips">${g.habits.map(k => `<span class="${hitOn(k, t) ? 'on' : ''}">${hitOn(k, t) ? '✓ ' : ''}${esc(habitName(k))}</span>`).join('') || '<span>No habits linked</span>'}</div>
         <div class="goal-f"><span class="gdots" aria-label="Last 7 days">${goalDots(g)}</span><span class="muted">Moved forward ${moved} of the last 7 days</span></div>
-        <div class="row end"><button class="btn ghost" data-act="goalDel" data-id="${g.id}">Delete</button><button class="btn ghost" data-act="goalDone" data-id="${g.id}">Achieved</button></div></li>`;
+        <div class="row end"><button class="mini ghost" data-act="goalDel" data-id="${g.id}">Delete</button><button class="mini ghost" data-act="goalDone" data-id="${g.id}">Achieved</button></div></li>`;
     };
     const chCard = c => {
       const days = challengeDays(c), hits = days.filter(d => d <= t && chHit(c, d)).length, over = add(c.start, c.len - 1) < t, won = hits >= c.len;
-      return `<li class="chal"><div class="goal-h"><b>${esc(c.title)}</b><span class="muted">${won ? '🏅 Completed' : over ? `Ended · ${hits} of ${c.len}` : `${hits} of ${c.len} · day ${Math.min(c.len, diff(t, c.start) + 1)}`}</span></div>
+      return `<li class="chal"><div class="goal-h"><b>${esc(c.title)}</b><span class="muted">${won ? 'Completed' : over ? `Ended · ${hits} of ${c.len}` : `${hits} of ${c.len} · day ${Math.min(c.len, diff(t, c.start) + 1)}`}</span></div>
         <div class="chal-grid">${days.map(d => { const fut = d > t, hit = !fut && chHit(c, d);
           return c.habit === 'custom' && !fut ? `<button type="button" class="cc ${hit ? 'hit' : 'miss'}${d === t ? ' now' : ''}" data-act="chTick" data-id="${c.id}" data-d="${d}" title="${nice(d)}" aria-pressed="${hit}" aria-label="${nice(d)}: ${hit ? 'done' : 'not done'}"></button>`
             : `<i class="cc ${fut ? 'fut' : hit ? 'hit' : 'miss'}${d === t ? ' now' : ''}" title="${nice(d)}${fut ? '' : hit ? ': done' : ': missed'}"></i>`; }).join('')}</div>
-        <div class="row end"><span class="muted small">${c.habit === 'custom' ? 'Tap a day to tick it' : 'Fills in by itself from what you log'}</span><button class="btn ghost" data-act="chDel" data-id="${c.id}">Remove</button></div></li>`;
+        <div class="row end"><span class="muted small">${c.habit === 'custom' ? 'Tap a day to tick it' : 'Fills in by itself from what you log'}</span><button class="mini ghost" data-act="chDel" data-id="${c.id}">Remove</button></div></li>`;
     };
-    return `<div class="datebar"><div class="datebar-mid"><h1>Goals</h1><span class="muted">What you're working towards, and the habits that get you there</span></div></div>
+    return `${mast(`Plan · ${gs.length} of 3 goals${doneGs.length ? ` · ${doneGs.length} achieved` : ''}`, 'Goals', 'What you’re working towards, and the habits that get you there')}
+    ${TABS}
     <section class="card"><div class="card-head"><div><h2>Goals</h2><span class="muted">Up to 3 at a time. Link each to the daily habits that move it forward.</span></div></div>
-      ${gs.length ? `<ul class="goal-list">${gs.map(goalCard).join('')}</ul>` : '<p class="empty">No goals yet. Try "Crack the placement OA" with DSA practice, or "Lose 4 kg" with steps and no sugar.</p>'}
+      ${gs.length ? `<ul class="goal-list">${gs.map(goalCard).join('')}</ul>` : emptyState('goals', 'Where are you headed?', 'Try “Crack the placement OA” with DSA practice, or “Lose 4 kg” with steps and no sugar.')}
       ${gs.length < 3 ? `<form class="goal-form" data-form="addGoal">
         <div class="two"><label class="field"><span>Goal</span><input name="title" required maxlength="80" placeholder="Crack the placement OA"></label>
         <label class="field"><span>By</span><input type="date" name="by" min="${t}"></label></div>
         <fieldset class="habit-pick"><legend>Habits that move it forward</legend>${habitOpts.map(([k, h]) => `<label class="hp"><input type="checkbox" name="habits" value="${k}"><span>${esc(h.label())}</span></label>`).join('')}</fieldset>
         <div class="row end"><button class="btn">Add goal</button></div></form>` : ''}
-      ${doneGs.length ? `<details class="done-goals"><summary>${doneGs.length} achieved</summary><ul>${doneGs.map(g => `<li>🏆 ${esc(g.title)} <span class="muted">· ${nice(g.done)}</span></li>`).join('')}</ul></details>` : ''}
+      ${doneGs.length ? `<details class="done-goals"><summary>${doneGs.length} achieved</summary><ul>${doneGs.map(g => `<li><s>${esc(g.title)}</s> <span class="muted">· ${nice(g.done)}</span></li>`).join('')}</ul></details>` : ''}
     </section>
     <section class="card"><div class="card-head"><div><h2>Challenges</h2><span class="muted">30 days of one habit. Fill the calendar, earn the badge.</span></div></div>
       ${db.challenges.length ? `<ul class="goal-list">${[...db.challenges].reverse().map(chCard).join('')}</ul>` : ''}
@@ -2627,11 +2647,13 @@ ${y}`);
     ].filter(Boolean);
     const summary = `Daylog · ${label}\n` + tiles.map(([k, v, sub]) => `${k}: ${v}${sub ? ' (' + sub + ')' : ''}`).join('\n') + (best ? `\nBest day: ${nice(best)}` : '') + (goalsHit.length ? `\nGoals achieved: ${goalsHit.map(g => g.title).join(', ')}` : '');
     state.rsummary = summary;
-    return `<div class="datebar"><button class="icon" data-act="repMonth" data-n="-1" aria-label="Previous month">‹</button><div class="datebar-mid"><h1>Report card</h1><span class="muted">${label}</span></div>${ym < today().slice(0, 7) ? '<button class="icon" data-act="repMonth" data-n="1" aria-label="Next month">›</button>' : '<span></span>'}</div>
-    <section class="card report"><div class="rgrid">${tiles.map(([k, v, sub]) => `<div><span>${k}</span><b>${esc(v)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</div>`).join('')}</div>
-      ${best && activity(peek(best)) ? `<p class="rbest">⭐ Best day: <a href="#day/${best}">${nice(best, LONG)}</a></p>` : ''}
-      ${goalsHit.length ? `<p>🏆 Goals achieved: ${goalsHit.map(g => esc(g.title)).join(', ')}</p>` : ''}
-      ${chWon.length ? `<p>🏅 Challenges completed: ${chWon.map(c => esc(c.title)).join(', ')}</p>` : ''}
+    return `<div class="datebar mast"><button class="icon" data-act="repMonth" data-n="-1" aria-label="Previous month">‹</button><div class="datebar-mid"><span class="kicker">Insights · Month report</span><h1>${label}</h1></div>${ym < today().slice(0, 7) ? '<button class="icon" data-act="repMonth" data-n="1" aria-label="Next month">›</button>' : '<span class="icon-sp" aria-hidden="true"></span>'}</div>
+    ${TABS}
+    ${best && activity(peek(best)) ? `<blockquote class="pull"><span class="kicker">The best day</span><a href="#day/${best}">${esc(titleOf(best, peek(best)))}</a>${titleOf(best, peek(best)) === nice(best, LONG) ? '' : `<span class="pull-d">${nice(best, LONG)}</span>`}</blockquote>` : ''}
+    <section class="card report"><div class="card-head"><div><h2>The month in numbers</h2><span class="muted">${label}, day by day so far</span></div></div>
+      <div class="rgrid">${tiles.map(([k, v, sub]) => `<div><span>${k}</span><b>${esc(v)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</div>`).join('')}</div>
+      ${goalsHit.length ? `<p class="rnote"><span class="kicker">Goals achieved</span>${goalsHit.map(g => esc(g.title)).join(', ')}</p>` : ''}
+      ${chWon.length ? `<p class="rnote"><span class="kicker">Challenges completed</span>${chWon.map(c => esc(c.title)).join(', ')}</p>` : ''}
       <div class="row end"><button class="btn ghost" data-act="repShare">Share</button></div></section>`;
   }
 
@@ -2678,7 +2700,7 @@ ${y}`);
       cols.push(`<div class="hm-col">${cells.join('')}</div>`);
     }
     return `<section class="card heat">
-      <div class="heat-line"><span class="flame" aria-hidden="true">🔥</span><b>${st.current}</b><span>day streak</span></div>
+      <div class="heat-line"><b>${st.current}</b><span>day streak</span></div>
       <p class="heat-sub">Best ${st.best} · ${st.year} active day${st.year === 1 ? '' : 's'} this year</p>
       <div class="hm-scroll" data-hm><div class="hm-months">${months.map(([w, m]) => `<span style="grid-column:${w + 1}">${m}</span>`).join('')}</div>
         <div class="hm-grid">${cols.join('')}</div></div>
@@ -3001,9 +3023,9 @@ ${y}`);
     }).join('');
     const n = open ? m.ops.filter((op, j) => !off.has(j) && opView(op).ok).length : 0;
     const foot = open
-      ? `<div class="row end"><button type="button" class="btn ghost" data-act="opSkip" data-i="${i}">Not now</button><button type="button" class="btn" data-act="opApply" data-i="${i}" ${n ? '' : 'disabled'}>Apply ${n} change${n === 1 ? '' : 's'}</button></div>`
+      ? `<div class="row end"><button type="button" class="btn ghost" data-act="opSkip" data-i="${i}">Not now</button><button type="button" class="btn accent" data-act="opApply" data-i="${i}" ${n ? '' : 'disabled'}>Apply ${n} change${n === 1 ? '' : 's'}</button></div>`
       : `<p class="op-state">${m.state === 'applied' ? `Applied ${m.done || ''} change${m.done === 1 ? '' : 's'}` : 'Not applied'}${m.state === 'applied' && chat.undo?.i === i ? ` · <button type="button" class="linkbtn" data-act="opUndo">Undo</button>` : ''}</p>`;
-    return `<div class="ops${open ? '' : ' closed'}">${open ? `<p class="ops-head">Untick anything you don't want. Nothing changes until you tap Apply.</p>` : ''}<ul>${rows}</ul>${foot}</div>`;
+    return `<div class="ops${open ? '' : ' closed'}"><span class="kicker">${open ? 'Edits suggested' : m.state === 'applied' ? 'Edits applied' : 'Edits suggested'}</span>${open ? `<p class="ops-head">Untick anything you don't want. Nothing changes until you tap Apply.</p>` : ''}<ul>${rows}</ul>${foot}</div>`;
   }
 
   function msgHtml(m, i) {
@@ -3012,8 +3034,10 @@ ${y}`);
     const body = text && voice.mode === 'voice' ? `<details class="msg-text"><summary>Show text</summary>${text}</details>` : text;
     const play = !m.content ? '' : chat.tap === i ? `<button type="button" class="msg-tap" data-act="aiSay" data-i="${i}">${SPEAK_ICO} Tap to hear ${esc(her())}</button>`
       : `<button type="button" class="msg-play" data-act="aiSay" data-i="${i}" aria-label="Play this reply out loud">${SPEAK_ICO}<span>${voice.mode === 'voice' ? 'Play' : ''}</span></button>${chat.phone.has(i) ? '<span>phone voice</span>' : ''}`;
-    return `<div class="msg-row">${taraAv(30)}<div class="msg ai">${body}${m.ops?.length ? opsCard(m, i) : ''}${learnedHtml(m)}<div class="msg-foot">${play}${m.model ? `<span>${MODEL_NAME[m.model] || ''}</span>` : ''}</div></div></div>`;
+    return aiRow(i === 0 || chat.msgs[i - 1].role === 'assistant' ? false : true, `${body}${m.ops?.length ? opsCard(m, i) : ''}${learnedHtml(m)}<div class="msg-foot">${play}${m.model ? `<span>${MODEL_NAME[m.model] || ''}</span>` : ''}</div>`);
   }
+  // Tara writes letters: no bubble, a rose margin rule, and her name and avatar only on the first note of a run.
+  const aiRow = (first, inner, cls = '') => `<div class="msg-row ai${first ? ' first' : ''}">${first ? taraAv(28) : '<span class="av-sp" aria-hidden="true"></span>'}<div class="msg ai${cls ? ' ' + cls : ''}">${first ? `<span class="byline">${esc(her())}</span>` : ''}${inner}</div></div>`;
 
   // Puts everything back as it was before the last Apply (this visit only).
   function undoOps() {
@@ -3047,35 +3071,38 @@ ${y}`);
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   function viewAsk() {
     const name = esc(her()), who = esc(db.settings.name.trim().split(' ')[0]);
-    const head = `<div class="tara-head">${taraAv(56)}<div><h1>${name}</h1><span class="muted">Keeps an eye on your days and cheers you on to your goals</span></div></div>`;
-    if (!sync.on) return head + `<section class="card"><p class="empty">${name} needs sync to be set up on this site.</p></section>`;
-    if (!sync.user) return head + `<section class="card"><p>Sign in under Settings → Account to talk to ${name}. Your days stay on this phone until then.</p>
-      <div class="row end"><a class="btn" href="#settings/account">Open Settings</a></div></section>`;
+    const head = `<header class="tara-head mast">${taraAv(56)}<div class="th-body"><span class="kicker th-k"><i aria-hidden="true"></i>Here for you</span><h1>${name}</h1><p class="deck">Keeps an eye on your days and cheers you on to your goals</p></div></header>`;
+    if (!sync.on) return head + `<section class="card">${emptyState('tara', `${name} needs sync to be set up on this site.`, 'Add your Supabase project to config.js, then sign in.')}</section>`;
+    if (!sync.user) return head + `<section class="card">${emptyState('tara', 'Sign in and I’ll write back.', `Sign in under Settings → Account to talk to ${name}. Your days stay on this phone until then.`, '<a class="btn ghost" href="#settings/account">Open Settings</a>')}</section>`;
     const busy = chat.busy, dis = busy ? 'disabled' : '';
     const imgs = chat.imgs.map((src, i) => `<span class="cap-img"><img src="${esc(src)}" alt="Photo ${i + 1}"><button type="button" class="cap-x" data-act="aiImgDel" data-i="${i}" aria-label="Remove photo ${i + 1}">×</button></span>`).join('');
-    const thinking = `<div class="msg-row">${taraAv(30)}<div class="msg ai typing"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span> ${name} is ${wantsOpus(chat.msgs.at(-1)?.content || '') ? 'thinking hard' : 'typing'}…</div></div>`;
-    return head + `<section class="card ask">
+    const fresh = !chat.msgs.length;
+    const thinking = aiRow(chat.msgs.at(-1)?.role !== 'assistant', `<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span> ${name} is ${wantsOpus(chat.msgs.at(-1)?.content || '') ? 'thinking hard' : 'typing'}…`, 'typing');
+    return head + (fresh ? FLEURON : '') + `<section class="card ask">
       <div class="chat-log" aria-live="polite">
-        <div class="msg-row">${taraAv(30)}<div class="msg ai">${chat.msgs.length
+        ${aiRow(true, fresh
           // with a chat already going, one line about today is enough; the long hello is for a fresh start
-          ? `<p>${esc(taraLine())}</p>`
-          : `<p>Hi${who ? ' ' + who : ' jaan'}! ${name} here 💕 I've been waiting for you. I keep an eye on your days and I'm with you all the way to the big things you want to achieve.</p><p>${esc(taraLine(false))}</p><p>Ask me anything, tell me what to add, move or tick off, or send me a photo of your notes. I never see your private notes.</p>`}</div></div>
-        ${chat.msgs.map(msgHtml).join('')}${busy ? thinking : ''}</div>
-      ${chat.msgs.length ? '' : `<div class="ask-ideas">${CHAT_IDEAS.map(q => `<button type="button" class="chip-b" data-act="askIdea" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>`}
+          ? `<p>Hi${who ? ' ' + who : ' jaan'}! ${name} here 💕 I've been waiting for you. I keep an eye on your days and I'm with you all the way to the big things you want to achieve.</p><p>${esc(taraLine(false))}</p><p>Ask me anything, tell me what to add, move or tick off, or send me a photo of your notes. I never see your private notes.</p>`
+          : `<p>${esc(taraLine())}</p>`)}
+        ${chat.msgs.map(msgHtml).join('')}${busy ? thinking : ''}
+        ${fresh ? `<div class="ask-fresh">${emptyState('tara', 'Tell me how today’s going.', 'Or pick one of these to start.')}<div class="ask-ideas">${CHAT_IDEAS.map(q => `<button type="button" class="chip-b" data-act="askIdea" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div></div>` : ''}</div>
       ${chat.err ? `<p class="cap-err" role="alert">${esc(chat.err)}</p>` : ''}
       <form class="ask-form" data-form="ask">
+        <div class="composer">
         ${imgs ? `<div class="cap-imgs">${imgs}</div>` : ''}
-        <textarea name="q" rows="2" data-in="askText" placeholder="${chat.listening ? `${name} is listening…` : `Talk to ${name}… e.g. move DBMS to Friday`}" maxlength="2000" ${dis}>${esc(chat.text)}</textarea>
+        <textarea name="q" rows="2" data-in="askText" placeholder="${chat.listening ? `${name} is listening…` : `Talk to ${name}… e.g. move DBMS to Friday`}" maxlength="2000" aria-label="Message to ${name}" ${dis}>${esc(chat.text)}</textarea>
         <div class="ask-tools">
           ${SR ? `<button type="button" class="ask-ico${chat.listening ? ' on' : ''}" data-act="aiMic" aria-pressed="${chat.listening}" aria-label="${chat.listening ? 'Stop listening' : 'Speak instead of typing'}" title="Speak" ${dis}>${MIC_ICO}</button>` : ''}
           ${chat.imgs.length < MAX_AI_IMGS ? `<label class="ask-ico${busy ? ' off' : ''}" title="Add a photo of notes, a diary page or a diet chart"><span class="sr">Add a photo</span>${CAM_ICO}<input type="file" accept="image/*" multiple data-aiimg hidden ${dis}></label>` : ''}
           <div class="seg ask-mode" role="group" aria-label="Replies as">${[['text', 'Text'], ['voice', 'Voice'], ['both', 'Both']].map(([k, l]) => `<button type="button" class="${voice.mode === k ? 'on' : ''}" data-act="aiMode" data-v="${k}" aria-pressed="${voice.mode === k}">${l}</button>`).join('')}</div>
           <span class="grow"></span>
-          ${chat.msgs.length ? `<button type="button" class="btn ghost" data-act="askClear" ${dis}>New chat</button>` : ''}
-          <button class="btn" ${dis}>Send</button>
+          <span class="ask-send">${chat.msgs.length ? `<button type="button" class="mini ghost" data-act="askClear" ${dis}>New chat</button>` : ''}
+          <button class="btn send" ${dis}><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/></svg>Send</button></span>
+        </div>
         </div>
       </form>
-      <details class="ask-set"><summary>${name}'s settings</summary>
+    </section>
+      <details class="sgroup ask-set"><summary><span><b>${name}'s settings</b><span class="muted">Her name, what she remembers, her voice</span></span><i class="lead" aria-hidden="true"></i></summary><div class="sg-body">
         <label class="lbl" for="ai-name">Her name</label>
         <input id="ai-name" data-in="buddy" value="${esc(db.settings.buddy)}" placeholder="Tara" autocomplete="off" maxlength="20">
         <span class="lbl">What ${name} remembers about you</span>
@@ -3089,9 +3116,8 @@ ${y}`);
         <div class="seg">${[['calm', 'Calm'], ['normal', 'Normal'], ['quick', 'Quick']].map(([k, l]) => `<button type="button" class="${voice.pace === k ? 'on' : ''}" data-act="aiPace" data-v="${k}" aria-pressed="${voice.pace === k}">${l}</button>`).join('')}</div>
         <span class="lbl">The microphone listens for</span>
         <div class="seg">${[['en-IN', 'English and Hinglish'], ['hi-IN', 'हिन्दी']].map(([k, l]) => `<button type="button" class="${voice.lang === k ? 'on' : ''}" data-act="aiLang" data-v="${k}" aria-pressed="${voice.lang === k}">${l}</button>`).join('')}</div>
-      </details>
-      <p class="muted small">${name} runs on Claude and uses your Daylog data (never your private notes). She can get things wrong, so double-check anything important. Nothing changes until you tap Apply.${chat.left != null ? ` ${chat.left} AI requests left today.` : ''}</p>
-    </section>`;
+      </div></details>
+      <p class="muted small ask-note">${name} runs on Claude and uses your Daylog data (never your private notes). She can get things wrong, so double-check anything important. Nothing changes until you tap Apply.${chat.left != null ? ` ${chat.left} AI requests left today.` : ''}</p>`;
   }
 
   // What the assistant sees of the conversation: text only, with a note of photos and of changes it suggested.
@@ -3263,15 +3289,20 @@ ${y}`);
     `<button type="button" class="${k === cur ? 'on' : ''}" data-act="goTab" data-v="${base}/${k}" aria-pressed="${k === cur}">${l}</button>`).join('')}</div>`;
   function viewPlan() {
     const t = state.ptab;
-    return subTabs('plan', PTABS, t, 'Plan sections') + (t === 'goals' ? viewGoals() : t === 'placements' ? (state.dsa ? viewDsa() : viewJobs()) : viewCalendar() + deadlineBoard());
+    return withTabs(subTabs('plan', PTABS, t, 'Plan sections'), t === 'goals' ? viewGoals() : t === 'placements' ? (state.dsa ? viewDsa() : viewJobs()) : viewCalendar() + deadlineBoard());
   }
   function viewInsights() {
     const t = state.itab;
-    return subTabs('insights', ITABS, t, 'Insights sections') + ({ week: viewWeek, month: viewReport, money: viewMoney, days: viewDays }[t] || viewStats)();
+    return withTabs(subTabs('insights', ITABS, t, 'Insights sections'), ({ week: viewWeek, month: viewReport, money: viewMoney, days: viewDays }[t] || viewStats)());
   }
+  // The masthead first, then the sticky tabs, then the page (a page without a TABS mark gets the tabs on top).
+  const withTabs = (tabs, page) => (page.includes(TABS) ? page.replace(TABS, tabs) : tabs + page);
   // Every day you logged, newest first, with a search box and a few filters on top. Typing redraws only the grid.
   function viewDays() {
-    return `<form class="search" data-form="search" role="search">
+    const n = postDates().length;
+    return `${mast(`Insights · ${n} day${n === 1 ? '' : 's'} logged`, 'Your days', 'Every day you logged, newest first, shelved like the journals you filled.')}
+    ${TABS}
+    <form class="search" data-form="search" role="search">
       <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
       <input id="q" name="q" type="search" value="${esc(state.q)}" placeholder="Search your days" autocomplete="off" enterkeyhint="search" aria-label="Search your days"></form>
     <div class="chips" role="group" aria-label="Filter days">${Object.entries(CHIPS).filter(([k]) => k !== 'cardio' || on('cardio')).map(([k, v]) => `<button class="${state.chip === k ? 'on' : ''}" type="button" data-act="chip" data-v="${k}" aria-pressed="${state.chip === k}">${v}</button>`).join('')}</div>
@@ -4612,15 +4643,15 @@ ${y}`);
       : name === '' ? '<p class="desc">This invite link has expired or was already used. Ask for a new one.</p>'
       : `<p class="desc">${who} wants you to see their days on Daylog: what they planned, what got done, their diary and photos.</p>
         <p class="muted small">Make an account with your email and a password (or sign in if you have one). You will only be able to read, never change anything.</p>${authForm('signup')}`;
-    return `<section class="card join"><span class="avatar lg" aria-hidden="true">${name ? esc(name[0].toUpperCase()) : 'd'}</span>
-      <h1>${name ? `Follow ${who}’s days` : 'You’re invited'}</h1>${body}</section>`;
+    return `<section class="card join"><div class="join-h"><span class="avatar lg" aria-hidden="true">${name ? esc(name[0].toUpperCase()) : 'd'}</span>
+      <div><span class="kicker">An invitation · read only</span><h1>${name ? `Follow ${who}’s days` : 'You’re invited'}</h1></div></div>${body}</section>`;
   }
 
   function viewFamily() {
-    if (!sync.on || !sync.user) return `<section class="card join"><h1>Family</h1><p class="desc">Sign in to see the days people have shared with you.</p>${sync.client ? authForm() : ''}</section>`;
+    if (!sync.on || !sync.user) return `<section class="card join"><span class="kicker">Shared with you</span><h1>Family</h1><p class="desc">Sign in to see the days people have shared with you.</p>${sync.client ? authForm() : ''}</section>`;
     if (!fam.loaded) return '<p class="empty wide">Loading…</p>';
     const o = famOwner();
-    if (!o) return `<section class="card join"><h1>Family</h1><p class="desc">Nobody has shared their days with you yet. Ask them to send you an invite link from their Settings.</p></section>`;
+    if (!o) return `${mast('Shared with you', 'Family')}${emptyState('days', 'Nobody has shared their days yet.', 'Ask them to send you an invite link from their Settings.').replace('class="empty"', 'class="empty wide"')}`;
     if (state.fday) {
       if (!o.photoDays.has(state.fday)) loadPhotos(o, state.fday);
       return asOwner(o, viewDay);
@@ -4639,16 +4670,23 @@ ${y}`);
     const tday = peek(today()), tc = counted(tday), tdone = tc.filter(t => t.done).length;
     const todayLine = !hasContent(tday, today()) ? `${esc(first)} hasn't logged anything today yet.`
       : [tc.length ? `${tdone} of ${tc.length} tasks done` : '', tday.mood ? `feeling ${MOOD[tday.mood].toLowerCase()}` : '', tday.review.done ? 'day reviewed' : ''].filter(Boolean).join(' · ') || 'Logged something today.';
-    if (document.body.classList.contains('viewer') || viewerMode()) return `${pick}
-    <section class="channel vchannel">
-      <span class="avatar lg" aria-hidden="true">${initial()}</span>
-      <div class="channel-info"><h1>${s.name ? esc(s.name) : 'Their days'}</h1>
-        <p class="muted">${last ? `Last update ${rel(last).toLowerCase()}` : 'No days yet'}</p></div>
-      <div class="channel-actions">${followBtn()}<button class="btn ghost sm" data-act="famRefresh">Refresh</button></div>
-    </section>
-    <a class="card vtoday" href="#family/${today()}"><span class="vt-h">Today</span><b>${todayLine}</b><span class="vt-go" aria-hidden="true">›</span></a>
+    const shelfEmpty = emptyState('days', 'No days logged yet.', 'Each day shows up here as a book on the shelf.').replace('class="empty"', 'class="empty wide"');
+    const book = s.name ? `${esc(first)}’s daybook` : 'Their daybook';
+    const famActs = `<div class="channel-actions">${followBtn()}<button class="btn ghost sm" data-act="famRefresh">Refresh</button></div>`;
+    if (document.body.classList.contains('viewer') || viewerMode()) {
+      const tp = topOf(today()), note = tday.note.trim(), wk = Array.from({ length: 7 }, (_, i) => add(today(), i - 6));
+      return `${pick}
+    ${mast('Shared with you · read only', book, `${last ? `Hello. ${rel(last) === 'Today' ? `${esc(first)} wrote in it today` : `Last written ${rel(last).toLowerCase()}`}.` : 'Nothing written in it yet.'}`, famActs, 'fam-mast')}
+    <a class="card vtoday" href="#family/${today()}"><span class="vt-h kicker">Today</span><b>${todayLine}</b><span class="vt-go" aria-hidden="true">›</span></a>
+    ${tp.length || tday.mood || note ? `<section class="fam-day">
+      ${tp.length ? `<div class="three-h"><h2>Today’s 3</h2><span class="three-n">${tp.filter(k => k.done).length} of ${tp.length} done</span></div>
+      <ul class="tops" aria-label="Today’s 3">${tp.map(k => `<li class="ftop ro${k.done ? ' done' : ''}"><span class="check ro" aria-hidden="true"></span><span class="ftop-t"><b>${esc(k.text)}</b><small>${k.done ? 'Done' : 'Not yet'}</small></span></li>`).join('')}</ul>` : ''}
+      ${tday.mood ? `<p class="fam-mood m-${tday.mood}"><i aria-hidden="true"></i><span class="kicker">Feeling</span><em>${MOOD[tday.mood]}</em></p>` : ''}
+      ${note ? `<blockquote class="pull"><span class="kicker">From the diary</span><span class="pull-q">${esc(note.length > 240 ? note.slice(0, 240).trim() + '…' : note)}</span></blockquote>` : ''}
+    </section>` : ''}
+    <section class="fam-week"><div class="three-h"><h2>This week</h2></div><div class="fw-row">${wk.map(d => `<a class="fw${d === today() ? ' now' : ''}" href="#family/${d}" aria-label="${nice(d, LONG)}">${thumb(d, peek(d), 'sm')}</a>`).join('')}</div></section>
     <h2 class="feed-h">All days</h2>
-    <div class="grid-feed">${posts.length ? posts.map(vcard).join('') : '<p class="empty wide">No days logged yet.</p>'}</div>
+    <div class="grid-feed">${posts.length ? posts.map(vcard).join('') : shelfEmpty}</div>
     <details class="card vmore"><summary>More about ${esc(first === 'Their' ? 'them' : first)}: month, mood, placements</summary>
     <div class="tiles">
       <div class="tile"><b>${tasks.length ? Math.round(done / tasks.length * 100) + '%' : '–'}</b><span>tasks done this month</span></div>
@@ -4662,13 +4700,9 @@ ${y}`);
       <ul class="famjobs">${[...offers, ...apps].map(a => `<li><b>${esc(a.company)}</b><span class="muted">${esc(a.role)}</span><span class="jstat j-${a.status}">${JOB[a.status]}</span></li>`).join('')}</ul></section>` : ''}
     </details>
     <p class="muted small vfoot">You can only read ${esc(first === 'Their' ? 'these' : first + '’s')} days, never change them. <a class="link" href="#settings">Settings</a></p>`;
+    }
     return `${pick}
-    <section class="channel">
-      <span class="avatar lg" aria-hidden="true">${initial()}</span>
-      <div class="channel-info"><h1>${s.name ? esc(s.name) : 'Their days'}</h1>
-        <p class="muted">${posts.length} day${posts.length === 1 ? '' : 's'} logged · ${logStreak()}-day streak${last ? ` · last update ${rel(last).toLowerCase()}` : ''}</p></div>
-      <div class="channel-actions">${followBtn()}<button class="btn ghost sm" data-act="famRefresh">Refresh</button></div>
-    </section>
+    ${mast(`Shared with you · ${posts.length} day${posts.length === 1 ? '' : 's'} · ${logStreak()}-day streak`, book, last ? `Last update ${rel(last).toLowerCase()}` : 'No days yet', famActs, 'fam-mast')}
     <div class="tiles">
       <div class="tile"><b>${tasks.length ? Math.round(done / tasks.length * 100) + '%' : '–'}</b><span>tasks done this month${tasks.length ? ` (${done} of ${tasks.length})` : ''}</span></div>
       <div class="tile"><b>${avgMood}</b><span>usual mood this month</span></div>
@@ -4682,7 +4716,7 @@ ${y}`);
     ${apps.length || offers.length ? `<section class="card"><div class="card-head"><div><h2>Placements</h2><span class="muted">Where applications stand</span></div></div>
       <ul class="famjobs">${[...offers, ...apps].map(a => `<li><b>${esc(a.company)}</b><span class="muted">${esc(a.role)}</span><span class="jstat j-${a.status}">${JOB[a.status]}</span></li>`).join('')}</ul></section>` : ''}
     <h2 class="feed-h">Days</h2>
-    <div class="grid-feed">${posts.length ? posts.map(vcard).join('') : '<p class="empty wide">No days logged yet.</p>'}</div>`;
+    <div class="grid-feed">${posts.length ? posts.map(vcard).join('') : shelfEmpty}</div>`;
   }
 
   function syncCard() {

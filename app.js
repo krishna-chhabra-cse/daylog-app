@@ -998,7 +998,7 @@ ${y}`);
     // Blocks: masthead, why, the double rule, today's 3 and the one Start button (or the dial), then the margin column:
     // now/next, one Tara slot and Open Today. From 1100px the margin column sits to the right, like a page's margin.
     // While the morning briefing is up, its pick chips stand in for the ones here, so they never show twice.
-    return `${signedOutCard()}<section class="focus">
+    return `${signedOutCard()}${pushNag()}<section class="focus">
       <div class="focus-main">
       ${focusMast()}
       ${why}
@@ -2424,6 +2424,7 @@ ${y}`);
   }
   // Fires each reminder once a day, within three hours of its time, while Daylog is open or in the background.
   function checkReminders() {
+    if (canPush() && !push.checked) return;
     if (!remind.on || !canNotify() || Notification.permission !== 'granted') return;
     const t = today(), d = new Date(), now = d.getHours() * 60 + d.getMinutes();
     let fired; try { fired = JSON.parse(localStorage.getItem(FIRED_KEY) || '{}'); } catch { fired = {}; }
@@ -3075,7 +3076,11 @@ ${y}`);
     const name = esc(her()), who = esc(db.settings.name.trim().split(' ')[0]);
     const head = `<header class="tara-head mast">${taraAv(56)}<div class="th-body"><span class="kicker th-k"><i aria-hidden="true"></i>Here for you</span><h1>${name}</h1><p class="deck">Keeps an eye on your days and cheers you on to your goals</p></div></header>`;
     if (!sync.on) return head + `<section class="card">${emptyState('tara', `${name} needs sync to be set up on this site.`, 'Add your Supabase project to config.js, then sign in.')}</section>`;
-    if (!sync.user) return head + `<section class="card">${emptyState('tara', 'Sign in and I’ll write back.', `Sign in under Settings → Account to talk to ${name}. Your days stay on this phone until then.`, '<a class="btn ghost" href="#settings/account">Open Settings</a>')}</section>`;
+    if (!sync.user) {
+      if (!sync.known && sync.status !== 'offline') return head + `<section class="card">${emptyState('tara', 'One moment…', 'Checking your sign-in.')}</section>`;
+      if (!sync.client) return head + `<section class="card">${emptyState('tara', `${name} can’t connect right now.`, 'Check your internet connection, then try again.', '<button class="btn" data-act="reloadPage">Try again</button>')}</section>`;
+      return head + `<section class="card">${emptyState('tara', 'This device is signed out.', `Sign in with the same email you use on your other devices and ${name} is right here. Your days on this device upload too.`)}${authForm()}</section>`;
+    }
     const busy = chat.busy, dis = busy ? 'disabled' : '';
     const imgs = chat.imgs.map((src, i) => `<span class="cap-img"><img src="${esc(src)}" alt="Photo ${i + 1}"><button type="button" class="cap-x" data-act="aiImgDel" data-i="${i}" aria-label="Remove photo ${i + 1}">×</button></span>`).join('');
     const fresh = !chat.msgs.length;
@@ -3268,10 +3273,47 @@ ${y}`);
 
   // Push: the reminder server (Supabase function "daylog-push") sends meal reminders to every device that turned them on.
   const pushFn = () => cfg.supabaseUrl + '/functions/v1/daylog-push';
-  const push = { sub: undefined, busy: false, msg: '' };
+  const push = { sub: undefined, busy: false, msg: '', checked: false };
+  // Remembers on this device that you turned reminders on (PUSH_KEY), or that you waved the Focus note away (NAG_KEY).
+  const PUSH_KEY = 'daylog.push', NAG_KEY = 'daylog.pushnag';
+  const flag = k => { try { return localStorage.getItem(k) === '1'; } catch { return false; } };
+  const setFlag = (k, on) => { try { on ? localStorage.setItem(k, '1') : localStorage.removeItem(k); } catch { /* asked again next visit */ } };
+  async function subscribePush() {
+    const res = await fetch(pushFn()), out = await res.json().catch(() => ({}));
+    if (!res.ok || !out.publicKey) throw new Error(out.error || 'Reminders are not set up on the server yet.');
+    const reg = await navigator.serviceWorker.ready;
+    return await reg.pushManager.getSubscription() || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uBytes(out.publicKey) });
+  }
+  async function savePush(sub) {
+    const j = sub.toJSON();
+    const { error } = await sync.client.from('daylog_push').upsert({ endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth,
+      tz: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata' }, { onConflict: 'endpoint' });
+    if (error) throw new Error('Could not save this device: ' + error.message);
+  }
+  // After sign-in: a device that has reminders on re-sends its address (the server may have lost it), and one where the
+  // browser dropped the subscription since you turned them on gets a new one.
+  async function ensurePush() {
+    if (!canPush() || !sync.user) return;
+    await pushRefresh();
+    try {
+      if (Notification.permission === 'granted' && (push.sub || flag(PUSH_KEY))) {
+        const sub = push.sub || await subscribePush();
+        await savePush(sub); push.sub = sub; setFlag(PUSH_KEY, true);
+      }
+    } catch { /* tried again on the next open */ }
+    if (state.view === 'settings' || state.view === 'focus') render();
+  }
+  // On Focus: this device only reminds you while Daylog is open.
+  const pushNag = () => {
+    if (!sync.user || !canPush() || !push.checked || push.sub || flag(NAG_KEY) || Notification.permission === 'denied') return '';
+    return `<section class="card pushnag" aria-label="Reminders on this device">
+      <div><b>Reminders stop when Daylog is closed</b><span class="muted small">This device isn't signed up for them yet. Turn them on to get pings with the app closed.</span></div>
+      <div class="row"><button class="btn" data-act="pushOn" ${push.busy ? 'disabled' : ''}>${push.busy ? 'Turning on…' : 'Turn on'}</button><button class="btn ghost" data-act="pushNagOff">Not here</button></div>
+      ${push.msg ? `<p class="muted small" role="status">${esc(push.msg)}</p>` : ''}</section>`;
+  };
   const canPush = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
   const b64uBytes = v => { const b = atob((v + '='.repeat((4 - v.length % 4) % 4)).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(b, c => c.charCodeAt(0)); };
-  async function pushRefresh() { try { const reg = await navigator.serviceWorker?.getRegistration(); push.sub = reg ? await reg.pushManager.getSubscription() : null; } catch { push.sub = null; } }
+  async function pushRefresh() { try { const reg = await navigator.serviceWorker?.getRegistration(); push.sub = reg ? await reg.pushManager.getSubscription() : null; } catch { push.sub = null; } push.checked = true; }
   function pushBlock() {
     if (!sync.on) return '';
     if (push.sub === undefined && canPush()) { push.sub = null; pushRefresh().then(() => { if (state.view === 'settings') render(); }); }
@@ -3281,7 +3323,7 @@ ${y}`);
     if (!sync.user) return `<div class="field">${head}<p class="muted">Sign in to get phone reminders on this device.</p></div>`;
     if (Notification.permission === 'denied') return `<div class="field">${head}<p class="muted">Notifications are blocked for this site. Allow them in your browser's site settings, then come back.</p></div>`;
     return `<div class="field">${head}${push.sub
-      ? `<div class="row"><span class="okline">On: meals, morning plan, night review, water, timers and nudges, even when Daylog is closed.</span><button class="btn ghost" data-act="pushTest" ${push.busy ? 'disabled' : ''}>Send a test</button><button class="btn ghost" data-act="pushOff" ${push.busy ? 'disabled' : ''}>Turn off</button></div>`
+      ? `<div class="row"><span class="okline">On: meals, morning plan, night review, water, timers and nudges, even when Daylog is closed.</span><button class="btn ghost" data-act="pushTest" ${push.busy ? 'disabled' : ''}>Send a test</button><button class="btn ghost" data-act="pushOff" ${push.busy ? 'disabled' : ''}>Turn off</button></div><p class="muted small">Do pings only show up when you open Daylog? On Android, set Chrome's battery use to Unrestricted (Settings → Apps → Chrome → Battery). On a PC, keep "Continue running background apps" on in Chrome's System settings. Each phone and computer has its own switch here.</p>`
       : `<div class="row"><button class="btn" data-act="pushOn" ${push.busy ? 'disabled' : ''}>${push.busy ? 'Turning on…' : 'Turn on phone reminders'}</button></div>`}${msg}</div>`;
   }
 
@@ -3718,25 +3760,20 @@ ${y}`);
       const st = sugarStreak(); if (x.nosugar === 'yes' && d === today() && st > 1) toast(`${st} days in a row. Keep going!`);
     },
     dietDay({ v }) { state.dw = +v; render(); },
+    pushNagOff() { setFlag(NAG_KEY, true); render(); },
+    reloadPage() { location.reload(); },
     async pushOn() {
       push.busy = true; push.msg = ''; render();
       try {
         if (await Notification.requestPermission() !== 'granted') throw new Error('Notifications were not allowed.');
-        const res = await fetch(pushFn()), out = await res.json().catch(() => ({}));
-        if (!res.ok || !out.publicKey) throw new Error(out.error || 'Reminders are not set up on the server yet.');
-        const reg = await navigator.serviceWorker.ready;
-        const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uBytes(out.publicKey) });
-        const j = sub.toJSON();
-        const { error } = await sync.client.from('daylog_push').upsert({ endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth,
-          tz: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata' }, { onConflict: 'endpoint' });
-        if (error) throw new Error('Could not save this device: ' + error.message);
-        push.sub = sub; push.msg = 'Phone reminders are on for this device.'; touch();
+        const sub = await subscribePush(); await savePush(sub);
+        push.sub = sub; push.checked = true; setFlag(PUSH_KEY, true); setFlag(NAG_KEY, false); push.msg = 'Phone reminders are on for this device.'; touch();
       } catch (err) { push.msg = err?.message || 'Could not turn on reminders.'; }
       push.busy = false; render();
     },
     async pushOff() {
       push.busy = true; render();
-      try { const v = push.sub; if (v) { await sync.client.from('daylog_push').delete().eq('endpoint', v.endpoint); await v.unsubscribe(); } push.sub = null; push.msg = 'Phone reminders are off for this device.'; }
+      try { const v = push.sub; if (v) { await sync.client.from('daylog_push').delete().eq('endpoint', v.endpoint); await v.unsubscribe(); } push.sub = null; setFlag(PUSH_KEY, false); setFlag(NAG_KEY, true); push.msg = 'Phone reminders are off for this device.'; }
       catch (err) { push.msg = err?.message || 'Could not turn reminders off.'; }
       push.busy = false; render();
     },
@@ -4735,7 +4772,7 @@ ${y}`);
   // device, so whoever uses it next starts empty. Theme and voice settings stay.
   // The sync record goes first: once it is gone, other open tabs stop writing (see wipedHere), so they can't put
   // the days back in the moment between removing it and removing the days.
-  const PERSONAL_KEYS = [SKEY, OWNER_KEY, KEY, TIMER_KEY, FIRED_KEY, 'daylog.stepslog', CHAT_KEY, JOIN_KEY];
+  const PERSONAL_KEYS = [SKEY, OWNER_KEY, KEY, TIMER_KEY, FIRED_KEY, 'daylog.stepslog', CHAT_KEY, JOIN_KEY, PUSH_KEY, NAG_KEY];
   const unsynced = () => docKeys().filter(k => { const h = docHash(k); if (h === null) return false; return h !== meta.shadow[k] && !(k === 'meta' && h === BLANK_META); }).length;
   async function forgetLocal() {
     clearTimeout(persistTimer); persistTimer = 0;   // a write still waiting must not put the days back
@@ -4762,7 +4799,8 @@ ${y}`);
     sync.client.auth.onAuthStateChange((_, session) => setTimeout(() => {
       if (sync.wiping) return;                                           // reloading into a clean device
       const u = session?.user || null, was = sync.user?.id || null;
-      if ((u?.id || null) === was && sync.status !== 'off') return;
+      const first = !sync.known; sync.known = true;
+      if ((u?.id || null) === was && sync.status !== 'off') { if (first) render(); return; }
       // This device still holds another account's days (its login ran out and someone else signed in): clear them first,
       // so they are never uploaded into this account. The new user is only adopted after that, so no sync can run with
       // the old account's records. A device that was only used signed out keeps and uploads its days.
@@ -4775,7 +4813,7 @@ ${y}`);
       if (u) {
         if (meta.uid !== u.id) { meta = { uid: u.id, shadow: {}, at: {}, imgh: 1 }; sync.cleanRev = -1; saveMeta(); }
         if (readOwner() !== u.id) saveOwner(u.id);
-        runSync(); startLive(u.id);
+        runSync(); startLive(u.id); ensurePush();
         claimInvite().then(loadFamily).catch(() => {});
       } else {
         // Another tab signed out and cleared this device: reload so this tab can't write the old days back.
@@ -4786,7 +4824,7 @@ ${y}`);
         if (was && !sync.signingOut) toast('Signed out — this device stopped syncing. Sign in on Focus to send your changes.');
         sync.signingOut = false;
       }
-      if (state.view === 'settings' || state.view === 'family' || state.view === 'join' || state.view === 'focus') render();
+      render();   // every page can depend on who is signed in (Tara, Plan, Insights…); typing and focus survive a render
     }, 0));
     // Leaving the app (switching apps, locking the phone, closing the tab): upload now instead of waiting for the
     // 1.5 s debounce, which a phone often never gets once the app is in the background.
@@ -4814,7 +4852,7 @@ ${y}`);
       const s = document.createElement('script');
       s.src = src; if (/^https:/.test(src)) s.crossOrigin = 'anonymous';   // CORS, so the service worker may cache it
       s.onload = () => { initSync(); if (state.view === 'settings') render(); };
-      s.onerror = () => { s.remove(); if (next) load(next); else setStatus('offline'); };
+      s.onerror = () => { s.remove(); if (next) load(next); else { setStatus('offline'); render(); } };
       document.head.append(s);
     };
     load(SDK, SDK_CDN);
@@ -4839,7 +4877,8 @@ ${y}`);
     navigator.serviceWorker.addEventListener('message', e => { if (e.data?.type === 'daylog-update') toast('New version ready', () => location.reload(), 'Refresh'); });
   }
   cameBack(true);
-  setInterval(checkReminders, 30000); checkReminders();
+  setInterval(checkReminders, 30000);
+  if (canPush()) pushRefresh().finally(() => { checkReminders(); if (state.view === 'focus') render(); }); else checkReminders();
   setInterval(() => { if (!document.hidden) seen(); }, 30 * 60000);
   document.addEventListener('visibilitychange', () => { if (document.hidden) { hiddenAt = Date.now(); flushPersist(); return; } checkReminders(); cameBack(); });
   // Saving waits 300 ms for typing to pause; a phone may kill a hidden or closing page before that, so write now.

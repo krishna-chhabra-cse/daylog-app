@@ -1535,7 +1535,7 @@ ${y}`);
     </section>
     ${tab === 'tasks' ? quickSpend(d) : ''}
 
-    ${tab === 'health' && !logged && !x.steps && !x.weight ? emptyState('health', 'Nothing logged yet.', 'Sleep, water and steps, as the day goes.') : ''}
+    ${tab === 'health' && !logged && !x.steps && !x.weight ? emptyState('health', 'Nothing logged yet.', 'Sleep, water and steps, as the day goes.').replace('class="empty"', `class="empty h-empty" data-d="${d}"`) : ''}
     <section class="card hcard"${hid('health', 'sleep')}>
       <div class="card-head"><div><h2>Sleep</h2><span class="muted">The night before ${diff(d, today()) === 0 ? 'today' : nice(d)}</span></div><b class="sleep-sum" id="sleep-sum">${sleepText(x)}</b></div>
       <div class="two">
@@ -3366,7 +3366,11 @@ ${y}`);
     document.body.classList.toggle('viewer', vm);
     const leaf = shown === state.view ? leafOf() : '';
     app.className = 'v-' + shown + (leaf ? ' v-' + leaf : '');
+    // Health's empty state sits above the cards and goes away with the first glass or bedtime logged. Take its height
+    // back off the scroll so the card under your finger does not jump up the page.
+    const he = app.querySelector(':scope > .h-empty'), heH = he && window.scrollY > 0 ? he.offsetHeight + (parseFloat(getComputedStyle(app).rowGap) || 0) : 0;
     app.innerHTML = VIEWS[shown]();
+    if (heH && !app.querySelector(':scope > .h-empty') && state.view === 'today' && state.ttab === 'health' && state.date === he.dataset.d) window.scrollBy(0, -heH);
     fx.tick = null; fx.won = false; fx.water = null;
     if (strip) { const c = app.querySelector('.chips'); if (c) c.scrollLeft = strip; }
     app.querySelectorAll('[data-hm]').forEach(e => { e.scrollLeft = e.scrollWidth; });   // the heatmap opens on today

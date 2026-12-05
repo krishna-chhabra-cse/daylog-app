@@ -497,7 +497,8 @@ button:disabled, .btn:disabled { opacity: .55; cursor: default; transform: none;
 .meals label { display: grid; gap: 6px; min-width: 0; }
 @media (max-width: 480px) { .meals { grid-template-columns: 1fr; } }
 .stars { display: flex; gap: 2px; }
-.stars button { font-size: 30px; line-height: 1; color: var(--line); width: 44px; height: 44px; }
+.stars button { font-size: 30px; line-height: 1; color: var(--field); width: 44px; height: 44px; transition: color var(--d1); }
+.stars button:not(.on):hover { color: var(--ink-2); }
 .stars button.on { color: var(--mid); }
 .facts { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 14px; color: var(--muted); }
 .facts b { color: var(--ink); font-weight: 600; }
@@ -1238,7 +1239,7 @@ main.v-money { max-width: 760px; }
 .tl-pick { background: none; border: 0; padding: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; display: grid; min-width: 0; white-space: normal; }
 .tl-pick:hover { color: var(--ink); } .tl-pick:hover .tl-when { text-decoration: underline; }
 .tl-name .tl-when { display: block; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.tl-when.add { color: var(--accent); font-weight: 500; }
+.tl-when.add { color: var(--pen); font-weight: 500; }
 .tlegend li.tl-edit { display: block; padding: 10px 12px; margin: 4px -12px; border-radius: 10px; background: var(--raised); }
 .tform { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: end; }
 .tform .tl-name { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; font-weight: 600; }
@@ -1749,7 +1750,9 @@ main.v-focus { max-width: calc(680px + 2 * var(--pad)); padding-top: 24px; }
 .three-h h2 { font-size: 22px; line-height: 28px; }
 .three-n { margin-left: auto; font: 500 11px/14px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); font-variant-numeric: lining-nums tabular-nums; }
 /* "That's the day won.", written in the margin in his own hand, with its own underline */
-.won { display: inline-grid; font: 700 26px/1 var(--hand); color: var(--accent); transform: rotate(-2deg); transform-origin: left center; margin: 0; }
+.won { display: inline-grid; font: 700 26px/1 var(--hand); color: var(--accent); transform: rotate(-2deg); transform-origin: left center; margin: 0 0 -12px; }
+/* a phone has no room for the note and the count on one line; the note already says all three are done */
+@media (max-width: 479px) { .three-h .won ~ .three-n { display: none; } }
 .won svg { width: 100%; height: 8px; margin-top: 2px; overflow: visible; }
 .won path { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; vector-effect: non-scaling-stroke; }
 .won.just { animation: fade-in 200ms linear both; }
@@ -1812,6 +1815,11 @@ main.v-focus { max-width: calc(680px + 2 * var(--pad)); padding-top: 24px; }
 .nownext p { margin: 0; overflow-wrap: anywhere; }
 .nownext b { font: 500 11px/14px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--pen); margin-right: 8px; }
 .nownext .link { padding: 2px 0; margin: 0; font-size: 13px; }
+/* phone: the small text links on Focus keep their look but get a 44px tall hit area */
+@media (max-width: 719px) {
+  .why .link, .why-mini .link, .nownext .link, .focus .link.center, .tara-slot .link, .tara-slot .linkbtn { position: relative; }
+  .why .link::before, .why-mini .link::before, .nownext .link::before, .focus .link.center::before, .tara-slot .link::before, .tara-slot .linkbtn::before { content: ""; position: absolute; inset: -10px -6px; }
+}
 /* 8. the Tara slot: never more than one; her line in italic, the action as a link */
 .tara-slot, .focus-side .tara-card { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; align-items: start; gap: 6px 14px;
   background: var(--tara-soft); border: 1px solid color-mix(in srgb, var(--tara) 30%, var(--line)); box-shadow: none; }
@@ -1863,8 +1871,10 @@ main.v-today > .link.center { margin-top: -8px; }
 .wl-ico { border-radius: var(--r-sm); background: var(--accent-soft); color: var(--accent); }
 .weeklink b { font: 600 15px/22px var(--sans); }
 /* phone: [check][text ......][actions] on the first line, the meta (time, length, category) on one line under the words.
-   Night-review rows (.rv) carry wider buttons (→ Tomorrow, Drop) and keep the wrapping layout. */
+   Night-review rows (.rv) carry wider buttons (→ Tomorrow, Drop): the meta gets its own line and the buttons the next. */
 @media (max-width: 560px) {
+  .task.rv:not(.editing) > .t-meta { flex: 1 1 100%; }
+  .task.rv:not(.editing) > .t-act { margin-left: 34px; }
   .task:not(.editing, .rv) { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; }
   .task:not(.editing, .rv) > .check { grid-row: 1; grid-column: 1; }
   .task:not(.editing, .rv) > .t-text { grid-row: 1; grid-column: 2; }
@@ -1889,12 +1899,14 @@ main.v-today > .link.center { margin-top: -8px; }
 /* water: each glass an outline whose water rises from the bottom (a 36 x 44 target around a 28 x 36 glass) */
 .drops { gap: 0; margin-left: -4px; }
 .drop { position: relative; width: 36px; height: 44px; border: 0; border-radius: var(--r-sm); background: none; }
-.drop::before { content: ""; position: absolute; left: 4px; top: 4px; width: 28px; height: 36px; box-sizing: border-box; border: 1.5px solid var(--water); border-radius: 4px 4px 9px 9px; transition: background-color var(--d1); }
-.drop::after { content: ""; position: absolute; left: 5.5px; bottom: 5.5px; width: 25px; height: 0; border-radius: 2.5px 2.5px 7.5px 7.5px; background: var(--water); transition: height var(--d3) var(--ease-out); }
+.drop::before { content: ""; position: absolute; left: calc(50% - 14px); top: 4px; width: 28px; height: 36px; box-sizing: border-box; border: 1.5px solid var(--water); border-radius: 4px 4px 9px 9px; transition: background-color var(--d1); }
+.drop::after { content: ""; position: absolute; left: calc(50% - 12.5px); bottom: 5.5px; width: 25px; height: 0; border-radius: 2.5px 2.5px 7.5px 7.5px; background: var(--water); transition: height var(--d3) var(--ease-out); }
 .drop.full::after { height: 33px; }
 .drop.full.just::after { animation: glass-fill var(--d3) var(--ease-out) both; }
 .drop:hover::before { background: color-mix(in srgb, var(--water) 10%, transparent); }
 .drop.full { background: none; border: 0; }
+/* tablet: the half-width card holds eight glasses on one line when each target is 30px wide */
+@media (min-width: 720px) and (max-width: 1099px) { .drops { margin-left: -1px; } .drop { width: 30px; } }
 /* Reflect: the diary is a writing surface, ruled top and bottom only */
 .diary .card-head { align-items: flex-start; }
 .diary-in { font: 400 18px/28px var(--serif); background: transparent; border: 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); border-radius: 0;

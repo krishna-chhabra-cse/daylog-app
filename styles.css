@@ -1950,3 +1950,33 @@ main.v-today > .row.end { margin-top: 8px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ---------- Plan: the calendar as a 1px-ruled grid, placements as a ledger, goals as chapters ---------- */
+main.v-calendar .card.pad-s > .grid:not(.head) { gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; }
+main.v-calendar .grid.head span { font: 500 11px/14px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); background: none; }
+main.v-calendar .cell { border-radius: 0; border: 0; background: var(--surface); align-items: flex-start; padding: 8px; min-height: 52px; aspect-ratio: auto; }
+main.v-calendar .cell:nth-child(7n), main.v-calendar .cell:nth-child(7n-1) { background: var(--bg); }
+main.v-calendar .cell.blank { background: var(--bg); }
+main.v-calendar .cell:not(.blank):hover { border: 0; box-shadow: inset 0 0 0 1px var(--rule); }
+main.v-calendar .cell .num { align-self: flex-start; font: 500 17px/1.2 var(--serif); font-variant-numeric: lining-nums tabular-nums; }
+main.v-calendar .cell.is-today .num { background: none; color: var(--accent); padding: 0 0 2px; border-radius: 0; box-shadow: 0 2px 0 var(--accent); }
+main.v-calendar .cell.is-sel { box-shadow: inset 0 0 0 2px var(--ink); }
+main.v-calendar .cell:focus-visible { outline: 2px solid var(--ink); outline-offset: -4px; }
+@media (min-width: 720px) {
+  main.v-calendar .cell { min-height: 88px; }
+  main.v-calendar .mk { border-radius: var(--r-xs); background: var(--raised); box-shadow: inset 3px 0 0 var(--line); font: 500 11px/1.35 var(--sans); color: var(--ink); }
+}
+.ptiles { gap: 0; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); overflow: hidden; }
+.ptile { background: none; border-radius: 0; border-top: 0; border-right: 1px solid var(--line); padding: 12px 14px; }
+.ptile:last-child { border-right: 0; }
+.ptile span { font: 500 11px/14px var(--mono); letter-spacing: .1em; text-transform: uppercase; display: flex; align-items: center; gap: 6px; }
+.ptile span::before { content: ""; width: 8px; height: 8px; flex: none; background: var(--k); }
+@media (max-width: 640px) { .ptile:nth-child(3n) { border-right: 0; } .ptile:nth-child(-n+3) { border-bottom: 1px solid var(--line); } }
+.pbar { height: 8px; border-radius: 4px; gap: 2px; }
+.goal-list { counter-reset: chap; }
+.goal, .chal { counter-increment: chap; background: var(--surface); border: 1px solid var(--line); border-bottom-color: var(--rule); border-radius: var(--r); padding: 16px 18px; }
+.goal .goal-h::before, .chal .goal-h::before { content: counter(chap, decimal-leading-zero); flex-basis: 100%; font: 500 11px/14px var(--mono); letter-spacing: .12em; color: var(--accent); }
+.goal .goal-h b, .chal .goal-h b { font: 500 20px/26px var(--serif); letter-spacing: -0.01em; }
+.goal .goal-h .muted, .chal .goal-h .muted { font: italic 400 15px/22px var(--serif); color: var(--ink-2); }
+.future li { background: var(--paper, var(--surface)); border: 1px solid var(--line); font: italic 400 16px/26px var(--serif); }
+.future .prose::before { content: "Dear future me,"; display: block; font: 700 24px/1.2 var(--hand); color: var(--ink); font-style: normal; margin-bottom: 4px; }

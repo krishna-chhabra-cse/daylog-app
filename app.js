@@ -832,8 +832,10 @@ ${y}`);
     const t = today(), needToday = !q && state.chip === 'all' && !all.includes(t);
     const ghost = needToday ? `<a class="vcard ghost" href="#today/${t}"><div class="thumb"><div class="gen empty"><span class="plus">+</span><span>Log today</span></div></div>
       <div class="vbody"><h3>${nice(t, LONG)}</h3><p class="vmeta">Nothing logged yet today</p></div></a>` : '';
-    if (!list.length && !ghost) return all.length ? emptyState('days', 'No days match that.', 'Try another word, or clear the filter.').replace('class="empty"', 'class="empty wide"')
-      : emptyState('days', 'No days yet.', viewing ? 'Days show up here once they are logged.' : 'Log today and it becomes the first book on the shelf.').replace('class="empty"', 'class="empty wide"');
+    const noneYet = emptyState('days', 'No days yet.', viewing ? 'Days show up here once they are logged.' : 'Log today and it becomes the first book on the shelf.').replace('class="empty"', 'class="empty wide"');
+    if (!list.length && !ghost) return all.length ? emptyState('days', 'No days match that.', 'Try another word, or clear the filter.').replace('class="empty"', 'class="empty wide"') : noneYet;
+    // A brand-new shelf: the "Log today" cover, then the closed-book sketch under it
+    if (!all.length) return ghost + noneYet;
     // 40 cards at a time: each one carries a cover picture, so a year of days would make every keystroke slow
     const max = state.feedMax || FEED_STEP, left = list.length - max;
     return ghost + list.slice(0, max).map(vcard).join('')
@@ -2108,7 +2110,7 @@ ${y}`);
     </section>` : ''}
     ${problemLog()}
     <section class="card">
-      <div class="card-head"><div><h2>All topics</h2><span class="muted">Light bar: all time · dark bar: last 14 days. Tag a placement or study task with a topic and the timer fills this in.</span></div></div>
+      <div class="card-head"><div><h2>All topics</h2><span class="muted">Faint bar: all time · solid bar: last 14 days. Tag a placement or study task with a topic and the timer fills this in.</span></div></div>
       ${list.length ? `<ul class="topics">${rows}</ul>` : '<p class="empty">No topics yet. Add one below.</p>'}
       <form class="addrow" data-form="addTopic"><input name="name" placeholder="Add a topic, e.g. Tries or SQL" maxlength="40" required autocomplete="off" aria-label="New topic"><button class="btn">Add</button></form>
     </section>`;
@@ -2618,7 +2620,7 @@ ${y}`);
         <div class="row end"><button class="btn">Start 30 days</button></div></form>
     </section>
     <section class="card"><div class="card-head"><div><h2>Reading list</h2><span class="muted">Tap a book to move it along: want → reading → finished.</span></div></div>
-      ${db.books.length ? `<ul class="books">${db.books.map(b => `<li><button type="button" class="book b-${b.status}" data-act="bookNext" data-id="${b.id}">${esc(b.title)}<span>${BOOK[b.status]}</span></button><button class="x" data-act="bookDel" data-id="${b.id}" aria-label="Remove ${esc(b.title)}">×</button></li>`).join('')}</ul>` : ''}
+      ${db.books.length ? `<ul class="books">${db.books.map(b => `<li><button type="button" class="book b-${b.status}" data-act="bookNext" data-id="${b.id}"><b class="bk-t">${esc(b.title)}</b><span>${BOOK[b.status]}</span></button><button class="x" data-act="bookDel" data-id="${b.id}" aria-label="Remove ${esc(b.title)}">×</button></li>`).join('')}</ul>` : ''}
       <form class="inline-add" data-form="addBook"><input name="title" maxlength="120" placeholder="Atomic Habits" aria-label="Book title" required><button class="btn">Add</button></form>
     </section>`;
   }

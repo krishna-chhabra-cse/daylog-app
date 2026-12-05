@@ -658,7 +658,7 @@ a.e-main:hover b { text-decoration: underline; text-underline-offset: 3px; }
 .mday.blank { background: none; }
 .mday[class*=" s-"] { background: var(--k); color: #fff; font-weight: 600; }
 :root[data-scheme=dark] .mday[class*=" s-"] { color: #111110; }
-.mday.future { opacity: .45; }
+.mday.future { background: none; box-shadow: inset 0 0 0 1px var(--line); color: var(--muted); }
 .mday.is-today { box-shadow: inset 0 0 0 2px var(--ink); }
 .mday:not(.blank):hover { outline: 2px solid var(--line); outline-offset: 1px; }
 .sq { display: inline-block; width: 11px; height: 11px; border-radius: 3px; background: var(--k, var(--raised)); }
@@ -750,7 +750,7 @@ main.v-jobs { max-width: 900px; }
 .jobform select { width: 100%; }
 .end-btns { justify-content: flex-end; }
 
-.chips .cnt { font-weight: 500; opacity: .6; margin-left: 2px; font-variant-numeric: tabular-nums; }
+.chips .cnt { font-weight: 500; opacity: .78; margin-left: 2px; font-variant-numeric: tabular-nums; }
 .jobs { display: grid; gap: 10px; }
 .job { gap: 10px; border-left: 4px solid var(--k); }
 .job.editing { border-left-color: var(--line); }
@@ -940,7 +940,7 @@ a.topic:hover { text-decoration: underline; }
 .private-read { border-top: 1px dashed var(--line); margin-top: 12px; }
 
 /* ---------- family ---------- */
-.btn.sm { height: 32px; padding: 0 13px; font-size: 13px; }
+.btn.sm { padding: 0 13px; font-size: 13px; }
 .avatar.sm { width: 32px; height: 32px; font-size: 15px; }
 .fam { display: grid; gap: 12px; }
 .fam h2 svg { flex: none; }
@@ -1028,7 +1028,7 @@ a.topic:hover { text-decoration: underline; }
 /* the marker line: a flat 2px stripe that grows across the words, line by line */
 .note-t span { background: linear-gradient(currentColor, currentColor) no-repeat 0 58% / 0 2px; transition: background-size .5s cubic-bezier(.3, .7, .3, 1); }
 .note.done .note-t span { background-size: 100% 2px; }
-.note-m { font-size: 12px; font-weight: 500; color: var(--k); }
+.note-m { font-size: 12px; font-weight: 500; color: color-mix(in srgb, var(--k) 80%, var(--ink)); }
 .stamp { position: absolute; right: 8px; bottom: 8px; padding: 2px 7px; border: 2px solid var(--hi); border-radius: 4px; color: var(--hi); font: 600 11px/1.3 var(--mono); letter-spacing: .08em; text-transform: uppercase; transform: rotate(-9deg) scale(1.6); opacity: 0; background: var(--paper); }
 .note.done .stamp { opacity: 1; transform: rotate(-9deg) scale(1); }
 .note.done.just .stamp { transition: transform .22s cubic-bezier(.2, 1.4, .4, 1) .42s, opacity .12s linear .42s; }
@@ -1923,8 +1923,8 @@ main.v-today > .link.center { margin-top: -8px; }
 /* the night review: each step is numbered in red italic, and a closed day ends on the fleuron */
 .rv-h { margin-top: 16px; }
 .rv-n { font: italic 500 22px/1 var(--serif); color: var(--accent); margin-right: 10px; }
-.closed { display: grid; justify-items: center; gap: 10px; padding: 8px 0 4px; }
-.closed p { font: italic 400 17px/26px var(--serif); color: var(--ink-2); margin: 0; }
+.closed:not(.ops) { display: grid; justify-items: center; gap: 10px; padding: 8px 0 4px; }
+.closed:not(.ops) p { font: italic 400 17px/26px var(--serif); color: var(--ink-2); margin: 0; }
 main.v-today > .row.end { margin-top: 8px; }
 
 /* ---------- motion: calm and ink-like ---------- */
@@ -2290,9 +2290,10 @@ a.hm:hover, a.hm:focus-visible { outline: 2px solid var(--pen); outline-offset: 
 .fw { display: block; min-width: 0; border-radius: var(--r-sm); }
 .fw .thumb.sm { width: auto; aspect-ratio: 4 / 5; }
 .fw .thumb.sm .badge, .fw .thumb .prog { display: none; }
-.fw .gen { padding: 10cqw; }
-.fw .gen-day { font-size: 44cqw; }
-.fw .gen-mon { font-size: max(9px, 11cqw); }
+.fw .gen { padding: 15cqw 15cqw 14cqw; }
+.fw .gen-bot { flex-direction: column; align-items: flex-start; gap: 3cqw; }
+.fw .gen-day { font-size: 40cqw; line-height: .9; }
+.fw .gen-mon { font-size: max(8px, 9.5cqw); letter-spacing: .04em; }
 .fw.now .thumb { outline: 2px solid var(--accent); outline-offset: 2px; }
 .fw:focus-visible { outline: none; }
 .fw:focus-visible .thumb { outline: 2px solid var(--pen); outline-offset: 2px; }
@@ -2342,3 +2343,73 @@ a.hm:hover, a.hm:focus-visible { outline: 2px solid var(--pen); outline-offset: 
   .chal-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); max-width: none; }
 }
 .goal .goal-h > .muted, .chal .goal-h > .muted { flex-basis: 100%; margin-top: -4px; }
+
+/* ---------- Everything else, review pass ---------- */
+/* the reading list: the status flair keeps its own look when the title is struck through */
+.book.b-done, .book:hover { text-decoration: none; }
+.bk-t { font-weight: inherit; min-width: 0; overflow-wrap: anywhere; }
+.book:hover .bk-t { text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 1px; }
+.book.b-done .bk-t { text-decoration-line: line-through; text-decoration-color: var(--accent); text-decoration-thickness: 1.5px; }
+.book > span { flex: none; }
+/* "Revised" sits on every due row: a hairline button, so the problem names carry the weight */
+.plist .mini { background: none; color: var(--ink); border-color: var(--rule); }
+.plist .mini:hover { background: none; border-color: var(--ink); }
+/* Share on the month report keeps its size instead of stretching across the card */
+.report .row.end > .btn { flex: none; }
+/* the diet plan's seven days fill the row instead of squeezing into 28px buttons */
+.diet-set .seg.wk { width: 100%; max-width: 440px; }
+/* Add a company: the chevron already says open or closed, so the plus stays a plus */
+.addjob[open] .plus { transform: none; }
+/* cards side by side in the week grid keep their content at the top instead of spreading it to match the taller card */
+.wgrid > .card { align-content: start; }
+/* a link at the right of a card head sits on the title line */
+.card-head > .link { align-self: flex-start; }
+/* opened letters to future you: the shared chevron instead of the browser's triangle */
+.future .open summary { display: flex; align-items: center; gap: 10px; list-style: none; cursor: pointer; }
+.future .open summary::-webkit-details-marker { display: none; }
+.future .open summary::after { content: ""; flex: none; width: 7px; height: 7px; margin-left: auto; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); transition: transform var(--d2) var(--ease-out); }
+.future .open details[open] > summary::after { transform: rotate(45deg); }
+.future .open summary:hover { color: var(--ink); }
+/* cardio by month: the four counts as one ledger strip with a status square, like the other tiles */
+.mtitle { font: 500 11px/14px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); margin: 0; }
+.ctiles { gap: 0; border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; }
+.ctile { gap: 4px; padding: 16px; border: 0; border-radius: 0; background: none; box-shadow: 1px 0 0 var(--line), 0 1px 0 var(--line); }
+.ctile b { font: 500 30px/34px var(--serif); letter-spacing: -0.02em; font-variant-numeric: lining-nums tabular-nums; }
+.ctile span { display: flex; align-items: center; gap: 8px; font: 400 13px/18px var(--sans); color: var(--muted); }
+.ctile span::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 2px; background: var(--k, var(--line)); }
+.hbox { border-radius: var(--r-xs); border-style: solid; border-color: var(--field); }
+/* phone: every remaining control on these screens reaches 44px */
+@media (max-width: 719px) {
+  .mini { position: relative; }
+  .mini::before { content: ""; position: absolute; inset: -2px 0; }
+  .ask-send .mini { height: 44px; }
+  .msg-play { min-width: 44px; justify-content: center; }
+  .jstatus select { height: 44px; }
+  a.e-main { min-height: 44px; align-content: center; }
+  main select { min-height: 44px; }
+  .search input { align-self: stretch; }
+  .chal-grid { grid-template-columns: repeat(5, minmax(0, 44px)); justify-content: start; }
+  .card-head > .link { margin-top: -10px; }
+  /* small ghost buttons (family Refresh, Remove) reach 44px without growing */
+  .btn.sm { position: relative; }
+  .btn.sm::before { content: ""; position: absolute; inset: -2px 0; }
+  /* date fields in half-width columns show the whole date beside the picker icon */
+  main input[type=date] { padding-left: 10px; padding-right: 8px; }
+}
+
+/* ---------- Everything else, second review pass ---------- */
+/* a done note on the board greys to muted ink instead of half opacity, so the strike-through title still reads at 4.5:1 */
+.note.done .note-t, .note.done .note-m { opacity: 1; color: var(--muted); }
+.note.done.just .note-t, .note.done.just .note-m { transition: color .3s ease .35s; }
+/* the empty "Log today" cover is a cover, not an empty-state block: keep it centred and full size */
+.gen.empty { display: flex; max-width: none; margin: 0; padding: 0; align-content: center; font: italic 500 16px/22px var(--serif); }
+.gen.empty .plus { font-style: normal; }
+/* Seal it lines up with the date field beside it, not with its label */
+.goal-form .two { align-items: end; }
+/* phone: the whole checkbox line is a 44px target */
+@media (max-width: 719px) {
+  .checkline { min-height: 44px; align-items: center; }
+  .checkline input { margin: 0; }
+}
+/* the "Open on" label gets air under the letter box above it */
+.goal-form .field + .two { margin-top: 12px; }

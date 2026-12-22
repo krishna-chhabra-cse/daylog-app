@@ -8,3 +8,6 @@ supabase.sql
 .gitignore
 README.md
 node_modules
+docs
+LICENSE
+supabase

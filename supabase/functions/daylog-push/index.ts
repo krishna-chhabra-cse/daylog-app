@@ -189,7 +189,7 @@ async function dueFor(userId: string, meta: any, tz: string): Promise<{ date: st
         db.from("daylog_docs").select("data").eq("user_id", userId).eq("key", "day:" + now.date).maybeSingle(),
       ]);
       const n = Math.max(srow?.steps ?? 0, Number(drow?.data?.steps) || 0);
-      if (n < goal / 2) notes.push({ slot: "nudge-steps", title: `${her}: only ${n.toLocaleString("en-IN")} steps so far 👀`, body: "Chalo, a 20-minute walk adds about 2,000. I'll be counting!", url: "#today" });
+      if (n < goal / 2) notes.push({ slot: "nudge-steps", title: `${her}: only ${n.toLocaleString("en-IN")} steps so far 👀`, body: "A 20-minute walk adds about 2,000.", url: "#today" });
     }
     if (!off.includes("deadline") && nearly(20 * 60)) {
       const items = [
@@ -212,7 +212,7 @@ async function dueFor(userId: string, meta: any, tz: string): Promise<{ date: st
         const keys = [0, 1, 2].map((n) => "day:" + shiftDay(now.date, -n));
         const { data: rows } = await db.from("daylog_docs").select("key,data").eq("user_id", userId).in("key", keys);
         if (!(rows ?? []).some((r: any) => typeof r.data?.note === "string" && r.data.note.trim()))
-          note = { slot: "nudge-log", title: `${her}: one line about today?`, body: "Aaj ek line likh do? Whatever the day was, one sentence is enough.", url: `#today/${now.date}` };
+          note = { slot: "nudge-log", title: `${her}: one line about today?`, body: "Whatever the day was, one sentence is enough.", url: `#today/${now.date}` };
       }
       if (note) notes.push(note);
     }

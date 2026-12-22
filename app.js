@@ -140,6 +140,7 @@
       stepGoal: num(v.stepGoal, 1000, 50000, b.stepGoal), nudges: v.nudges !== false,
       // morning plan and night review times, synced so the reminder server can send them ('' = off)
       morningAt: v.morningAt === '' ? '' : okClock(v.morningAt) ? v.morningAt : b.morningAt, nightAt: v.nightAt === '' ? '' : okClock(v.nightAt) ? v.nightAt : b.nightAt, buddy: str(v.buddy).replace(/[^\p{L} ]/gu, '').trim().slice(0, 20),
+      ...(v.tone === 'loving' ? { tone: 'loving' } : {}),   // how Tara talks; friendly (the default) is not stored
       off: [...new Set((Array.isArray(v.off) ? v.off : []).filter(k => pick(k, TRACK) || pick(k, NUDGE)))].sort(),
       // Focus mode: your "why", whether the app opens on it, and the goal-ping times ([] = off)
       why: str(v.why).trim().slice(0, 120), focusStart: v.focusStart !== false,
@@ -432,7 +433,7 @@ ${y}`);
 
   // ---------- state + routing ----------
   // Six sections (plus Family). Pages that used to have their own menu item are now tabs inside one of them.
-  const VIEWS_LIST = ['focus', 'today', 'plan', 'ask', 'insights', 'settings', 'family', 'join', 'day'];
+  const VIEWS_LIST = ['focus', 'today', 'plan', 'ask', 'insights', 'settings', 'family', 'join', 'day', 'privacy'];
   // Old addresses (bookmarks, phone reminders, links in old notes) still land on the section and tab they moved to.
   const ALIAS = { home: 'focus', capture: 'ask', board: 'today/board', review: 'today/reflect', calendar: 'plan/calendar', jobs: 'plan/placements', dsa: 'plan/placements/dsa',
     goals: 'plan/goals', stats: 'insights', week: 'insights/week', report: 'insights/month', money: 'insights/money' };
@@ -1402,7 +1403,7 @@ ${y}`);
   };
   const allDone = d => { const c = counted(peek(d)); return c.length > 0 && c.every(t => t.done); };
   function celebrate() {
-    toast(`${her()}: Every task done! So proud of you, jaan 💕`);
+    toast(`${her()}: Every task done! ${loving() ? 'So proud of you, jaan 💕' : 'Great work today.'}`);
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     const box = document.createElement('div'); box.className = 'confetti'; box.setAttribute('aria-hidden', 'true');
     const tones = ['tp-placement', 'tp-study', 'tp-college', 'tp-health', 'tp-personal', 'tp-b2'];
@@ -1428,9 +1429,9 @@ ${y}`);
     if (!sync.on || !sync.client || sync.user) return '';
     const has = postDates().length > 0;
     return `<section class="card signin-card${has ? ' warn' : ''}">
-      <div class="card-head"><div>${has ? '<span class="kicker">Not syncing</span>' : ''}<h2>${has ? 'Sign in to sync this device' : 'Sign in'}</h2><span class="muted">${has
+      <div class="card-head"><div>${has ? '<span class="kicker">Not syncing</span>' : ''}<h2>${has ? 'This device is not syncing' : 'Keep your days on every device'}</h2><span class="muted">${has
         ? 'This device is signed out, so what you add here is not reaching your other devices. Sign in with the same email and it will all upload.'
-        : 'To see your days on this device, or the days someone shared with you, sign in with the same email you used before.'}</span></div>${has ? illus('signedOut') : ''}</div>
+        : 'Sign in, or create an account, and what you log here follows you to your phone and laptop.'}</span></div>${has ? illus('signedOut') : ''}</div>
       ${authForm()}</section>`;
   };
 
@@ -2318,7 +2319,7 @@ ${y}`);
     const old = others.length ? `<details class="letters-old"><summary>Other weeks' letters (${others.length})</summary>${others.map(([wk, o]) => `<details class="letter"><summary>Week of ${nice(wk, { day: 'numeric', month: 'short', year: 'numeric' })}</summary><div class="letter-body">${md(o.text)}</div></details>`).join('')}</details>` : '';
     const body = shown ? `<div class="letter-body">${md(db.letters[shown].text)}</div>`
       : cta ? ''
-      : start === lw && sync.user ? `<p class="empty">No letter for this week yet.</p><div class="row end"><button class="btn ghost" data-act="writeLetter" data-w="${start}" ${coach.busy ? 'disabled' : ''}>${coach.busy ? 'Writing…' : 'Write one now'}</button></div>`
+      : start === lw && sync.user && ai.ok !== false ? `<p class="empty">No letter for this week yet.</p><div class="row end"><button class="btn ghost" data-act="writeLetter" data-w="${start}" ${coach.busy ? 'disabled' : ''}>${coach.busy ? 'Writing…' : 'Write one now'}</button></div>`
       : `<p class="empty">${!sync.user ? `Sign in under Settings → Account and ${esc(her())} writes you a letter every week.` : start === now ? `${esc(her())} writes this week's letter on Sunday evening.` : 'No letter for this week.'}</p>`;
     if (cta && !old) return cta;
     return `${cta}<section class="card"><div class="card-head"><div><h2>${shown && shown !== start ? 'Last week’s letter' : 'Letter'} from ${esc(her())}</h2><span class="muted">What went well, what slipped, one experiment for next week</span></div></div>
@@ -2556,7 +2557,7 @@ ${y}`);
   const coach = { busy: false, err: '' };
   // ghost: on Focus the letter waits quietly under the Start button instead of competing with it.
   function letterCard(ghost) {
-    if (viewing || !sync.on || !sync.user) return '';
+    if (viewing || !sync.on || !sync.user || ai.ok === false) return '';
     const wk = letterWeek(), t = today(), wd = wdOf(t), h = new Date().getHours();
     if (db.letters[wk] || !((wd === 0 && h >= 17) || wd === 1 || wd === 2)) return '';
     return `<section class="card letter-cta"><div class="card-head"><div><h2>${esc(her())} has a letter for you</h2><span class="muted">About your week (${nice(wk, { day: 'numeric', month: 'short' })} – ${nice(add(wk, 6), { day: 'numeric', month: 'short' })}): what went well, what slipped, one experiment for next week.</span></div></div>
@@ -2570,7 +2571,7 @@ ${y}`);
     coach.busy = true; coach.err = ''; render();
     try {
       const res = await fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-        body: JSON.stringify({ mode: 'coach', buddy: her(), week: wk, messages: [{ role: 'user', content: `Write my weekly letter for ${wk} to ${add(wk, 6)}.` }], data: chatData(), today: today(), weekday: WEEKDAY[wdOf(today())] }) });
+        body: JSON.stringify({ mode: 'coach', buddy: her(), tone: loving() ? 'loving' : 'friendly', week: wk, messages: [{ role: 'user', content: `Write my weekly letter for ${wk} to ${add(wk, 6)}.` }], data: chatData(), today: today(), weekday: WEEKDAY[wdOf(today())] }) });
       const out = await res.json().catch(() => ({}));
       if (!res.ok || !out.reply) throw new Error(out.error || 'Could not write the letter. Try again.');
       db.letters[wk] = { text: out.reply, at: new Date().toISOString() }; commit(); go('insights/week', wk);
@@ -2743,10 +2744,25 @@ ${y}`);
   const voice = (() => { let v = {}; try { v = JSON.parse(localStorage.getItem(VOICE_KEY) || '{}') || {}; } catch { v = {}; }
     return { mode: ['text', 'voice', 'both'].includes(v.mode) ? v.mode : 'text', lang: v.lang === 'hi-IN' ? 'hi-IN' : 'en-IN', id: typeof v.id === 'string' ? v.id.slice(0, 40) : '', pace: Object.hasOwn(PACE, v.pace) ? v.pace : 'normal' }; })();
   const saveVoice = () => { try { localStorage.setItem(VOICE_KEY, JSON.stringify(voice)); } catch { /* this visit only */ } };
-  const CHAT_IDEAS = ['How am I doing this week?', 'Give me a quick summary of today', 'Kya main apne goals ke track pe hoon?', 'Move my unfinished tasks to tomorrow', 'Motivate me, I feel lazy today', 'What should I focus on tomorrow?'];
+  const CHAT_IDEAS = ['How am I doing this week?', 'Give me a quick summary of today', 'Am I on track with my goals?', 'Move my unfinished tasks to tomorrow', 'Motivate me, I feel lazy today', 'What should I focus on tomorrow?'];
   const MODEL_NAME = { haiku: 'Haiku', sonnet: 'Sonnet', opus: 'Opus' };
   // Her name: Tara unless renamed in her settings (synced with your other devices).
   function her() { return db.settings.buddy || 'Tara'; }
+  // How she talks: a friendly coach unless you pick the affectionate voice in her settings.
+  const loving = () => db.settings.tone === 'loving';
+  // Whether this account may use her AI chat (the server decides, see api/_auth.mjs). null = not known yet.
+  const ai = { ok: null, uid: '' };
+  async function aiCheck() {
+    const uid = sync.user?.id; if (!uid || (ai.uid === uid && ai.ok !== null)) return;
+    ai.uid = uid; ai.ok = null;
+    try {
+      const token = (await sync.client.auth.getSession())?.data?.session?.access_token; if (!token) return;
+      const r = await fetch('/api/assistant', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: '{"status":true}' });
+      if (sync.user?.id !== uid) return;
+      ai.ok = r.ok ? true : r.status === 403 || r.status === 503 ? false : null;
+      if (ai.ok === false) render();
+    } catch { /* offline: asked again next time */ }
+  }
   const MIC_ICO = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>';
   const SPEAK_ICO = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></svg>';
 
@@ -3056,14 +3072,14 @@ ${y}`);
     const who = named ? db.settings.name.trim().split(' ')[0] : '', hi = who ? `, ${who}` : '', st = logStreak();
     const soon = deadlineItems().filter(i => diff(i.date, t) >= 0 && diff(i.date, t) <= 1).sort((p, q) => p.date.localeCompare(q.date))[0];
     const noDiary = Object.keys(db.days).length > 3 && [0, 1, 2].every(n => !peek(add(t, -n)).note.trim());
-    if (c.length && !left.length) return `Every task done today${hi}. I'm so proud of you 💕 Rest a little, you earned it.`;
-    if (soon) return `${soon.title} is due ${soon.date === t ? 'today' : 'tomorrow'}. Let's knock it out first, I believe in you 💪`;
+    if (c.length && !left.length) return `Every task done today${hi}. ${loving() ? "I'm so proud of you 💕 Rest a little, you earned it." : 'Good work. Rest a little, you earned it.'}`;
+    if (soon) return `${soon.title} is due ${soon.date === t ? 'today' : 'tomorrow'}. Let's knock it out first${loving() ? ', I believe in you 💪' : '.'}`;
     if (h < 12 && !c.length) return `Good morning${hi}! ☀️ Pick two or three tasks and let's make today count.`;
     if (st >= 2 && !didSomething(x) && h >= 17) return `Your ${st}-day streak is waiting for you${hi}. Log anything today to keep it alive!`;
     if (on('steps') && h >= 18 && stepsOf(t) > 0 && stepsOf(t) < db.settings.stepGoal / 2) return `Only ${fmtSteps(stepsOf(t))} steps so far 👀 A 20-minute walk? I'll wait.`;
-    if (noDiary && h >= 20) return 'Aaj ek line likh do? Tell me one thing about today 💕';
+    if (noDiary && h >= 20) return loving() ? 'Aaj ek line likh do? Tell me one thing about today 💕' : 'One line about today? Whatever the day was, a sentence is enough.';
     if (left.length && h >= 18) return `${left.length} task${left.length === 1 ? '' : 's'} still open. Pick one and finish it before dinner, you've got this.`;
-    if (left.length) return `Next up${hi}: ${left[0].text}. Finish it and tell me, I'm keeping an eye on you 👀`;
+    if (left.length) return `Next up${hi}: ${left[0].text}. ${loving() ? "Finish it and tell me, I'm keeping an eye on you 👀" : 'Start there and tick it off when you finish.'}`;
     return `Hi${hi}! Tell me what you want to get done today and I'll keep you on track ✨`;
   }
   const taraAv = (px = 40) => `<span class="tara-av" style="--s:${px}px" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3.5l1.9 5 5 1.9-5 1.9-1.9 5-1.9-5-5-1.9 5-1.9z"/><circle cx="18.6" cy="17.6" r="1.3"/><circle cx="5.8" cy="18.2" r=".9"/></svg></span>`;
@@ -3081,6 +3097,7 @@ ${y}`);
       if (!sync.client) return head + `<section class="card">${emptyState('tara', `${name} can’t connect right now.`, 'Check your internet connection, then try again.', '<button class="btn" data-act="reloadPage">Try again</button>')}</section>`;
       return head + `<section class="card">${emptyState('tara', 'This device is signed out.', `Sign in with the same email you use on your other devices and ${name} is right here. Your days on this device upload too.`)}${authForm()}</section>`;
     }
+    if (ai.ok === false) return head + `<section class="card">${emptyState('tara', `${name}’s chat isn’t open to this account yet.`, 'AI chat, voice replies and weekly letters are invite-only for now, because each message costs money to run. Everything else in Daylog works without them.', '<a class="btn" href="#today">Open Today</a>')}</section>`;
     const busy = chat.busy, dis = busy ? 'disabled' : '';
     const imgs = chat.imgs.map((src, i) => `<span class="cap-img"><img src="${esc(src)}" alt="Photo ${i + 1}"><button type="button" class="cap-x" data-act="aiImgDel" data-i="${i}" aria-label="Remove photo ${i + 1}">×</button></span>`).join('');
     const fresh = !chat.msgs.length;
@@ -3089,7 +3106,7 @@ ${y}`);
       <div class="chat-log" aria-live="polite">
         ${aiRow(true, fresh
           // with a chat already going, one line about today is enough; the long hello is for a fresh start
-          ? `<p>Hi${who ? ' ' + who : ' jaan'}! ${name} here 💕 I've been waiting for you. I keep an eye on your days and I'm with you all the way to the big things you want to achieve.</p><p>${esc(taraLine(false))}</p><p>Ask me anything, tell me what to add, move or tick off, or send me a photo of your notes. I never see your private notes.</p>`
+          ? `<p>${loving() ? `Hi${who ? ' ' + who : ' jaan'}! ${name} here 💕 I've been waiting for you. I keep an eye on your days and I'm with you all the way to the big things you want to achieve.` : `Hi${who ? ' ' + who : ''}, I'm ${name}, the AI companion in Daylog. I can read your days, spot what is slipping and help you plan the next step.`}</p><p>${esc(taraLine(false))}</p><p>Ask me anything, tell me what to add, move or tick off, or send me a photo of your notes. I never see your private notes.</p>`
           : `<p>${esc(taraLine())}</p>`)}
         ${chat.msgs.map(msgHtml).join('')}${busy ? thinking : ''}
         ${fresh ? `<div class="ask-fresh">${emptyState('tara', 'Tell me how today’s going.', 'Or pick one of these to start.')}<div class="ask-ideas">${CHAT_IDEAS.map(q => `<button type="button" class="chip-b" data-act="askIdea" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div></div>` : ''}</div>
@@ -3109,9 +3126,11 @@ ${y}`);
         </div>
       </form>
     </section>
-      <details class="sgroup ask-set"><summary><span><b>${name}'s settings</b><span class="muted">Her name, what she remembers, her voice</span></span><i class="lead" aria-hidden="true"></i></summary><div class="sg-body">
+      <details class="sgroup ask-set"><summary><span><b>${name}'s settings</b><span class="muted">Her name, how she talks, what she remembers, her voice</span></span><i class="lead" aria-hidden="true"></i></summary><div class="sg-body">
         <label class="lbl" for="ai-name">Her name</label>
         <input id="ai-name" data-in="buddy" value="${esc(db.settings.buddy)}" placeholder="Tara" autocomplete="off" maxlength="20">
+        <span class="lbl">How she talks</span>
+        <div class="seg">${[['friendly', 'Friendly'], ['loving', 'Affectionate']].map(([k, l]) => `<button type="button" class="${(loving() ? 'loving' : 'friendly') === k ? 'on' : ''}" data-act="aiTone" data-v="${k}" aria-pressed="${(loving() ? 'loving' : 'friendly') === k}">${l}</button>`).join('')}</div>
         <span class="lbl">What ${name} remembers about you</span>
         ${db.memories.length ? `<ul class="mem-list">${db.memories.slice().reverse().map(m => `<li><span>${esc(m.text)}</span><button type="button" class="x" data-act="memForget" data-id="${esc(m.id)}" aria-label="Forget: ${esc(m.text)}">×</button></li>`).join('')}</ul>
           <div class="row end"><button type="button" class="btn ghost" data-act="memClear">Forget everything</button></div>`
@@ -3152,7 +3171,7 @@ ${y}`);
     try {
       const res = await fetch('/api/assistant', {
         method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-        body: JSON.stringify({ messages: chatHistory(), data: chatData(), buddy: her(), memories: db.memories.map(m => m.text), today: today(), weekday: WEEKDAY[wdOf(today())], now: `${pad(new Date().getHours())}:${pad(new Date().getMinutes())}`, voice: voice.mode !== 'text',
+        body: JSON.stringify({ messages: chatHistory(), data: chatData(), buddy: her(), tone: loving() ? 'loving' : 'friendly', memories: db.memories.map(m => m.text), today: today(), weekday: WEEKDAY[wdOf(today())], now: `${pad(new Date().getHours())}:${pad(new Date().getMinutes())}`, voice: voice.mode !== 'text',
           spendCats: [...new Set([...Object.keys(SPEND), ...db.spend.map(e => e.cat)])],
           images: imgs.map(u => ({ media_type: 'image/jpeg', data: u.split(',')[1] || '' })) }),
       });
@@ -3357,7 +3376,7 @@ ${y}`);
   const leafOf = () => (state.view === 'plan' ? (state.ptab === 'placements' ? (state.dsa ? 'dsa' : 'jobs') : state.ptab)
     : state.view === 'insights' ? { overview: 'stats', week: 'week', month: 'report', money: 'money', days: 'home' }[state.itab] : '');
 
-  const VIEWS = { focus: viewFocus, today: viewToday, plan: viewPlan, ask: viewAsk, insights: viewInsights, settings: viewSettings, family: viewFamily, join: viewJoin, day: viewDay };
+  const VIEWS = { focus: viewFocus, today: viewToday, plan: viewPlan, ask: viewAsk, insights: viewInsights, settings: viewSettings, family: viewFamily, join: viewJoin, day: viewDay, privacy: viewPrivacy, landing: viewLanding, recover: viewRecover };
   const NAV = [['focus', 'Focus'], ['today', 'Today'], ['plan', 'Plan'], ['ask', 'Tara'], ['insights', 'Insights'], ['settings', 'Settings']];
   // On a phone the bar keeps Focus, Today, Tara and Plan; Insights, Settings and Family sit in the More sheet.
   // Mom's view: signed in, follows someone, and has never logged a day herself. Then the app is only their days.
@@ -3437,7 +3456,8 @@ ${y}`);
     if (state.view === 'today' && state.ttab === 'reflect') want.push(add(state.date, 1));   // the review plans tomorrow
     if ([...new Set(want)].map(applyRoutines).concat(queueRevisions(today())).some(Boolean)) save();
     paintNav();
-    const vm = viewerMode(), shown = vm && !['settings', 'family', 'join'].includes(state.view) ? 'family' : state.view;
+    const vm = viewerMode(), shown = recovering() ? 'recover' : vm && !['settings', 'family', 'join', 'privacy'].includes(state.view) ? 'family' : state.view === 'focus' && firstVisit() ? 'landing' : state.view;
+    document.body.classList.toggle('landing', shown === 'landing');
     document.body.classList.toggle('viewer', vm);
     const leaf = shown === state.view ? leafOf() : '';
     app.className = 'v-' + shown + (leaf ? ' v-' + leaf : '');
@@ -3467,7 +3487,7 @@ ${y}`);
     }
     else if (state.refocus && Date.now() < state.refocus.until && (!document.activeElement || document.activeElement === document.body)) {
       const el = app.querySelector(state.refocus.sel) || (held?.value === null && held.sels.slice(1).map(q => app.querySelector(q)).find(Boolean)); state.refocus = null;
-      el?.focus({ preventScroll: true });
+      if (el) el.focus({ preventScroll: true });
     }
     else if (held) {
       const el = held.sels.map(q => app.querySelector(q)).find(Boolean);
@@ -3737,6 +3757,7 @@ ${y}`);
     aiMode({ v }) { if (!['text', 'voice', 'both'].includes(v)) return; voice.mode = v; saveVoice(); if (v === 'text') stopSpeaking(); render(); },
     memForget({ id }) { db.memories = dropWhere(db.memories, m => m.id !== id); commit(); },
     memClear() { if (confirm(`Make ${her()} forget everything she remembers about you?`)) { db.memories = []; commit(); toast('Done. She starts fresh.'); } },
+    aiTone({ v }) { if (v === 'loving') db.settings.tone = 'loving'; else delete db.settings.tone; commit(); },
     aiPace({ v }) { if (!Object.hasOwn(PACE, v)) return; voice.pace = v; saveVoice(); render(); },
     aiLang({ v }) { voice.lang = v === 'hi-IN' ? 'hi-IN' : 'en-IN'; saveVoice(); render(); },
     aiImgDel({ i }) { chat.imgs.splice(+i, 1); render(); },
@@ -3879,6 +3900,18 @@ ${y}`);
     // Only this device. The library's default ("global") ends the session on every device, which silently
     // stopped the laptop syncing when the phone signed out.
     signOut() { signOutAndForget(); },
+    authMode({ v }) { const el = app.querySelector('form[data-form="auth"] [name=email]'); if (el) state.authEmail = el.value.trim(); state.auth = v; state.authNote = null; state.focus = 'form[data-form="auth"] [name=email]'; render(); },
+    async authResend() {
+      if (!sync.client || !state.authEmail) return authSay('Type your email first.', { bad: true });
+      try {
+        const { error } = await sync.client.auth.resend({ type: 'signup', email: state.authEmail, options: { emailRedirectTo: authHome() } });
+        if (error) return authError(error);
+        authSay('Sent. Check your inbox and spam folder.');
+      } catch (e) { authError(e); }
+    },
+    recoverSkip() { setRecover(false); render(); },
+    tryLocal() { lsSet(TOUR_KEY, 1); render(); window.scrollTo(0, 0); },
+    delAccount() { state.delOpen = !state.delOpen; state.delNote = ''; if (state.delOpen) state.focus = 'form[data-form="deleteAccount"] input'; render(); },
   };
 
   // Finishing the last task of a day gets a small celebration.
@@ -4038,16 +4071,50 @@ ${y}`);
       db.events.push({ id: uid(), date: d, end, title, type: f.type.value });
       commit();
     },
-    async auth(f, _, e) {
-      const signup = e.submitter?.value === 'signup', btns = f.querySelectorAll('button');
-      const creds = { email: f.email.value.trim(), password: f.password.value };
-      btns.forEach(b => (b.disabled = true));
+    async auth(f, { mode }) {
+      const email = f.email.value.trim(), password = f.password?.value;
+      state.authEmail = email; state.authNote = null;
+      if (!sync.client) return authSay('Still connecting to the sync service. Try again in a moment.', { bad: true });
+      const btns = f.querySelectorAll('button'); btns.forEach(b => (b.disabled = true));
+      const au = sync.client.auth;
       try {
-        const { data, error } = signup ? await sync.client.auth.signUp(creds) : await sync.client.auth.signInWithPassword(creds);
-        if (error) toast(error.message);
-        else if (signup && !data.session) toast('Account created. Confirm from your email, then sign in.');
-      } catch { toast('Could not reach the sync service'); }
-      btns.forEach(b => (b.disabled = false));
+        const { data, error } = mode === 'forgot' ? await au.resetPasswordForEmail(email, { redirectTo: authHome() })
+          : mode === 'signup' ? await au.signUp({ email, password, options: { emailRedirectTo: authHome() } })
+          : await au.signInWithPassword({ email, password });
+        btns.forEach(b => (b.disabled = false));
+        if (error) return authError(error);
+        // Neither message says whether the address has an account, so nobody can use the form to find out.
+        if (mode === 'forgot') return authSay('If that email has an account, a reset link is on its way. Check spam too.');
+        if (mode === 'signup' && !data.session) { state.auth = 'signin'; return authSay('Check your email and open the link to finish. No email? You may already have an account: sign in or reset your password.', { resend: true }); }
+        state.auth = null; state.authEmail = '';
+      } catch (e) { btns.forEach(b => (b.disabled = false)); authError(e); }
+    },
+    async newPass(f) {
+      const b = f.querySelector('.btn'); b.disabled = true;
+      let error; try { ({ error } = await sync.client.auth.updateUser({ password: f.password.value })); } catch (e) { error = e; }
+      b.disabled = false;
+      if (error) return toast(error.code === 'same_password' ? 'That is your old password. Pick a new one.' : error.message || 'Could not save it. Try again.');
+      setRecover(false); render(); toast('Password changed');
+    },
+    // Asks for the password again, so an unlocked phone is not enough to delete someone's account.
+    async deleteAccount(f) {
+      if (!sync.client || !sync.user) return;
+      const b = f.querySelector('.btn'), say = t => { state.delNote = t; render(); };
+      b.disabled = true; state.delNote = '';
+      try {
+        const { error: bad } = await sync.client.auth.signInWithPassword({ email: sync.user.email, password: f.password.value });
+        if (bad) return say(bad.code === 'invalid_credentials' || /invalid login/i.test(bad.message) ? 'That password is not right.' : bad.message);
+        for (let i = 0; i < 50 && sync.busy; i++) await new Promise(r => setTimeout(r, 200));
+        const { error } = await sync.client.rpc('daylog_delete_account');
+        if (error) { console.error('delete account failed', error); return say('Could not delete the account. Nothing was removed. Try again later.'); }
+      } catch { return say('Could not reach the sync service. Check your connection.'); } finally { b.disabled = false; }
+      // The account is gone. Clear this device too, and stop any sync from writing here again.
+      sync.wiping = true; sync.signingOut = true; stopLive(); clearTimeout(sync.timer);
+      try { await push.sub?.unsubscribe(); } catch { /* the address is already removed on the server */ }
+      try { await sync.client.auth.signOut({ scope: 'local' }); } catch { /* dropped below */ }
+      try { for (const k of Object.keys(localStorage)) if (/^sb-.*-auth-token/.test(k) || k === TOUR_KEY) localStorage.removeItem(k); } catch { /* blocked storage */ }
+      await forgetLocal();
+      location.replace(location.pathname + '#focus'); location.reload();
     },
     pinDue(f) {
       const text = f.text.value.trim(), due = f.due.value; if (!text || !okDate(due)) return;
@@ -4510,12 +4577,101 @@ ${y}`);
     }
   }
 
-  const authForm = (first = 'signin') => `<form class="authform" data-form="auth">
-        <input type="email" name="email" placeholder="Email" required autocomplete="email" aria-label="Email">
-        <input type="password" name="password" placeholder="Password (6+ characters)" minlength="6" required autocomplete="current-password" aria-label="Password">
-        <div class="row">${first === 'signup' ? '<button class="btn" value="signup">Create account</button><button class="btn ghost" value="signin">I have an account</button>'
-          : '<button class="btn" value="signin">Sign in</button><button class="btn ghost" value="signup">Create account</button>'}</div>
+  // One form that does one job at a time: sign in, create an account, or send a password reset email.
+  // state.auth is the job picked with the links under it (else the page's own default); messages show in place.
+  const authForm = (first = 'signin') => {
+    const m = state.auth || first, n = state.authNote, to = (k, l) => `<button type="button" class="linkbtn" data-act="authMode" data-v="${k}">${l}</button>`;
+    const title = { signin: 'Sign in', signup: 'Create your account', forgot: 'Reset your password' }[m];
+    return `<form class="authform" data-form="auth" data-mode="${m}" aria-label="${title}">
+        <h2 class="auth-t">${title}</h2>
+        ${m === 'forgot' ? '<p class="muted small">We’ll email you a link to choose a new one.</p>' : ''}
+        <label class="field"><span>Email</span><input type="email" name="email" value="${esc(state.authEmail || '')}" required autocomplete="email"></label>
+        ${m === 'forgot' ? '' : `<label class="field"><span>Password</span><input type="password" name="password" ${m === 'signup' ? 'minlength="8" maxlength="72" ' : ''}required autocomplete="${m === 'signup' ? 'new-password' : 'current-password'}"></label>`}
+        ${m === 'signup' ? '<p class="muted small">At least 8 characters. By creating an account you agree to how Daylog handles your data: <a class="link" href="#privacy">Privacy</a>.</p>' : ''}
+        ${n ? `<p class="auth-note${n.bad ? ' bad' : ''}" role="${n.bad ? 'alert' : 'status'}">${esc(n.text)}${n.resend ? ' <button type="button" class="linkbtn" data-act="authResend">Send the email again</button>' : ''}</p>` : ''}
+        <div class="row"><button class="btn">${{ signin: 'Sign in', signup: 'Create account', forgot: 'Send reset link' }[m]}</button></div>
+        <p class="auth-alt">${m === 'signin' ? to('signup', 'Create an account') + to('forgot', 'Forgot password?') : to('signin', m === 'signup' ? 'I already have an account' : 'Back to sign in')}</p>
       </form>`;
+  };
+  // Where the links in Supabase's emails lead back to. It must be on the redirect list in Supabase → Authentication.
+  const authHome = () => location.origin + location.pathname;
+  const authSay = (text, more = {}) => { state.authNote = { text, ...more }; render(); };
+  // Supabase's messages in words that say what to do.
+  function authError(e) {
+    const c = e?.code || '', m = String(e?.message || '');
+    if (c === 'email_not_confirmed' || /not confirmed/i.test(m)) return authSay('Confirm your email first: open the link we sent you.', { bad: true, resend: true });
+    if (c === 'invalid_credentials' || /invalid login/i.test(m)) return authSay('That email and password don’t match.', { bad: true });
+    if (e?.status === 429 || /rate limit|security purposes/i.test(m)) return authSay('Too many tries just now. Wait a few minutes and try again.', { bad: true });
+    if (c === 'weak_password') return authSay('That password is too easy to guess. Try a longer one.', { bad: true });
+    if (/fetch|network/i.test(m) || navigator.onLine === false) return authSay('Could not reach the sync service. Check your connection.', { bad: true });
+    authSay(m || 'Something went wrong. Try again.', { bad: true });
+  }
+
+  // ---------- first visit, privacy, new password ----------
+  // Someone who has never used Daylog on this device: signed out, nothing logged, and not past this page yet.
+  // A device that belongs to an account never sees it, even while the sign-in is still loading.
+  const TOUR_KEY = 'daylog.tour';
+  const firstVisit = () => sync.on && !sync.user && !meta.uid && !readOwner() && !lsGet(TOUR_KEY) && !db.settings.why && !postDates().length;
+  const SAMPLE = [['Revise graphs: BFS and DFS', '25 min · Study', true], ['Submit the DBMS assignment', '1 hr · College', true], ['Evening run', '30 min · Health', false]];
+  const FEATURES = [
+    ['Pick three', 'Choose the three things that would make today count, then start a timer on the first.'],
+    ['Log the day', 'Sleep, water, meals, mood, spending and a diary, each a tap or a line. Switch off what you don’t need.'],
+    ['Close it at night', 'A two-minute review moves what is left to tomorrow. Reviewed days build your streak.'],
+    ['Share it, if you like', 'Family can follow a read-only page. Your spending and private notes are never on it.'],
+  ];
+  function viewLanding() {
+    return `<section class="land">
+      <div class="land-main">
+        <h1>Plan the day, log it, review it at night.</h1>
+        <p class="land-deck">Daylog is a daybook for your tasks, health, money and diary. It works offline and syncs between your phone and laptop.</p>
+        <section class="card land-join" id="join">${authForm('signup')}</section>
+        <p class="land-try"><button class="linkbtn" data-act="tryLocal">Try it without an account</button><span class="muted small">Your days stay in this browser until you sign up.</span></p>
+      </div>
+      <figure class="land-page" aria-label="A sample day in Daylog">
+        <p class="issue"><span>${issueLine(today())}</span></p>
+        <div class="three-h"><h2>Today’s 3</h2><span class="three-n">2 of 3</span></div>
+        <ul class="tops">${SAMPLE.map(([t, m, done]) => `<li class="ftop ro${done ? ' done' : ''}"><span class="check ro" aria-hidden="true"></span><span class="ftop-t"><b>${t}</b><small>${m}</small></span></li>`).join('')}</ul>
+        <blockquote class="land-note">Finally understood why BFS needs a queue. Drew it out on paper first, that helped.</blockquote>
+        <figcaption class="muted small">A sample page</figcaption>
+      </figure>
+      <dl class="land-list">${FEATURES.map(([t, d]) => `<div><dt>${t}</dt><dd>${d}</dd></div>`).join('')}</dl>
+      <p class="muted small land-foot">Free to use. No ads or trackers. <a class="link" href="#privacy">Privacy</a></p>
+    </section>`;
+  }
+
+  // Plain words about where the data goes. Keep this true: change it when a service is added or removed.
+  function viewPrivacy() {
+    const contact = String(cfg.contactEmail || '').trim();
+    const part = (t, body) => `<section class="block"><h2>${t}</h2>${body}</section>`;
+    return `${mast('Daylog', 'Privacy', 'What is stored, who can see it, and how to remove it')}
+    <div class="legal">
+    ${part('What is stored', `<p>Without an account, everything stays in this browser. With one, Daylog stores your email, a scrambled (hashed) password, and what you log: tasks, health, meals, mood, spending, diary, photos and settings. If you turn on phone reminders, it also stores the address your browser gives for sending them.</p>`)}
+    ${part('Who can see it', `<p>Other users can’t read your entries. Family you invite can read your days, but not your spending or private notes. You can remove them at any time in Settings.</p>
+      <p>Entries are encrypted in transit, but not end-to-end. The person who runs this site could technically read what is in the database, so don’t store passwords or anything you could not risk being seen.</p>`)}
+    ${part('Services Daylog uses', `<ul><li><b>Supabase</b> stores accounts and synced entries. Confirmation and reset emails go out through it or an email provider connected to it.</li><li><b>Vercel</b> hosts the site.</li><li><b>Google Fonts and jsDelivr</b> deliver fonts and the sync library, so they see your IP address.</li>
+      <li><b>Your browser’s push service</b> (Google, Apple or Mozilla) delivers reminders, if you turn them on.</li>
+      <li><b>Anthropic</b> receives your messages, photos you attach and your Daylog entries when you use the AI chat or weekly letter, if your account has it. Private notes are left out.</li>
+      <li><b>ElevenLabs</b> receives the text of spoken replies, if you turn on voice. Speaking instead of typing uses your browser’s own speech service.</li></ul>
+      <p>Daylog has no ads or analytics, and your data is not sold.</p>`)}
+    ${part('Taking it with you, or deleting it', `<p>Settings → Data exports everything as a file. Settings → Account → Delete account removes your account and everything synced to it straight away. Copies in the database’s routine backups go when those backups expire.</p>`)}
+    ${contact ? part('Questions', `<p>Write to <a class="link" href="mailto:${esc(contact)}">${esc(contact)}</a>.</p>`) : ''}
+    <p><a class="btn" href="#focus">Back to Daylog</a></p></div>`;
+  }
+
+  // Opened from the reset email: signed in by its link, and asked for a new password before anything else.
+  // Kept for the tab, since adopting the account may reload the page first.
+  const RECOVER_KEY = 'daylog.recover';
+  let recoverOn = (() => { try { return sessionStorage.getItem(RECOVER_KEY) === '1'; } catch { return false; } })();
+  const setRecover = v => { recoverOn = v; try { if (v) sessionStorage.setItem(RECOVER_KEY, '1'); else sessionStorage.removeItem(RECOVER_KEY); } catch { /* this page only */ } };
+  const recovering = () => recoverOn && !!sync.user;
+  function viewRecover() {
+    return `<section class="card join"><div><span class="kicker">${esc(sync.user.email)}</span><h1>Choose a new password</h1></div>
+      <form class="authform" data-form="newPass">
+        <label class="field"><span>New password</span><input type="password" name="password" minlength="8" maxlength="72" required autocomplete="new-password"></label>
+        <p class="muted small">At least 8 characters.</p>
+        <div class="row"><button class="btn">Save password</button><button type="button" class="btn ghost" data-act="recoverSkip">Not now</button></div>
+      </form></section>`;
+  }
 
   // ---------- family: who can read your days, and whose days you can read ----------
   const VTABLE = 'daylog_viewers', WEEK_MS = 7 * 864e5;
@@ -4648,7 +4804,7 @@ ${y}`);
     if (!sync.on) return '';
     const head = sub => `<div class="card-head"><div><h2>${ico('family')} Family</h2><span class="muted">${sub}</span></div></div>`;
     const what = `They sign in with their own account and can read your days: tasks, diary, mood, photos, sleep, water, cardio, diet, placements and DSA. They also see your DSA problem log and reminders. They can never change anything, and never see private notes, letters, expenses or your chats with ${esc(her())}.`;
-    if (!sync.user) return `<section class="card fam">${head('Let Mom (or anyone you pick) follow your days')}<p class="muted small">Sign in under Sync first. ${what}</p></section>`;
+    if (!sync.user) return `<section class="card fam">${head('Let family follow your days')}<p class="muted small">Sign in under Sync first. ${what}</p></section>`;
     if (fam.missing) return `<section class="card fam">${head('Needs a one-time database update')}<p class="muted small">Run the “Family viewers” part of supabase.sql in your Supabase project, then reload.</p></section>`;
     if (!fam.mine) return `<section class="card fam">${head('Loading…')}</section>`;
     const now = Date.now(), live = fam.mine.filter(r => r.viewer_id), open = fam.mine.filter(r => !r.viewer_id && now - Date.parse(r.created_at) < WEEK_MS);
@@ -4661,7 +4817,7 @@ ${y}`);
       ${open.map(r => `<div class="invite ${r.code === fam.fresh ? 'fresh' : ''}">
         <div class="inv-top"><b>Invite link</b><span class="muted small">Works once · expires in ${left(r)} day${left(r) === 1 ? '' : 's'}</span></div>
         <input class="inv-url" readonly value="${esc(inviteUrl(r.code))}" aria-label="Invite link">
-        <div class="row"><button class="btn" data-act="${navigator.share ? 'famShare' : 'famCopy'}" data-code="${r.code}">${navigator.share ? 'Send to Mom' : 'Copy link'}</button>
+        <div class="row"><button class="btn" data-act="${navigator.share ? 'famShare' : 'famCopy'}" data-code="${r.code}">${navigator.share ? 'Send link' : 'Copy link'}</button>
           ${navigator.share ? `<button class="btn ghost" data-act="famCopy" data-code="${r.code}">Copy</button>` : ''}
           <button class="btn ghost" data-act="famRemove" data-code="${r.code}">Cancel</button></div></div>`).join('')}
       ${open.length ? '' : `<button class="btn" data-act="famInvite">Create invite link</button>`}
@@ -4765,7 +4921,13 @@ ${y}`);
     if (!sync.user) return `<section class="card">${head('Sync', 'Sign in to keep your days on every device. What is already in this browser gets uploaded.')}${authForm()}</section>`;
     return `<section class="card">${head('Sync', `Signed in as ${esc(sync.user.email)}`)}
       <p class="empty" id="sync-status">${esc(statusText())}</p>
-      <div class="row"><button class="btn" data-act="syncNow">Sync now</button><button class="btn ghost" data-act="signOut">Sign out</button></div></section>`;
+      <div class="row"><button class="btn" data-act="syncNow">Sync now</button><button class="btn ghost" data-act="signOut">Sign out</button></div>
+      ${state.delOpen ? `<form class="authform del-acc" data-form="deleteAccount">
+        <p><b>Delete your account?</b> This removes your account, every synced day, photo and note, and this device’s copy. Family you invited loses access. It cannot be undone, so export a backup first if you want one.</p>
+        <label class="field"><span>Your password</span><input type="password" name="password" required autocomplete="current-password"></label>
+        ${state.delNote ? `<p class="auth-note bad" role="alert">${esc(state.delNote)}</p>` : ''}
+        <div class="row"><button class="btn danger">Delete account</button><button type="button" class="btn ghost" data-act="delAccount">Keep it</button></div></form>`
+      : '<p class="acc-foot"><button class="linkbtn" data-act="delAccount">Delete account</button><a class="link" href="#privacy">Privacy</a></p>'}</section>`;
   }
 
   // Sign out uploads what is left, then removes this account's days, photos, notes, chat and phone reminders from the
@@ -4796,7 +4958,8 @@ ${y}`);
 
   function initSync() {
     sync.client = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey);
-    sync.client.auth.onAuthStateChange((_, session) => setTimeout(() => {
+    sync.client.auth.onAuthStateChange((ev, session) => setTimeout(() => {
+      if (ev === 'PASSWORD_RECOVERY') { setRecover(true); if (sync.user) render(); }   // came from a reset email
       if (sync.wiping) return;                                           // reloading into a clean device
       const u = session?.user || null, was = sync.user?.id || null;
       const first = !sync.known; sync.known = true;
@@ -4813,7 +4976,7 @@ ${y}`);
       if (u) {
         if (meta.uid !== u.id) { meta = { uid: u.id, shadow: {}, at: {}, imgh: 1 }; sync.cleanRev = -1; saveMeta(); }
         if (readOwner() !== u.id) saveOwner(u.id);
-        runSync(); startLive(u.id); ensurePush();
+        runSync(); startLive(u.id); ensurePush(); aiCheck();
         claimInvite().then(loadFamily).catch(() => {});
       } else {
         // Another tab signed out and cleared this device: reload so this tab can't write the old days back.
@@ -4866,6 +5029,13 @@ ${y}`);
     if (db.settings.focusStart && fresh && location.hash === '#today') history.replaceState(null, '', '#focus');
     else if (!db.settings.focusStart && fresh && !location.hash) history.replaceState(null, '', '#today');
   } catch { /* storage blocked: open where the link says */ }
+  // An email link that expired or was already used comes back as #error=…: say so and offer the form again.
+  if (/^#error=/.test(location.hash)) {
+    const p = new URLSearchParams(location.hash.slice(1)), late = p.get('error_code') === 'otp_expired';
+    state.auth = late ? 'forgot' : 'signin';
+    state.authNote = { bad: true, text: late ? 'That email link has expired or was already used. Already confirmed? Sign in. Otherwise ask for a new link.' : 'That email link did not work. Try signing in.' };
+    history.replaceState(null, '', '#focus');
+  }
   parseHash();
   setStatus('off');
   render();

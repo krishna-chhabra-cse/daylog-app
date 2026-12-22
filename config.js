@@ -4,4 +4,6 @@
 window.DAYLOG_CONFIG = {
   supabaseUrl: 'https://kurjdqvchzvlhqwmalme.supabase.co',
   supabaseAnonKey: 'sb_publishable_FRVTi_xRG5_X9lvOma3UUw_-buWAh_d',
+  // Shown on the Privacy page so people can reach whoever runs this site. Empty hides the line.
+  contactEmail: '',
 };

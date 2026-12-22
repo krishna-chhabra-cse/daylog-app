@@ -283,3 +283,25 @@ grant select, insert, delete on public.daylog_hearts to authenticated;
 --    function's CRON_SECRET and deploy supabase/functions/daylog-push at the same time, or reminders stop until both match.
 -- Optional: set PUSH_ACT_SECRET (any long random value) in the function's secrets to sign notification buttons with
 -- their own key. Buttons on reminders sent before that stop saving and open Daylog instead, for at most an hour.
+
+-- ---------- Public sign-ups (added 2026-12-23) ----------
+-- Delete account: a signed-in person removes their own account. Every Daylog table points at auth.users with
+-- "on delete cascade", so their rows, invites, hearts, reminders and AI count go with it. It takes no argument and
+-- only ever uses auth.uid(), so nobody can delete anyone else. Safe to run again.
+create or replace function public.daylog_delete_account()
+returns void language plpgsql security definer set search_path = '' as $$
+declare v_me uuid := auth.uid();
+begin
+  if v_me is null then raise exception 'not signed in'; end if;
+  delete from auth.users where id = v_me;
+end $$;
+revoke execute on function public.daylog_delete_account() from public, anon;
+grant execute on function public.daylog_delete_account() to authenticated;
+
+-- pg_cron keeps a row for every run and never clears them; with a job every 30 seconds that fills the database.
+-- Once a day, drop the ones older than 3 days.
+select cron.schedule('daylog-cron-cleanup', '17 3 * * *',
+  $$ delete from cron.job_run_details where start_time < now() - interval '3 days' $$);
+
+-- Signed-out visitors never use these tables. Row Level Security already returns them nothing; this removes the access too.
+revoke all on public.daylog_push, public.daylog_steps, public.daylog_inbox, public.daylog_timers from anon;

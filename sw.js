@@ -43,7 +43,7 @@ self.addEventListener('fetch', e => {
   if (req.method !== 'GET' || url.hostname.endsWith('supabase.co')) return;
 
   if (url.origin === location.origin) {
-    if (url.pathname.startsWith('/api/')) return;
+    if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/_vercel/')) return;
     const key = keyOf(req, url);
     e.respondWith((async () => {
       const cache = await caches.open(VERSION);

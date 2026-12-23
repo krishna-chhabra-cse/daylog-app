@@ -4635,7 +4635,7 @@ ${y}`);
         <figcaption class="muted small">A sample page</figcaption>
       </figure>
       <dl class="land-list">${FEATURES.map(([t, d]) => `<div><dt>${t}</dt><dd>${d}</dd></div>`).join('')}</dl>
-      <p class="muted small land-foot">Free to use. No ads or trackers. <a class="link" href="#privacy">Privacy</a></p>
+      <p class="muted small land-foot">Free to use. No ads. ${cfg.analytics ? 'Visits are counted anonymously. ' : ''}<a class="link" href="#privacy">Privacy</a></p>
     </section>`;
   }
 
@@ -4652,7 +4652,8 @@ ${y}`);
       <li><b>Your browser’s push service</b> (Google, Apple or Mozilla) delivers reminders, if you turn them on.</li>
       <li><b>Anthropic</b> receives your messages, photos you attach and your Daylog entries when you use the AI chat or weekly letter, if your account has it. Private notes are left out.</li>
       <li><b>ElevenLabs</b> receives the text of spoken replies, if you turn on voice. Speaking instead of typing uses your browser’s own speech service.</li></ul>
-      <p>Daylog has no ads or analytics, and your data is not sold.</p>`)}
+      ${cfg.analytics ? '<p><b>Visit counts:</b> Vercel Web Analytics counts visits to the site without cookies: the site that sent you here, your country, and your type of device and browser. It never receives what you log, your email, or which page of Daylog you are on.</p>' : ''}
+      <p>Daylog has no ads, and your data is not sold.</p>`)}
     ${part('Taking it with you, or deleting it', `<p>Settings → Data exports everything as a file. Settings → Account → Delete account removes your account and everything synced to it straight away. Copies in the database’s routine backups go when those backups expire.</p>`)}
     ${contact ? part('Questions', `<p>Write to <a class="link" href="mailto:${esc(contact)}">${esc(contact)}</a>.</p>`) : ''}
     <p><a class="btn" href="#focus">Back to Daylog</a></p></div>`;
@@ -5021,7 +5022,19 @@ ${y}`);
     load(SDK, SDK_CDN);
   }
 
+  // ---------- visit counts (Vercel Web Analytics, only with analytics: true in config.js) ----------
+  // Invite and password reset links carry secret codes after the #, so only the bare address is ever sent. beforeSend is
+  // queued before the script loads, and the script runs it before its first request.
+  function countVisits() {
+    if (!cfg.analytics || /^(localhost|127\.|\[::1\])/.test(location.hostname)) return;
+    window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };
+    window.va('beforeSend', e => ({ ...e, url: location.origin + location.pathname }));
+    const s = document.createElement('script'); s.src = '/_vercel/insights/script.js'; s.defer = true;
+    document.head.append(s);
+  }
+
   // ---------- boot ----------
+  countVisits();
   // Focus is the first screen (no address means Focus). "Open Daylog on Focus" also sends a fresh open of #today there;
   // with it switched off, a fresh open with no address goes to Today instead, so the setting still does something.
   try {

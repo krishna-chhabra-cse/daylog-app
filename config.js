@@ -6,4 +6,6 @@ window.DAYLOG_CONFIG = {
   supabaseAnonKey: 'sb_publishable_FRVTi_xRG5_X9lvOma3UUw_-buWAh_d',
   // Shown on the Privacy page so people can reach whoever runs this site. Empty hides the line.
   contactEmail: '',
+  // Anonymous visit counts with Vercel Web Analytics (turn it on in the Vercel project too). The Privacy page says so when true.
+  analytics: true,
 };
